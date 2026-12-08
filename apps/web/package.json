@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@chamber/contracts": "workspace:*",
+    "@radix-ui/react-dialog": "^1.3.3",
     "@tanstack/react-query": "^5.71.0",
     "lucide-react": "^0.487.0",
     "react": "^19.1.0",

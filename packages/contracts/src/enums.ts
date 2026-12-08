@@ -25,6 +25,15 @@ import {
   yuanStringToFen,
 } from '@chamber/domain';
 
+export {
+  PERMISSION_CODES,
+  SYSTEM_ROLE_CODES,
+  USER_STATUSES,
+  type PermissionCode,
+  type SystemRoleCode,
+  type UserStatus,
+} from '@chamber/domain';
+
 export const SystemRoleCodeSchema = z.enum(SYSTEM_ROLE_CODES);
 export const PermissionCodeSchema = z.enum(PERMISSION_CODES);
 export const StandardTitleCodeSchema = z.enum(STANDARD_TITLE_CODES);

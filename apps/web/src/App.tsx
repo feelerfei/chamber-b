@@ -1,86 +1,176 @@
+import type { PermissionCode } from '@chamber/contracts';
+import type { ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { ShieldCheck, Landmark, CheckCircle2 } from 'lucide-react';
+import { AuthProvider } from './lib/AuthProvider';
+import { useAuth } from './lib/auth-context';
+import { AdminAuditLogsPage } from './pages/AdminAuditLogsPage';
+import { AdminUsersPage } from './pages/AdminUsersPage';
+import { LoginPage } from './pages/LoginPage';
+import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
+import { NoAccessPage } from './pages/NoAccessPage';
 
-function FoundationPlaceholderPage() {
+function LoadingScreen() {
   return (
-    <div className="min-h-screen bg-warm-paper text-ink flex flex-col">
-      <header className="bg-pine text-white border-b border-pine-deep">
-        <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-pine-deep border border-bronze/40 flex items-center justify-center shrink-0">
-              <Landmark className="w-5 h-5 text-bronze" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-base sm:text-lg font-semibold tracking-wide truncate">
-                天津市宁夏商会
-              </h1>
-              <p className="text-xs text-white/75 truncate">
-                会员管理与服务系统
-              </p>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-bronze/20 text-bronze-soft border border-bronze/40 shrink-0">
-            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-            工程底座就绪
-          </span>
-        </div>
-      </header>
-
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-8">
-        <section className="bg-warm-card border border-warm-border rounded-xl p-6 shadow-xs">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-bronze-soft text-bronze text-xs font-medium mb-4">
-            <span>M0 · 基础架构</span>
-          </div>
-          <h2 className="text-xl font-semibold text-pine mb-2">
-            系统工程底座已完成初始化
-          </h2>
-          <p className="text-sm text-ink-muted leading-relaxed mb-6">
-            当前阶段已完成 Monorepo 工程脚手架、PostgreSQL 16 数据模型与不可篡改审计触发器、
-            Fastify 后端健康检查以及商会沉稳主题视觉基线配置。业务模块将按计划陆续开放。
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="rounded-lg border border-warm-border bg-warm-paper/60 p-4">
-              <div className="flex items-center gap-2 text-status-paid text-sm font-medium mb-1">
-                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>数据强一致底座</span>
-              </div>
-              <p className="text-xs text-ink-muted">
-                PostgreSQL 16 物理约束、向前追加迁移与只追加审计防篡改已生效。
-              </p>
-            </div>
-            <div className="rounded-lg border border-warm-border bg-warm-paper/60 p-4">
-              <div className="flex items-center gap-2 text-status-paid text-sm font-medium mb-1">
-                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>商会视觉主题</span>
-              </div>
-              <p className="text-xs text-ink-muted">
-                墨绿、暖白、铜金色板与 390px 手机端零横向溢出基线已就绪。
-              </p>
-            </div>
-            <div className="rounded-lg border border-warm-border bg-warm-paper/60 p-4">
-              <div className="flex items-center gap-2 text-status-paid text-sm font-medium mb-1">
-                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>合规安全门禁</span>
-              </div>
-              <p className="text-xs text-ink-muted">
-                全依赖商业开源许可扫描与静态密钥防泄露检查已接入流水线。
-              </p>
-            </div>
-          </div>
-        </section>
-      </main>
+    <div className="min-h-screen bg-warm-paper flex items-center justify-center px-4">
+      <div className="text-sm text-pine font-medium">正在加载会话信息...</div>
     </div>
   );
+}
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { user, isLoading } = useAuth();
+  if (isLoading) {
+    return <LoadingScreen />;
+  }
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  return <>{children}</>;
+}
+
+function RequirePermission({
+  anyOf,
+  children,
+}: {
+  anyOf: readonly PermissionCode[];
+  children: ReactNode;
+}) {
+  const { user, isLoading, hasAnyPermission } = useAuth();
+  if (isLoading) {
+    return <LoadingScreen />;
+  }
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  if (!hasAnyPermission(anyOf)) {
+    return <Navigate to={user.defaultRoute} replace />;
+  }
+  return <>{children}</>;
+}
+
+function HomeRedirect() {
+  const { user, isLoading } = useAuth();
+  if (isLoading) {
+    return <LoadingScreen />;
+  }
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  return <Navigate to={user.defaultRoute} replace />;
 }
 
 export function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<FoundationPlaceholderPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <AuthProvider>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/no-access"
+            element={
+              <RequireAuth>
+                <NoAccessPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/workbench"
+            element={
+              <RequirePermission anyOf={['workbench:read']}>
+                <ModulePlaceholderPage
+                  title="理事长工作台"
+                  subtitle="待催缴提醒清单、待核实清单与待定金额汇总"
+                  stageTag="M1 · 即将开放（T7）"
+                  description="理事长工作台将聚合 4 级优先级催缴提醒、待核实会费与待定金额清单，方便电脑端与 390px 手机端快速跟进。"
+                />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/members"
+            element={
+              <RequirePermission anyOf={['members:read']}>
+                <ModulePlaceholderPage
+                  title="会员名册"
+                  subtitle="会员档案、主/关联单位、在任职务与入会资格管理"
+                  stageTag="M1 · 即将开放（T3）"
+                  description="会员名册将支持按姓名、单位、职务、行业、会籍状态与信息待补筛选，并严格按岗位隔离手机号字段。"
+                />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/imports"
+            element={
+              <RequirePermission anyOf={['members:import']}>
+                <ModulePlaceholderPage
+                  title="名单导入"
+                  subtitle="Excel 两步预检导入、敏感列自动屏蔽与冲突人工裁决"
+                  stageTag="M1 · 即将开放（T4）"
+                  description="名单导入将提供 .xlsx 上传预检、敏感列自动屏蔽提醒、疑似重复单位与同名人员人工裁决及事务入库。"
+                />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/dues"
+            element={
+              <RequirePermission anyOf={['dues:read_full', 'dues:read_finance']}>
+                <ModulePlaceholderPage
+                  title="会费台账"
+                  subtitle="年度应缴生成、收款登记、并发防超收与按角色裁剪导出"
+                  stageTag="M1 · 即将开放（T5 / T6）"
+                  description="会费台账将支持年度应缴管理、分次收款登记、凭证号拆分核对与财务/完整双视图导出。"
+                />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/stats"
+            element={
+              <RequirePermission anyOf={['stats:read']}>
+                <ModulePlaceholderPage
+                  title="统计概览"
+                  subtitle="会员结构分布、职务 1/3 比例提示与年度收缴汇总对账"
+                  stageTag="M1 · 即将开放（T7）"
+                  description="统计概览将展示正常会员结构、职务 1/3 比例提示及严格满足财务恒等式的年度收缴概况。"
+                />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/config"
+            element={
+              <RequirePermission anyOf={['config:manage']}>
+                <ModulePlaceholderPage
+                  title="规则与字典配置"
+                  subtitle="年度会费标准版本、单位类型/行业同义词与提醒参数"
+                  stageTag="M1 · 即将开放（T5）"
+                  description="规则配置将支持各年度版本化会费标准维护、单位类型与行业同义词管理，修改标准不影响已生成的历史应缴。"
+                />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/admin/users"
+            element={
+              <RequirePermission anyOf={['users:manage']}>
+                <AdminUsersPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/admin/audit-logs"
+            element={
+              <RequirePermission anyOf={['audit:read']}>
+                <AdminAuditLogsPage />
+              </RequirePermission>
+            }
+          />
+          <Route path="/" element={<HomeRedirect />} />
+          <Route path="*" element={<HomeRedirect />} />
+        </Routes>
+      </AuthProvider>
     </BrowserRouter>
   );
 }

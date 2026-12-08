@@ -4,8 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "node -e \"console.log('@chamber/e2e typecheck placeholder (Playwright tests implemented in T3-T8)')\"",
-    "build": "node -e \"console.log('@chamber/e2e build placeholder (no build artifact)')\"",
-    "test": "node -e \"console.log('@chamber/e2e placeholder: Playwright E2E suite will be added in T3-T8')\""
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "node -e \"console.log('@chamber/e2e has no build artifact')\"",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
   }
 }
