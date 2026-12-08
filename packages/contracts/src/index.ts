@@ -6,3 +6,5 @@ export * from './envelope.js';
 export * from './auth.js';
 export * from './admin-users.js';
 export * from './audit-logs.js';
+export * from './config.js';
+export * from './members.js';

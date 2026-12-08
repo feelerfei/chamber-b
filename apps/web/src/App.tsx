@@ -5,7 +5,10 @@ import { AuthProvider } from './lib/AuthProvider';
 import { useAuth } from './lib/auth-context';
 import { AdminAuditLogsPage } from './pages/AdminAuditLogsPage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
+import { ConfigPage } from './pages/ConfigPage';
 import { LoginPage } from './pages/LoginPage';
+import { MemberDetailPage } from './pages/MemberDetailPage';
+import { MembersListPage } from './pages/MembersListPage';
 import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
 import { NoAccessPage } from './pages/NoAccessPage';
 
@@ -90,12 +93,15 @@ export function App() {
             path="/members"
             element={
               <RequirePermission anyOf={['members:read']}>
-                <ModulePlaceholderPage
-                  title="会员名册"
-                  subtitle="会员档案、主/关联单位、在任职务与入会资格管理"
-                  stageTag="M1 · 即将开放（T3）"
-                  description="会员名册将支持按姓名、单位、职务、行业、会籍状态与信息待补筛选，并严格按岗位隔离手机号字段。"
-                />
+                <MembersListPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/members/:id"
+            element={
+              <RequirePermission anyOf={['members:read']}>
+                <MemberDetailPage />
               </RequirePermission>
             }
           />
@@ -142,12 +148,7 @@ export function App() {
             path="/config"
             element={
               <RequirePermission anyOf={['config:manage']}>
-                <ModulePlaceholderPage
-                  title="规则与字典配置"
-                  subtitle="年度会费标准版本、单位类型/行业同义词与提醒参数"
-                  stageTag="M1 · 即将开放（T5）"
-                  description="规则配置将支持各年度版本化会费标准维护、单位类型与行业同义词管理，修改标准不影响已生成的历史应缴。"
-                />
+                <ConfigPage />
               </RequirePermission>
             }
           />

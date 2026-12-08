@@ -1,15 +1,30 @@
 import type {
+  AddOrganizationContactRequest,
   AdminUserDto,
   ApiErrorEnvelope,
   AuditLogDto,
   AuthUserDto,
   CaptchaResponseData,
+  ChangeMemberStatusRequest,
+  ChangeMemberTitleRequest,
   ChangePasswordRequest,
   CreateAdminUserRequest,
+  CreateMemberRequest,
+  DictionariesResponseData,
+  DictionaryType,
   LoginRequest,
+  MemberDetailDto,
+  MemberListItemDto,
+  OrganizationSummaryDto,
   PaginatedData,
+  QualificationType,
   ResetAdminUserPasswordRequest,
   UpdateAdminUserRequest,
+  UpdateDictionaryItemsRequest,
+  UpdateMemberRequest,
+  UpdateQualificationRequest,
+  UpdateSystemConfigsRequest,
+  UpsertMemberOrganizationRequest,
 } from '@chamber/contracts';
 
 const CSRF_COOKIE_NAME = 'chamber_csrf';
@@ -79,7 +94,7 @@ interface ApiRequestOptions {
   skipUnauthorizedRedirect?: boolean;
 }
 
-function buildQueryString(params: Record<string, string | number | undefined>): string {
+function buildQueryString(params: Record<string, string | number | boolean | undefined>): string {
   const sp = new URLSearchParams();
   for (const [key, val] of Object.entries(params)) {
     if (val !== undefined && val !== '') {
@@ -88,6 +103,57 @@ function buildQueryString(params: Record<string, string | number | undefined>): 
   }
   const str = sp.toString();
   return str ? `?${str}` : '';
+}
+
+export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  const csrfToken = readCsrfCookie();
+  if (csrfToken) {
+    headers['X-CSRF-Token'] = csrfToken;
+  }
+
+  const response = await fetch(path, {
+    method: 'POST',
+    headers,
+    credentials: 'include',
+    body: formData,
+  });
+
+  const text = await response.text();
+  let parsed: unknown = null;
+  if (text.length > 0) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!response.ok) {
+    const errPayload = (parsed as Partial<ApiErrorEnvelope> | null)?.error;
+    const code = errPayload?.code ?? 'INTERNAL_SERVER_ERROR';
+    const message = errPayload?.message ?? `上传失败（HTTP ${response.status}）`;
+
+    if (response.status === 401 && SESSION_INVALID_ERROR_CODES.has(code)) {
+      unauthorizedHandler?.(code);
+    }
+
+    throw new ApiClientError(
+      response.status,
+      code,
+      message,
+      errPayload?.details,
+      errPayload?.requestId,
+    );
+  }
+
+  const envelope = parsed as { data: T } | null;
+  if (!envelope || !('data' in envelope)) {
+    throw new ApiClientError(response.status, 'INTERNAL_SERVER_ERROR', '服务端响应格式异常');
+  }
+  return envelope.data;
 }
 
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
@@ -259,5 +325,166 @@ export const auditLogsApi = {
       targetType: params.targetType,
     });
     return apiRequest<PaginatedData<AuditLogDto>>(`/api/v1/audit-logs${qs}`);
+  },
+};
+
+export const configApi = {
+  getDictionaries(): Promise<DictionariesResponseData> {
+    return apiRequest<DictionariesResponseData>('/api/v1/config/dictionaries');
+  },
+  updateDictionary(
+    dictType: DictionaryType,
+    payload: UpdateDictionaryItemsRequest,
+  ): Promise<DictionariesResponseData> {
+    return apiRequest<DictionariesResponseData>(`/api/v1/config/dictionaries/${dictType}`, {
+      method: 'PUT',
+      body: payload,
+    });
+  },
+  updateSystemConfigs(payload: UpdateSystemConfigsRequest): Promise<DictionariesResponseData> {
+    return apiRequest<DictionariesResponseData>('/api/v1/config/dictionaries/SYSTEM_CONFIG', {
+      method: 'PUT',
+      body: payload,
+    });
+  },
+};
+
+export interface OrganizationsListParams {
+  page?: number;
+  pageSize?: number;
+  q?: string;
+}
+
+export const organizationsApi = {
+  list(params: OrganizationsListParams = {}): Promise<PaginatedData<OrganizationSummaryDto>> {
+    const qs = buildQueryString({
+      page: params.page,
+      pageSize: params.pageSize,
+      q: params.q,
+    });
+    return apiRequest<PaginatedData<OrganizationSummaryDto>>(`/api/v1/organizations${qs}`);
+  },
+};
+
+export interface MembersListParams {
+  page?: number;
+  pageSize?: number;
+  q?: string;
+  titleCode?: string;
+  industryCode?: string;
+  unitTypeCode?: string;
+  membershipStatus?: string;
+  hasMissingInfo?: boolean;
+}
+
+export const membersApi = {
+  list(params: MembersListParams = {}): Promise<PaginatedData<MemberListItemDto>> {
+    const qs = buildQueryString({
+      page: params.page,
+      pageSize: params.pageSize,
+      q: params.q,
+      titleCode: params.titleCode,
+      industryCode: params.industryCode,
+      unitTypeCode: params.unitTypeCode,
+      membershipStatus: params.membershipStatus,
+      hasMissingInfo: params.hasMissingInfo,
+    });
+    return apiRequest<PaginatedData<MemberListItemDto>>(`/api/v1/members${qs}`);
+  },
+  get(memberId: string): Promise<MemberDetailDto> {
+    return apiRequest<MemberDetailDto>(`/api/v1/members/${encodeURIComponent(memberId)}`);
+  },
+  create(payload: CreateMemberRequest): Promise<MemberDetailDto> {
+    return apiRequest<MemberDetailDto>('/api/v1/members', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  update(memberId: string, payload: UpdateMemberRequest): Promise<MemberDetailDto> {
+    return apiRequest<MemberDetailDto>(`/api/v1/members/${encodeURIComponent(memberId)}`, {
+      method: 'PATCH',
+      body: payload,
+    });
+  },
+  changeStatus(memberId: string, payload: ChangeMemberStatusRequest): Promise<MemberDetailDto> {
+    return apiRequest<MemberDetailDto>(`/api/v1/members/${encodeURIComponent(memberId)}/status`, {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  changeTitle(memberId: string, payload: ChangeMemberTitleRequest): Promise<MemberDetailDto> {
+    return apiRequest<MemberDetailDto>(`/api/v1/members/${encodeURIComponent(memberId)}/title`, {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  updateQualification(
+    memberId: string,
+    qualificationType: QualificationType,
+    payload: UpdateQualificationRequest,
+  ): Promise<MemberDetailDto> {
+    return apiRequest<MemberDetailDto>(
+      `/api/v1/members/${encodeURIComponent(memberId)}/qualifications/${qualificationType}`,
+      {
+        method: 'PATCH',
+        body: payload,
+      },
+    );
+  },
+  upsertOrganization(
+    memberId: string,
+    payload: UpsertMemberOrganizationRequest,
+  ): Promise<MemberDetailDto> {
+    return apiRequest<MemberDetailDto>(
+      `/api/v1/members/${encodeURIComponent(memberId)}/organizations`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
+  },
+  removeOrganization(memberId: string, orgId: string): Promise<MemberDetailDto> {
+    return apiRequest<MemberDetailDto>(
+      `/api/v1/members/${encodeURIComponent(memberId)}/organizations/${encodeURIComponent(orgId)}`,
+      {
+        method: 'DELETE',
+      },
+    );
+  },
+  addOrganizationContact(
+    memberId: string,
+    orgId: string,
+    payload: AddOrganizationContactRequest,
+  ): Promise<MemberDetailDto> {
+    return apiRequest<MemberDetailDto>(
+      `/api/v1/members/${encodeURIComponent(memberId)}/organizations/${encodeURIComponent(orgId)}/contacts`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
+  },
+  removeOrganizationContact(
+    memberId: string,
+    orgId: string,
+    contactId: string,
+  ): Promise<MemberDetailDto> {
+    return apiRequest<MemberDetailDto>(
+      `/api/v1/members/${encodeURIComponent(memberId)}/organizations/${encodeURIComponent(orgId)}/contacts/${encodeURIComponent(contactId)}`,
+      {
+        method: 'DELETE',
+      },
+    );
+  },
+  uploadApprovalFile(memberId: string, file: File, note?: string): Promise<MemberDetailDto> {
+    const formData = new FormData();
+    if (note && note.trim().length > 0) {
+      formData.append('note', note.trim());
+    }
+    formData.append('file', file);
+    return apiUpload<MemberDetailDto>(
+      `/api/v1/members/${encodeURIComponent(memberId)}/approval-files`,
+      formData,
+    );
   },
 };

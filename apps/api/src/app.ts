@@ -1,4 +1,5 @@
 import { API_ERROR_CODES } from '@chamber/contracts';
+import multipart from '@fastify/multipart';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { ZodError } from 'zod';
@@ -7,11 +8,16 @@ import { createDbPool } from './db/pool.js';
 import { registerAdminUserRoutes } from './routes/admin-users.routes.js';
 import { registerAuditLogRoutes } from './routes/audit-logs.routes.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
+import { registerConfigRoutes } from './routes/config.routes.js';
+import { registerMemberRoutes } from './routes/members.routes.js';
 import { AppError } from './security/errors.js';
+import { MAX_ATTACHMENT_SIZE_BYTES } from './security/file-validation.js';
 import { createSecurityMiddleware } from './security/middleware.js';
 import { AdminUsersService } from './services/admin-users.service.js';
 import { AuditService } from './services/audit.service.js';
 import { AuthService } from './services/auth.service.js';
+import { ConfigService } from './services/config.service.js';
+import { MembersService } from './services/members.service.js';
 import { LocalDiskStorage } from './storage/local-disk-storage.js';
 import type { StorageAdapter } from './storage/storage-adapter.js';
 
@@ -42,7 +48,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const ownPool = !options.pool;
   const pool = options.pool ?? createDbPool(env.databaseUrl);
   const storage = options.storage ?? new LocalDiskStorage(env.storageLocalDir);
-  void storage;
 
   const app = Fastify({
     trustProxy: options.trustProxy ?? env.trustProxy,
@@ -69,9 +74,20 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           },
   });
 
+  void app.register(multipart, {
+    limits: {
+      fileSize: MAX_ATTACHMENT_SIZE_BYTES,
+      files: 1,
+      fields: 10,
+      fieldSize: 4096,
+    },
+  });
+
   const auditService = new AuditService(pool);
   const authService = new AuthService(pool, env, auditService);
   const adminUsersService = new AdminUsersService(pool, env, auditService);
+  const configService = new ConfigService(pool, auditService);
+  const membersService = new MembersService(pool, storage, auditService);
   const security = createSecurityMiddleware(authService, env);
 
   // 基础响应安全头
@@ -188,6 +204,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   registerAuthRoutes(app, authService, env);
   registerAdminUserRoutes(app, adminUsersService, security);
   registerAuditLogRoutes(app, auditService, security);
+  registerConfigRoutes(app, configService, security);
+  registerMemberRoutes(app, membersService, security);
 
   if (ownPool) {
     app.addHook('onClose', async () => {

@@ -15,6 +15,7 @@
   "dependencies": {
     "@chamber/contracts": "workspace:*",
     "@chamber/domain": "workspace:*",
+    "@fastify/multipart": "^10.1.9",
     "fastify": "^5.2.2",
     "pg": "^8.14.1",
     "pino": "^9.6.0",

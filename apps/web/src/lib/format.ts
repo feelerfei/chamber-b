@@ -25,11 +25,26 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   ADMIN_USER_CREATED: '新建系统账号',
   ADMIN_USER_UPDATED: '更新账号信息/状态',
   ADMIN_USER_PASSWORD_RESET: '管理员重置密码',
+  MEMBER_CREATED: '新建会员档案',
+  MEMBER_UPDATED: '更新会员档案',
+  MEMBER_STATUS_CHANGED: '变更会籍状态',
+  MEMBER_TITLE_CHANGED: '调整在任职务',
+  MEMBER_QUALIFICATION_UPDATED: '更新入会资格核验',
+  MEMBER_ORG_LINKED: '新增关联单位',
+  MEMBER_PRIMARY_ORG_SWITCHED: '切换主单位',
+  MEMBER_ORG_UNLINKED: '解除关联单位',
+  MEMBER_ORG_CONTACT_ADDED: '新增单位联系人',
+  MEMBER_ORG_CONTACT_REMOVED: '移除单位联系人',
+  MEMBER_APPROVAL_FILE_UPLOADED: '上传/替换签批文件',
+  CONFIG_DICTIONARY_UPDATED: '更新数据字典',
+  SYSTEM_CONFIG_UPDATED: '更新系统参数',
 };
 
 const AUDIT_TARGET_LABELS: Record<string, string> = {
   USER: '系统账号',
   MEMBER: '会员档案',
+  ORGANIZATION: '会员单位',
+  DICTIONARY: '数据字典',
   DUES_ASSESSMENT: '会费应缴',
   DUES_PAYMENT: '会费收款',
   SYSTEM: '系统配置',
@@ -41,4 +56,26 @@ export function formatAuditAction(action: string): string {
 
 export function formatAuditTargetType(targetType: string): string {
   return AUDIT_TARGET_LABELS[targetType] ?? targetType;
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function formatFenToYuan(fen: number | null | undefined): string {
+  if (fen === null || fen === undefined) {
+    return '待定';
+  }
+  const negative = fen < 0;
+  const abs = Math.abs(fen);
+  const yuan = Math.floor(abs / 100);
+  const cents = String(abs % 100).padStart(2, '0');
+  const formattedYuan = yuan.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${negative ? '-' : ''}¥${formattedYuan}.${cents}`;
 }
