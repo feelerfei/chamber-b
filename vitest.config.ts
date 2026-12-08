@@ -9,5 +9,15 @@ export default defineConfig({
       'apps/**/*.unit.test.ts',
     ],
     exclude: ['**/node_modules/**', '**/dist/**', '**/*.integration.test.ts'],
+    coverage: {
+      provider: 'v8',
+      include: ['packages/domain/src/**/*.ts'],
+      thresholds: {
+        lines: 100,
+        branches: 100,
+        functions: 100,
+        statements: 100,
+      },
+    },
   },
 });
