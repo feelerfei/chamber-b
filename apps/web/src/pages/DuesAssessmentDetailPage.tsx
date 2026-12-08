@@ -7,23 +7,31 @@ import {
   INVOICE_STATUS_LABELS,
   MEMBERSHIP_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
+  PAYMENT_METHODS,
   PAYMENT_STATUS_LABELS,
   YuanStringToFenSchema,
   type CertificateStatus,
+  type CreateDuesPaymentRequestInput,
   type DuesAssessmentDetailDto,
+  type DuesPaymentDto,
   type FullDuesAssessmentDetailDto,
   type FullDuesPaymentDto,
+  type FullVoucherUsageDto,
   type InvoiceStatus,
+  type PaymentMethod,
   type UpdateDuesInvoiceCertRequest,
+  type VoucherUsageDto,
 } from '@chamber/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowLeft,
+  Ban,
   CalendarClock,
   Edit3,
   FileCheck2,
   MessageSquare,
+  PlusCircle,
   ReceiptText,
   ShieldAlert,
   ShieldCheck,
@@ -40,6 +48,7 @@ import {
   formatFenToInputYuan,
   formatFenToYuan,
   getDuesStatusBadgeClass,
+  getShanghaiTodayIsoDate,
 } from '../lib/format';
 
 function isFullDetail(detail: DuesAssessmentDetailDto): detail is FullDuesAssessmentDetailDto {
@@ -52,6 +61,25 @@ function isFullPayment(
   return 'recordedByDisplayName' in payment;
 }
 
+function isFullVoucherUsage(usage: VoucherUsageDto): usage is FullVoucherUsageDto {
+  return 'memberName' in usage;
+}
+
+function generateClientIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `pay-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function parseVoucherUsagesFromDetails(details: Record<string, unknown> | undefined): VoucherUsageDto[] {
+  const raw = details?.existingUsages;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.filter((item): item is VoucherUsageDto => typeof item === 'object' && item !== null);
+}
+
 export function DuesAssessmentDetailPage() {
   const { id } = useParams<{ id: string }>();
   const assessmentId = id ?? '';
@@ -60,6 +88,8 @@ export function DuesAssessmentDetailPage() {
 
   const canManage = hasPermission('dues:manage');
   const canReadComm = hasPermission('dues:comm_read');
+  const canCreatePayment = hasPermission('dues:payment_create');
+  const canVoidPayment = hasPermission('dues:payment_void');
 
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -96,21 +126,57 @@ export function DuesAssessmentDetailPage() {
   const [certDateInput, setCertDateInput] = useState('');
   const [invoiceCertError, setInvoiceCertError] = useState<string | null>(null);
 
+  // 5. T6 登记收款弹窗状态（含表单级 Idempotency-Key 与 409 超额/凭证拆分确认）
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentIdempotencyKey, setPaymentIdempotencyKey] = useState<string>(() =>
+    generateClientIdempotencyKey(),
+  );
+  const [payAmountYuan, setPayAmountYuan] = useState('');
+  const [payPaidAt, setPayPaidAt] = useState(() => getShanghaiTodayIsoDate());
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('BANK_TRANSFER');
+  const [payVoucherNo, setPayVoucherNo] = useState('');
+  const [payPayerName, setPayPayerName] = useState('');
+  const [payRemark, setPayRemark] = useState('');
+  const [payError, setPayError] = useState<string | null>(null);
+  const [payOverpayPrompt, setPayOverpayPrompt] = useState<{
+    message: string;
+    projectedPaidFen: number;
+    projectedOverpaidFen: number;
+  } | null>(null);
+  const [payConfirmOverpaid, setPayConfirmOverpaid] = useState(false);
+  const [payOverpaidReason, setPayOverpaidReason] = useState('');
+  const [payVoucherSplitPrompt, setPayVoucherSplitPrompt] = useState<{
+    message: string;
+    voucherNo: string;
+    existingUsages: VoucherUsageDto[];
+  } | null>(null);
+  const [payConfirmVoucherSplit, setPayConfirmVoucherSplit] = useState(false);
+
+  // 6. T6 作废收款弹窗状态（仅 dues:payment_void 角色挂载）
+  const [voidTargetPayment, setVoidTargetPayment] = useState<DuesPaymentDto | null>(null);
+  const [voidReasonInput, setVoidReasonInput] = useState('');
+  const [voidError, setVoidError] = useState<string | null>(null);
+
   const detailQuery = useQuery({
     queryKey: ['dues-assessment-detail', assessmentId],
     queryFn: () => duesApi.getAssessment(assessmentId),
     enabled: Boolean(assessmentId),
   });
 
-  const refreshDetail = async (updated: FullDuesAssessmentDetailDto, successMessage: string) => {
+  const refreshDetail = async (updated: DuesAssessmentDetailDto, successMessage: string) => {
     queryClient.setQueryData(['dues-assessment-detail', assessmentId], updated);
     setBannerError(null);
     setBannerSuccess(successMessage);
-    await Promise.all([
+    const invalidations: Array<Promise<unknown>> = [
       queryClient.invalidateQueries({ queryKey: ['dues-assessment-detail', assessmentId] }),
       queryClient.invalidateQueries({ queryKey: ['dues-assessments'] }),
-      queryClient.invalidateQueries({ queryKey: ['member-detail', updated.memberId] }),
-    ]);
+    ];
+    if (isFullDetail(updated)) {
+      invalidations.push(
+        queryClient.invalidateQueries({ queryKey: ['member-detail', updated.memberId] }),
+      );
+    }
+    await Promise.all(invalidations);
   };
 
   const adjustAmountMutation = useMutation({
@@ -190,6 +256,85 @@ export function DuesAssessmentDetailPage() {
     },
     onError: (err) => {
       setInvoiceCertError(err instanceof ApiClientError ? err.message : '保存开票与发证状态失败');
+    },
+  });
+
+  const createPaymentMutation = useMutation({
+    mutationFn: (vars: { payload: CreateDuesPaymentRequestInput; idempotencyKey: string }) =>
+      duesApi.createPayment(assessmentId, vars.payload, vars.idempotencyKey),
+    onSuccess: async (result) => {
+      setPaymentOpen(false);
+      setPayOverpayPrompt(null);
+      setPayVoucherSplitPrompt(null);
+      setPayConfirmOverpaid(false);
+      setPayOverpaidReason('');
+      setPayConfirmVoucherSplit(false);
+      setPayError(null);
+      await refreshDetail(
+        result.assessment,
+        `已成功登记收款 ${formatFenToYuan(result.payment.amountFen)}（当前会费状态：${DUES_STATUS_LABELS[result.assessment.status]}）`,
+      );
+    },
+    onError: (err) => {
+      if (err instanceof ApiClientError && err.status === 409) {
+        if (err.code === API_ERROR_CODES.OVERPAY_CONFIRMATION_REQUIRED) {
+          const projectedPaidFen = Number(err.details?.projectedPaidAmountFen ?? 0);
+          const projectedOverpaidFen = Number(err.details?.projectedOverpaidAmountFen ?? 0);
+          setPayOverpayPrompt({
+            message: err.message,
+            projectedPaidFen: Number.isFinite(projectedPaidFen) ? projectedPaidFen : 0,
+            projectedOverpaidFen: Number.isFinite(projectedOverpaidFen) ? projectedOverpaidFen : 0,
+          });
+          setPayError(null);
+          setPaymentIdempotencyKey(generateClientIdempotencyKey());
+          return;
+        }
+        if (err.code === API_ERROR_CODES.VOUCHER_SPLIT_CONFIRMATION_REQUIRED) {
+          setPayVoucherSplitPrompt({
+            message: err.message,
+            voucherNo: String(err.details?.voucherNo ?? payVoucherNo.trim()),
+            existingUsages: parseVoucherUsagesFromDetails(err.details),
+          });
+          setPayError(null);
+          setPaymentIdempotencyKey(generateClientIdempotencyKey());
+          return;
+        }
+        if (err.code === API_ERROR_CODES.PAYMENT_CONFIRMATIONS_REQUIRED) {
+          const projectedPaidFen = Number(err.details?.projectedPaidAmountFen ?? 0);
+          const projectedOverpaidFen = Number(err.details?.projectedOverpaidAmountFen ?? 0);
+          setPayOverpayPrompt({
+            message: `本次收款登记后将超出年度应缴（超额 ${formatFenToYuan(Number.isFinite(projectedOverpaidFen) ? projectedOverpaidFen : 0)}），请勾选确认超额并填写原因`,
+            projectedPaidFen: Number.isFinite(projectedPaidFen) ? projectedPaidFen : 0,
+            projectedOverpaidFen: Number.isFinite(projectedOverpaidFen) ? projectedOverpaidFen : 0,
+          });
+          setPayVoucherSplitPrompt({
+            message: `凭证号「${String(err.details?.voucherNo ?? payVoucherNo.trim())}」已被其他年度应缴记录使用，请核对已用记录并勾选确认拆分`,
+            voucherNo: String(err.details?.voucherNo ?? payVoucherNo.trim()),
+            existingUsages: parseVoucherUsagesFromDetails(err.details),
+          });
+          setPayError(null);
+          setPaymentIdempotencyKey(generateClientIdempotencyKey());
+          return;
+        }
+      }
+      setPayError(err instanceof ApiClientError ? err.message : '登记收款失败，请稍后重试');
+    },
+  });
+
+  const voidPaymentMutation = useMutation({
+    mutationFn: (vars: { paymentId: string; voidReason: string }) =>
+      duesApi.voidPayment(vars.paymentId, { voidReason: vars.voidReason }),
+    onSuccess: async (result) => {
+      setVoidTargetPayment(null);
+      setVoidReasonInput('');
+      setVoidError(null);
+      await refreshDetail(
+        result.assessment,
+        `已作废收款 ${formatFenToYuan(result.payment.amountFen)}（原记录保留为已作废${result.payment.voucherNo ? `，凭证号 ${result.payment.voucherNo} 已释放可重录` : ''}）`,
+      );
+    },
+    onError: (err) => {
+      setVoidError(err instanceof ApiClientError ? err.message : '作废收款失败，请稍后重试');
     },
   });
 
@@ -292,6 +437,108 @@ export function DuesAssessmentDetailPage() {
       invoiceDate: invoiceStatusInput === 'ISSUED' ? invoiceDateInput.trim() || null : null,
       certificateStatus: certStatusInput,
       certificateDate: certStatusInput === 'ISSUED' ? certDateInput.trim() || null : null,
+    });
+  };
+
+  const openPaymentDialog = (detailObj: DuesAssessmentDetailDto) => {
+    const defaultAmount =
+      detailObj.unpaidAmountFen > 0 ? formatFenToInputYuan(detailObj.unpaidAmountFen) : '';
+    setPaymentIdempotencyKey(generateClientIdempotencyKey());
+    setPayAmountYuan(defaultAmount);
+    setPayPaidAt(getShanghaiTodayIsoDate());
+    setPayMethod('BANK_TRANSFER');
+    setPayVoucherNo('');
+    setPayPayerName('');
+    setPayRemark('');
+    setPayError(null);
+    setPayOverpayPrompt(null);
+    setPayConfirmOverpaid(false);
+    setPayOverpaidReason('');
+    setPayVoucherSplitPrompt(null);
+    setPayConfirmVoucherSplit(false);
+    setPaymentOpen(true);
+  };
+
+  const resetPaymentCoreChanged = () => {
+    setPaymentIdempotencyKey(generateClientIdempotencyKey());
+    setPayOverpayPrompt(null);
+    setPayConfirmOverpaid(false);
+    setPayOverpaidReason('');
+    setPayVoucherSplitPrompt(null);
+    setPayConfirmVoucherSplit(false);
+    setPayError(null);
+  };
+
+  const handlePaymentSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (createPaymentMutation.isPending) return;
+    setPayError(null);
+
+    const parsedFen = YuanStringToFenSchema.safeParse(payAmountYuan.trim());
+    if (!parsedFen.success || parsedFen.data <= 0) {
+      setPayError('请输入大于 0 的收款金额（元），最多保留两位小数');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(payPaidAt.trim())) {
+      setPayError('请选择有效的到账日期');
+      return;
+    }
+    if (payVoucherSplitPrompt && !payConfirmVoucherSplit) {
+      setPayError('请核对已用凭证记录并勾选「确认拆分登记」后再提交');
+      return;
+    }
+    if (payOverpayPrompt) {
+      if (!payConfirmOverpaid) {
+        setPayError('请先勾选确认本次超额收款后再提交');
+        return;
+      }
+      if (!payOverpaidReason.trim()) {
+        setPayError('确认超额收款时必须填写超额原因说明');
+        return;
+      }
+    }
+
+    const trimmedVoucher = payVoucherNo.trim();
+    const trimmedPayer = payPayerName.trim();
+    const trimmedRemark = payRemark.trim();
+    const trimmedOverpaidReason = payOverpaidReason.trim();
+
+    createPaymentMutation.mutate({
+      idempotencyKey: paymentIdempotencyKey,
+      payload: {
+        amountFen: parsedFen.data,
+        paidAt: payPaidAt.trim(),
+        paymentMethod: payMethod,
+        voucherNo: trimmedVoucher.length > 0 ? trimmedVoucher : null,
+        payerName: trimmedPayer.length > 0 ? trimmedPayer : null,
+        remark: trimmedRemark.length > 0 ? trimmedRemark : null,
+        confirmOverpaid: Boolean(payOverpayPrompt && payConfirmOverpaid),
+        overpaidReason:
+          payOverpayPrompt && payConfirmOverpaid && trimmedOverpaidReason.length > 0
+            ? trimmedOverpaidReason
+            : null,
+        confirmVoucherSplit: Boolean(payVoucherSplitPrompt && payConfirmVoucherSplit),
+      },
+    });
+  };
+
+  const openVoidDialog = (payment: DuesPaymentDto) => {
+    setVoidTargetPayment(payment);
+    setVoidReasonInput('');
+    setVoidError(null);
+  };
+
+  const handleVoidSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!voidTargetPayment || voidPaymentMutation.isPending) return;
+    setVoidError(null);
+    if (!voidReasonInput.trim()) {
+      setVoidError('请填写收款作废原因');
+      return;
+    }
+    voidPaymentMutation.mutate({
+      paymentId: voidTargetPayment.id,
+      voidReason: voidReasonInput.trim(),
     });
   };
 
@@ -612,7 +859,7 @@ export function DuesAssessmentDetailPage() {
               </div>
             </section>
 
-            {/* 3. 收款流水展示区（兼容 T6 收款登记与作废扩展） */}
+            {/* 3. 收款流水与登记/作废操作区（T6） */}
             <section className="rounded-xl border border-warm-border bg-warm-card p-4 sm:p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -621,10 +868,40 @@ export function DuesAssessmentDetailPage() {
                     收款流水明细（{detail.payments.length} 笔）
                   </h3>
                 </div>
-                <span className="text-[11px] text-ink-muted">
-                  收款登记、凭证拆分与作废操作将于 T6 开放
-                </span>
+                {canCreatePayment ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {detail.isPendingVerify || detail.expectedAmountFen === null ? (
+                      <span
+                        data-testid="payment-blocked-hint"
+                        className="text-[11px] text-status-overdue"
+                      >
+                        {detail.isPendingVerify
+                          ? '待核实状态下禁止登记收款'
+                          : '应缴金额待定状态下禁止登记收款'}
+                      </span>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={detail.isPendingVerify || detail.expectedAmountFen === null}
+                      onClick={() => openPaymentDialog(detail)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-pine px-3 py-1.5 text-xs font-medium text-white hover:bg-pine-hover disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                      登记收款
+                    </button>
+                  </div>
+                ) : null}
               </div>
+
+              {/* DEC-07: 财务角色不展示作废按钮，提供清晰纠错指引 */}
+              {canCreatePayment && !canVoidPayment ? (
+                <div
+                  data-testid="finance-void-guidance"
+                  className="rounded-lg border border-bronze/35 bg-bronze-soft/60 px-3 py-2 text-[11px] text-ink"
+                >
+                  操作提示：如登记有误请联系理事长/秘书长作废后重录（财务岗位不可自行作废收款记录）。
+                </div>
+              ) : null}
 
               {detail.payments.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-warm-border bg-warm-paper/40 p-4 text-xs text-ink-muted">
@@ -635,6 +912,7 @@ export function DuesAssessmentDetailPage() {
                   {detail.payments.map((payment) => (
                     <div
                       key={payment.id}
+                      data-testid={`payment-row-${payment.status.toLowerCase()}`}
                       className={`rounded-lg border p-3 space-y-1.5 ${
                         payment.status === 'VOIDED'
                           ? 'border-slate-200 bg-slate-50/70 opacity-80'
@@ -669,9 +947,21 @@ export function DuesAssessmentDetailPage() {
                             </span>
                           ) : null}
                         </div>
-                        <span className="text-[11px] text-ink-muted">
-                          到账日期：{payment.paidAt}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-ink-muted">
+                            到账日期：{payment.paidAt}
+                          </span>
+                          {canVoidPayment && payment.status === 'ACTIVE' ? (
+                            <button
+                              type="button"
+                              onClick={() => openVoidDialog(payment)}
+                              className="inline-flex items-center gap-1 rounded-md border border-status-overdue/35 bg-white px-2 py-1 text-[11px] font-medium text-status-overdue hover:bg-red-50"
+                            >
+                              <Ban className="w-3 h-3" aria-hidden="true" />
+                              作废收款
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-ink-muted break-words">
@@ -696,7 +986,16 @@ export function DuesAssessmentDetailPage() {
                       {payment.status === 'VOIDED' && payment.voidReason ? (
                         <div className="text-[11px] text-status-overdue break-words">
                           作废原因：{payment.voidReason}
-                          {payment.voidedAt ? `（${formatBeijingDateTime(payment.voidedAt)}）` : ''}
+                          {isFullPayment(payment) && payment.voidedByDisplayName
+                            ? `（操作人：${payment.voidedByDisplayName}`
+                            : payment.voidedAt
+                              ? '（'
+                              : ''}
+                          {payment.voidedAt
+                            ? `${isFullPayment(payment) && payment.voidedByDisplayName ? '，' : ''}${formatBeijingDateTime(payment.voidedAt)}）`
+                            : isFullPayment(payment) && payment.voidedByDisplayName
+                              ? '）'
+                              : ''}
                         </div>
                       ) : null}
                     </div>
@@ -1127,6 +1426,342 @@ export function DuesAssessmentDetailPage() {
               </button>
             </div>
           </form>
+        </ModalDialog>
+      ) : null}
+
+      {/* 弹窗 5：登记会费收款（T6，含表单级 Idempotency-Key 与 409 超额/跨应缴凭证拆分确认） */}
+      {canCreatePayment && detail ? (
+        <ModalDialog
+          open={paymentOpen}
+          onOpenChange={setPaymentOpen}
+          title="登记会费收款"
+          description={`${detail.year} 年度 · ${detail.primaryOrgNameSnapshot}（系统自动携带防重提交幂等键，防止重复入账）`}
+          size="lg"
+        >
+          <form onSubmit={handlePaymentSubmit} className="space-y-3 text-xs">
+            {payError ? (
+              <div
+                role="alert"
+                className="rounded-lg border border-status-overdue/30 bg-red-50 px-3 py-2 text-status-overdue"
+              >
+                {payError}
+              </div>
+            ) : null}
+
+            <div className="rounded-lg bg-warm-paper/70 border border-warm-border p-2.5 text-[11px] text-ink-muted grid grid-cols-3 gap-2">
+              <div className="min-w-0">
+                <div>应缴金额</div>
+                <div className="font-semibold text-pine tabular-nums break-words">
+                  {formatFenToYuan(detail.expectedAmountFen)}
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div>当前已收</div>
+                <div className="font-semibold text-status-paid tabular-nums break-words">
+                  {formatFenToYuan(detail.paidAmountFen)}
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div>{detail.overpaidAmountFen > 0 ? '当前超额' : '剩余未收'}</div>
+                <div className="font-semibold text-ink tabular-nums break-words">
+                  {detail.overpaidAmountFen > 0
+                    ? formatFenToYuan(detail.overpaidAmountFen)
+                    : formatFenToYuan(detail.unpaidAmountFen)}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="font-medium text-ink">本次收款金额（元）*</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  required
+                  value={payAmountYuan}
+                  onChange={(e) => {
+                    setPayAmountYuan(e.target.value);
+                    resetPaymentCoreChanged();
+                  }}
+                  placeholder="例如 1000 或 500.50"
+                  className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs font-mono text-ink"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="font-medium text-ink">到账日期 *</span>
+                <input
+                  type="date"
+                  required
+                  value={payPaidAt}
+                  onChange={(e) => {
+                    setPayPaidAt(e.target.value);
+                    resetPaymentCoreChanged();
+                  }}
+                  className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="font-medium text-ink">收款方式 *</span>
+                <select
+                  value={payMethod}
+                  onChange={(e) => {
+                    setPayMethod(e.target.value as PaymentMethod);
+                    resetPaymentCoreChanged();
+                  }}
+                  className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
+                >
+                  {PAYMENT_METHODS.map((method) => (
+                    <option key={method} value={method}>
+                      {PAYMENT_METHOD_LABELS[method]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="font-medium text-ink">银行回单/凭证号（选填）</span>
+                <input
+                  type="text"
+                  maxLength={128}
+                  value={payVoucherNo}
+                  onChange={(e) => {
+                    setPayVoucherNo(e.target.value);
+                    resetPaymentCoreChanged();
+                  }}
+                  placeholder="同一应缴不可重复，跨会员支持拆分确认"
+                  className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
+                />
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="font-medium text-ink">付款人/打款户名（选填）</span>
+              <input
+                type="text"
+                maxLength={128}
+                value={payPayerName}
+                onChange={(e) => {
+                  setPayPayerName(e.target.value);
+                  resetPaymentCoreChanged();
+                }}
+                placeholder="例如：公司对公账户名称或实际付款人"
+                className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="font-medium text-ink">收款备注（选填）</span>
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={payRemark}
+                onChange={(e) => {
+                  setPayRemark(e.target.value);
+                  resetPaymentCoreChanged();
+                }}
+                placeholder="可记录分次收款说明、对账备注等"
+                className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
+              />
+            </label>
+
+            {/* 409 跨应缴凭证号拆分确认区（按角色严格展示字段） */}
+            {payVoucherSplitPrompt ? (
+              <div
+                role="alert"
+                data-testid="payment-voucher-split-confirmation-box"
+                className="rounded-lg border border-amber-400 bg-amber-50 p-3 space-y-2.5 text-xs"
+              >
+                <div className="font-semibold text-status-deferred flex items-start gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span className="break-words">{payVoucherSplitPrompt.message}</span>
+                </div>
+
+                {payVoucherSplitPrompt.existingUsages.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-ink">
+                      该凭证号（{payVoucherSplitPrompt.voucherNo}）已用于以下有效收款：
+                    </div>
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                      {payVoucherSplitPrompt.existingUsages.map((usage) => (
+                        <div
+                          key={usage.paymentId}
+                          className="rounded-md border border-amber-200 bg-white px-2.5 py-2 text-[11px] space-y-0.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="font-medium text-ink break-words">
+                              {usage.year} 年度 · {usage.primaryOrgNameSnapshot}
+                              {isFullVoucherUsage(usage) ? `（${usage.memberName}）` : ''}
+                            </span>
+                            <span className="font-semibold text-pine tabular-nums">
+                              {formatFenToYuan(usage.amountFen)}
+                            </span>
+                          </div>
+                          <div className="text-ink-muted flex flex-wrap gap-x-3 gap-y-0.5">
+                            <span>到账日：{usage.paidAt}</span>
+                            <span>方式：{PAYMENT_METHOD_LABELS[usage.paymentMethod]}</span>
+                            {usage.payerName ? <span>付款人：{usage.payerName}</span> : null}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                <label className="flex items-start gap-2 cursor-pointer text-ink">
+                  <input
+                    type="checkbox"
+                    checked={payConfirmVoucherSplit}
+                    onChange={(e) => {
+                      setPayConfirmVoucherSplit(e.target.checked);
+                      setPaymentIdempotencyKey(generateClientIdempotencyKey());
+                    }}
+                    className="mt-0.5 accent-pine"
+                  />
+                  <span>我已核对以上已用记录，确认将此凭证号拆分登记到本年度应缴</span>
+                </label>
+              </div>
+            ) : null}
+
+            {/* 409 超额收款二次确认区 */}
+            {payOverpayPrompt ? (
+              <div
+                role="alert"
+                data-testid="payment-overpay-confirmation-box"
+                className="rounded-lg border border-amber-400 bg-amber-50 p-3 space-y-2.5 text-xs"
+              >
+                <div className="font-semibold text-status-deferred flex items-start gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span className="break-words">{payOverpayPrompt.message}</span>
+                </div>
+                <div className="text-[11px] text-ink-muted flex flex-wrap gap-x-4 gap-y-0.5">
+                  <span>预计累计已收：{formatFenToYuan(payOverpayPrompt.projectedPaidFen)}</span>
+                  <span>预计超额：{formatFenToYuan(payOverpayPrompt.projectedOverpaidFen)}</span>
+                </div>
+                <label className="flex items-start gap-2 cursor-pointer text-ink">
+                  <input
+                    type="checkbox"
+                    checked={payConfirmOverpaid}
+                    onChange={(e) => {
+                      setPayConfirmOverpaid(e.target.checked);
+                      setPaymentIdempotencyKey(generateClientIdempotencyKey());
+                    }}
+                    className="mt-0.5 accent-pine"
+                  />
+                  <span>我已确认本次收款将导致该年度变为「超额」，仍需继续登记</span>
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-ink">超额原因说明 *</span>
+                  <textarea
+                    rows={2}
+                    required={payConfirmOverpaid}
+                    maxLength={500}
+                    value={payOverpaidReason}
+                    onChange={(e) => {
+                      setPayOverpaidReason(e.target.value);
+                      setPaymentIdempotencyKey(generateClientIdempotencyKey());
+                    }}
+                    placeholder="例如：企业重复汇款待核对退回 / 会员自愿多缴"
+                    className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
+                  />
+                </label>
+              </div>
+            ) : null}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPaymentOpen(false)}
+                className="rounded-lg border border-warm-border bg-white px-3.5 py-2 text-xs font-medium text-ink hover:bg-warm-paper"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={createPaymentMutation.isPending}
+                className="rounded-lg bg-pine px-4 py-2 text-xs font-medium text-white hover:bg-pine-hover disabled:opacity-60"
+              >
+                {createPaymentMutation.isPending
+                  ? '提交中...'
+                  : payOverpayPrompt || payVoucherSplitPrompt
+                    ? '确认并登记收款'
+                    : '确认登记收款'}
+              </button>
+            </div>
+          </form>
+        </ModalDialog>
+      ) : null}
+
+      {/* 弹窗 6：作废收款（仅 dues:payment_void 理事长/秘书长挂载，DEC-07） */}
+      {canVoidPayment && detail ? (
+        <ModalDialog
+          open={Boolean(voidTargetPayment)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setVoidTargetPayment(null);
+              setVoidError(null);
+            }
+          }}
+          title="作废会费收款记录"
+          description="作废后该笔流水将保留为「已作废」留痕，永不物理删除；原凭证号将立即释放可供重新录入。"
+        >
+          {voidTargetPayment ? (
+            <form onSubmit={handleVoidSubmit} className="space-y-3 text-xs">
+              {voidError ? (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-status-overdue/30 bg-red-50 px-3 py-2 text-status-overdue"
+                >
+                  {voidError}
+                </div>
+              ) : null}
+
+              <div className="rounded-lg border border-warm-border bg-warm-paper/60 p-3 space-y-1 text-[11px] text-ink-muted">
+                <div>
+                  作废金额：
+                  <strong className="text-pine tabular-nums">
+                    {formatFenToYuan(voidTargetPayment.amountFen)}
+                  </strong>
+                </div>
+                <div>到账日期：{voidTargetPayment.paidAt}</div>
+                <div>收款方式：{PAYMENT_METHOD_LABELS[voidTargetPayment.paymentMethod]}</div>
+                <div>凭证号：{voidTargetPayment.voucherNo ?? '—'}</div>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="font-medium text-ink">作废原因 *</span>
+                <textarea
+                  rows={3}
+                  required
+                  maxLength={500}
+                  value={voidReasonInput}
+                  onChange={(e) => setVoidReasonInput(e.target.value)}
+                  placeholder="例如：银行回单金额录入有误，作废后按实际到账金额重录"
+                  className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
+                />
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setVoidTargetPayment(null)}
+                  className="rounded-lg border border-warm-border bg-white px-3.5 py-2 text-xs font-medium text-ink hover:bg-warm-paper"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={voidPaymentMutation.isPending}
+                  className="rounded-lg bg-status-overdue px-4 py-2 text-xs font-medium text-white hover:opacity-95 disabled:opacity-60"
+                >
+                  {voidPaymentMutation.isPending ? '处理中...' : '确认作废'}
+                </button>
+              </div>
+            </form>
+          ) : null}
         </ModalDialog>
       ) : null}
     </AppShell>

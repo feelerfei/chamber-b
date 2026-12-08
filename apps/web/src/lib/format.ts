@@ -50,6 +50,9 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   DUES_PENDING_VERIFY_MARKED: '标记会费待核实',
   DUES_PENDING_VERIFY_CLEARED: '解除会费待核实',
   DUES_INVOICE_CERT_UPDATED: '维护开票与会员证状态',
+  DUES_PAYMENT_RECORDED: '登记会费收款',
+  DUES_PAYMENT_VOIDED: '作废会费收款',
+  DUES_LEDGER_EXPORTED: '导出会费台账',
 };
 
 const AUDIT_TARGET_LABELS: Record<string, string> = {
@@ -108,6 +111,24 @@ export function formatFenToInputYuan(fen: number | null | undefined): string {
     return String(yuan);
   }
   return `${yuan}.${String(cents).padStart(2, '0')}`;
+}
+
+export function getShanghaiTodayIsoDate(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  let year = '';
+  let month = '';
+  let day = '';
+  for (const part of parts) {
+    if (part.type === 'year') year = part.value;
+    else if (part.type === 'month') month = part.value;
+    else if (part.type === 'day') day = part.value;
+  }
+  return `${year}-${month}-${day}`;
 }
 
 export function getDuesStatusBadgeClass(status: DuesStatus): string {

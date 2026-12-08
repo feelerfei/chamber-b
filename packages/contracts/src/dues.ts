@@ -408,3 +408,118 @@ export const UpdateDuesInvoiceCertRequestSchema = z
   );
 
 export type UpdateDuesInvoiceCertRequest = z.infer<typeof UpdateDuesInvoiceCertRequestSchema>;
+
+// ============================================================================
+// 4. T6 收款登记、作废、跨应缴凭证拆分与台账导出 Schema（Spec 02 §F6, DEC-06）
+// ============================================================================
+
+export const CreateDuesPaymentRequestSchema = z
+  .object({
+    amountFen: AmountFenPositiveSchema,
+    paidAt: IsoDateSchema,
+    paymentMethod: PaymentMethodSchema,
+    voucherNo: OptionalTrimmedString(128),
+    payerName: OptionalTrimmedString(128),
+    remark: OptionalTrimmedString(500),
+    confirmOverpaid: z.boolean().optional().default(false),
+    overpaidReason: OptionalTrimmedString(500),
+    confirmVoucherSplit: z.boolean().optional().default(false),
+  })
+  .strict();
+
+export type CreateDuesPaymentRequest = z.infer<typeof CreateDuesPaymentRequestSchema>;
+export type CreateDuesPaymentRequestInput = z.input<typeof CreateDuesPaymentRequestSchema>;
+
+export const VoidDuesPaymentRequestSchema = z
+  .object({
+    voidReason: z
+      .string()
+      .trim()
+      .min(1, '请填写收款作废原因')
+      .max(500, '作废原因不能超过 500 个字符'),
+  })
+  .strict();
+
+export type VoidDuesPaymentRequest = z.infer<typeof VoidDuesPaymentRequestSchema>;
+
+// 跨应缴凭证号拆分冲突的已用记录 DTO：按角色严格分拆 .strip()
+// 财务专用 DTO 严禁包含 memberName / memberId / personName / phone / remark
+export const FinanceVoucherUsageDtoSchema = z
+  .object({
+    paymentId: z.string().uuid(),
+    assessmentId: z.string().uuid(),
+    year: YearSchema,
+    primaryOrgNameSnapshot: z.string(),
+    amountFen: AmountFenPositiveSchema,
+    paidAt: IsoDateSchema,
+    paymentMethod: PaymentMethodSchema,
+    payerName: z.string().nullable(),
+  })
+  .strip();
+
+export type FinanceVoucherUsageDto = z.infer<typeof FinanceVoucherUsageDtoSchema>;
+
+export const FullVoucherUsageDtoSchema = FinanceVoucherUsageDtoSchema.extend({
+  memberName: z.string(),
+}).strip();
+
+export type FullVoucherUsageDto = z.infer<typeof FullVoucherUsageDtoSchema>;
+export type VoucherUsageDto = FullVoucherUsageDto | FinanceVoucherUsageDto;
+
+export const FinanceDuesPaymentActionResultDtoSchema = z
+  .object({
+    payment: FinanceDuesPaymentDtoSchema,
+    assessment: FinanceDuesAssessmentDetailDtoSchema,
+  })
+  .strip();
+
+export type FinanceDuesPaymentActionResultDto = z.infer<
+  typeof FinanceDuesPaymentActionResultDtoSchema
+>;
+
+export const FullDuesPaymentActionResultDtoSchema = z
+  .object({
+    payment: FullDuesPaymentDtoSchema,
+    assessment: FullDuesAssessmentDetailDtoSchema,
+  })
+  .strip();
+
+export type FullDuesPaymentActionResultDto = z.infer<typeof FullDuesPaymentActionResultDtoSchema>;
+export type DuesPaymentActionResultDto =
+  | FullDuesPaymentActionResultDto
+  | FinanceDuesPaymentActionResultDto;
+
+export const ExportDuesQuerySchema = z.object({
+  year: z
+    .union([z.number(), z.string()])
+    .optional()
+    .transform((v) => {
+      if (v === undefined) return undefined;
+      if (typeof v === 'string') {
+        const trimmed = v.trim();
+        if (trimmed === '') return undefined;
+        return Number(trimmed);
+      }
+      return v;
+    })
+    .pipe(YearSchema.optional()),
+  status: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined))
+    .pipe(DuesStatusSchema.optional()),
+  titleCode: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined))
+    .pipe(z.union([StandardTitleCodeSchema, z.literal('NONE')]).optional()),
+  q: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+});
+
+export type ExportDuesQuery = z.infer<typeof ExportDuesQuerySchema>;

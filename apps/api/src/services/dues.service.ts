@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   API_ERROR_CODES,
   CERTIFICATE_STATUS_LABELS,
@@ -5,22 +6,30 @@ import {
   DuesRulesResponseDataSchema,
   FinanceDuesAssessmentDetailDtoSchema,
   FinanceDuesAssessmentListItemDtoSchema,
+  FinanceDuesPaymentActionResultDtoSchema,
+  FinanceVoucherUsageDtoSchema,
   FullDuesAssessmentDetailDtoSchema,
   FullDuesAssessmentListItemDtoSchema,
+  FullDuesPaymentActionResultDtoSchema,
+  FullVoucherUsageDtoSchema,
   GenerateDuesYearResultDtoSchema,
   INVOICE_STATUS_LABELS,
+  PAYMENT_METHOD_LABELS,
   STANDARD_TITLE_CODES,
   STANDARD_TITLE_LABELS,
   type AdjustDuesAmountRequest,
   type CertificateStatus,
   type CommMethod,
   type CommReplyType,
+  type CreateDuesPaymentRequest,
   type DuesAssessmentDetailDto,
   type DuesAssessmentListItemDto,
+  type DuesPaymentActionResultDto,
   type DuesRuleSetDto,
   type DuesRulesResponseData,
   type FinanceDuesAssessmentDetailDto,
   type FullDuesAssessmentDetailDto,
+  type FullDuesPaymentActionResultDto,
   type GenerateDuesYearResultDto,
   type InvoiceStatus,
   type ListDuesAssessmentsQuery,
@@ -33,6 +42,8 @@ import {
   type UpdateDuesInvoiceCertRequest,
   type UpdateDuesPendingVerifyRequest,
   type UpsertDuesRuleSetRequest,
+  type VoidDuesPaymentRequest,
+  type VoucherUsageDto,
 } from '@chamber/contracts';
 import {
   computeDuesStatus,
@@ -193,10 +204,87 @@ function assertValidYear(year: number): void {
   }
 }
 
+export interface RecordPaymentServiceResult {
+  statusCode: number;
+  data: DuesPaymentActionResultDto;
+  replayed: boolean;
+}
+
+interface FinanceVoucherUsageRow {
+  payment_id: string;
+  assessment_id: string;
+  year: number;
+  primary_org_name_snapshot: string;
+  amount_fen: string;
+  paid_at: string;
+  payment_method: PaymentMethod;
+  payer_name: string | null;
+}
+
+interface FullVoucherUsageRow extends FinanceVoucherUsageRow {
+  member_name: string;
+}
+
+interface LockedPaymentRow {
+  id: string;
+  assessment_id: string;
+  amount_fen: string;
+  paid_at: string;
+  payment_method: PaymentMethod;
+  voucher_no: string | null;
+  payer_name: string | null;
+  remark: string | null;
+  is_split_voucher: boolean;
+  is_overpaid_confirmed: boolean;
+  overpaid_reason: string | null;
+  status: PaymentStatus;
+}
+
 function assertValidAssessmentId(assessmentId: string): void {
   if (!isUuid(assessmentId)) {
     throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的会费应缴记录');
   }
+}
+
+function assertValidPaymentId(paymentId: string): void {
+  if (!isUuid(paymentId)) {
+    throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的会费收款记录');
+  }
+}
+
+function validateIdempotencyKey(rawKey: string | undefined): string {
+  const trimmed = typeof rawKey === 'string' ? rawKey.trim() : '';
+  if (trimmed.length === 0) {
+    throw new AppError(
+      400,
+      API_ERROR_CODES.IDEMPOTENCY_KEY_REQUIRED,
+      '登记收款必须携带请求头 Idempotency-Key',
+    );
+  }
+  if (trimmed.length > 128 || !/^[!-~]{1,128}$/.test(trimmed)) {
+    throw new AppError(
+      400,
+      API_ERROR_CODES.VALIDATION_ERROR,
+      '请求头 Idempotency-Key 格式无效，长度须在 1 至 128 个可见 ASCII 字符之间',
+    );
+  }
+  return trimmed;
+}
+
+function computePaymentRequestHash(assessmentId: string, input: CreateDuesPaymentRequest): string {
+  const canonicalPayload = {
+    assessmentId,
+    amountFen: input.amountFen,
+    paidAt: input.paidAt,
+    paymentMethod: input.paymentMethod,
+    voucherNo: input.voucherNo ?? null,
+    payerName: input.payerName ?? null,
+    remark: input.remark ?? null,
+    confirmOverpaid: Boolean(input.confirmOverpaid),
+    overpaidReason: input.overpaidReason ?? null,
+    confirmVoucherSplit: Boolean(input.confirmVoucherSplit),
+  };
+  return createHash('sha256').update(JSON.stringify(canonicalPayload)).digest('hex');
 }
 
 function formatExpectedAmountLabel(amountFen: number | null): string {
@@ -226,7 +314,7 @@ function mapRuleSetRow(row: DuesRuleSetRow, rawItems: DuesRuleItemRow[]): DuesRu
   });
 }
 
-function computeDerivedAssessmentFields(row: {
+export function computeDerivedAssessmentFields(row: {
   is_pending_verify: boolean;
   expected_amount_fen: string | null;
   paid_amount_fen: string;
@@ -269,7 +357,7 @@ function computeDerivedAssessmentFields(row: {
  * 与 @chamber/domain.computeDuesStatus 逐分支严格等价的 SQL 8 级状态表达式，
  * 用于带 status 筛选时的精准分页计数与过滤；每行返回时仍经 computeDuesStatus 复算。
  */
-function buildSqlDuesStatusCase(todayParamPlaceholder: string): string {
+export function buildSqlDuesStatusCase(todayParamPlaceholder: string): string {
   return `CASE
     WHEN da.is_pending_verify THEN 'PENDING_VERIFY'
     WHEN da.expected_amount_fen IS NULL THEN 'TBD'
@@ -1694,6 +1782,652 @@ export class DuesService {
       const updated = await this.loadFullAssessmentDetail(client, actor, assessmentId);
       await client.query('COMMIT');
       return updated;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  // ============================================================================
+  // 5. T6 收款登记（强一致事务、无死锁锁序、幂等防重、凭证拆分、超额确认）与作废
+  // ============================================================================
+
+  /**
+   * 登记会费收款（POST /api/v1/dues/assessments/:id/payments，dues:payment_create）。
+   * 严格遵循 Spec 03 §3.1 无死锁锁序 DAG：
+   *   1) idempotency_keys（按调用人 + scope + key）
+   *   2) pg_advisory_xact_lock('dues_voucher:' || voucherNo)（仅当 voucherNo 非空）
+   *   3) SELECT ... FROM dues_assessments WHERE id = $1 FOR UPDATE
+   */
+  async recordPayment(
+    actor: ActorContext,
+    assessmentId: string,
+    input: CreateDuesPaymentRequest,
+    rawIdempotencyKey: string | undefined,
+  ): Promise<RecordPaymentServiceResult> {
+    requirePermission(actor, 'dues:payment_create');
+    assertNonAiChannel(actor);
+    assertValidAssessmentId(assessmentId);
+
+    const idempotencyKey = validateIdempotencyKey(rawIdempotencyKey);
+    const requestHash = computePaymentRequestHash(assessmentId, input);
+    const isFullView = hasPermission(actor, 'dues:read_full');
+
+    const voucherNo = input.voucherNo ?? null;
+    const payerName = input.payerName ?? null;
+    const remark = input.remark ?? null;
+    const overpaidReason = input.overpaidReason ?? null;
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      // 锁序 ①：idempotency_keys 幂等抢占/重放校验（含并发首笔回滚后次笔 FOR UPDATE 无行的重试插入）
+      let idempotencyRowId: string | null = null;
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const insertIdem = await client.query<{ id: string }>(
+          `INSERT INTO idempotency_keys (
+             actor_user_id,
+             scope,
+             idempotency_key,
+             request_hash,
+             status
+           ) VALUES ($1, 'CREATE_PAYMENT', $2, $3, 'PROCESSING')
+           ON CONFLICT (actor_user_id, scope, idempotency_key) DO NOTHING
+           RETURNING id`,
+          [actor.userId, idempotencyKey, requestHash],
+        );
+
+        if (insertIdem.rows[0]) {
+          idempotencyRowId = insertIdem.rows[0].id;
+          break;
+        }
+
+        const existingRes = await client.query<{
+          id: string;
+          request_hash: string;
+          status: 'PROCESSING' | 'COMPLETED';
+          response_status: number | null;
+          response_body_json: unknown;
+        }>(
+          `SELECT id, request_hash, status, response_status, response_body_json
+           FROM idempotency_keys
+           WHERE actor_user_id = $1
+             AND scope = 'CREATE_PAYMENT'
+             AND idempotency_key = $2
+           FOR UPDATE`,
+          [actor.userId, idempotencyKey],
+        );
+
+        const existing = existingRes.rows[0];
+        if (!existing) {
+          // 并发首笔回滚释放了唯一键，重新尝试插入抢占
+          continue;
+        }
+
+        if (existing.request_hash !== requestHash) {
+          throw new AppError(
+            409,
+            API_ERROR_CODES.IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD,
+            '相同的 Idempotency-Key 已被用于不同参数的收款请求，请重新提交',
+            { details: { idempotencyKey } },
+          );
+        }
+
+        if (existing.status === 'COMPLETED' && existing.response_body_json !== null) {
+          // 按当前调用人权限重新执行 .strip() 投影防御，杜绝任何跨角色字段泄露
+          const replayedData = isFullView
+            ? FullDuesPaymentActionResultDtoSchema.parse(existing.response_body_json)
+            : FinanceDuesPaymentActionResultDtoSchema.parse(existing.response_body_json);
+          await client.query('ROLLBACK');
+          return {
+            statusCode: existing.response_status ?? 201,
+            data: replayedData,
+            replayed: true,
+          };
+        }
+
+        throw new AppError(
+          409,
+          API_ERROR_CODES.IDEMPOTENCY_CONFLICT,
+          '相同的收款请求正在处理中，请稍后重试',
+          { details: { idempotencyKey } },
+        );
+      }
+
+      if (!idempotencyRowId) {
+        throw new AppError(
+          409,
+          API_ERROR_CODES.IDEMPOTENCY_CONFLICT,
+          '并发请求繁忙，请稍后重试',
+          { details: { idempotencyKey } },
+        );
+      }
+
+      // 锁序 ②：若凭证号非空，先取事务咨询锁（串行化跨应缴拆分校验，严禁死锁）
+      if (voucherNo !== null) {
+        await client.query(
+          `SELECT pg_advisory_xact_lock(hashtext('dues_voucher:' || $1::text))`,
+          [voucherNo],
+        );
+      }
+
+      // 锁序 ③：锁定父 dues_assessments 行（绝对串行化同一应缴并发收款，A11）
+      const locked = await this.lockAssessmentForUpdate(client, assessmentId);
+
+      // 状态阻断校验（A09）：待核实或应缴待定一律拦截并回滚释放幂等键
+      if (locked.is_pending_verify) {
+        throw new AppError(
+          409,
+          API_ERROR_CODES.PAYMENT_BLOCKED_BY_STATUS,
+          '该年度会费当前处于「待核实」状态，禁止登记收款，请先由理事长或秘书长核实解除后再操作',
+          {
+            details: {
+              assessmentId: locked.id,
+              reason: 'PENDING_VERIFY',
+            },
+          },
+        );
+      }
+
+      if (locked.expected_amount_fen === null) {
+        throw new AppError(
+          409,
+          API_ERROR_CODES.PAYMENT_BLOCKED_BY_STATUS,
+          '该年度会费应缴金额尚未确定（待定），禁止登记收款，请先由理事长或秘书长确认应缴金额',
+          {
+            details: {
+              assessmentId: locked.id,
+              reason: 'TBD',
+            },
+          },
+        );
+      }
+
+      const expectedAmountFen = Number(locked.expected_amount_fen);
+
+      // 同应缴有效凭证号查重（A12）：仅 ACTIVE 拦截，VOIDED 已释放可重录
+      if (voucherNo !== null) {
+        const sameDupRes = await client.query<{ id: string }>(
+          `SELECT id
+           FROM dues_payments
+           WHERE assessment_id = $1
+             AND voucher_no = $2
+             AND status = 'ACTIVE'
+           LIMIT 1`,
+          [assessmentId, voucherNo],
+        );
+        if (sameDupRes.rows[0]) {
+          throw new AppError(
+            409,
+            API_ERROR_CODES.DUPLICATE_VOUCHER_SAME_ASSESSMENT,
+            `当前应缴记录下已存在有效的相同凭证号「${voucherNo}」，请勿重复登记；如原记录有误请联系理事长或秘书长作废后重录`,
+            {
+              details: {
+                assessmentId: locked.id,
+                voucherNo,
+                existingPaymentId: sameDupRes.rows[0].id,
+              },
+            },
+          );
+        }
+      }
+
+      // 跨应缴有效凭证号拆分检测（A12，按角色物理分流查询并经独立 .strip() Schema 裁剪）
+      let existingUsages: VoucherUsageDto[] = [];
+      if (voucherNo !== null) {
+        if (isFullView) {
+          const usagesRes = await client.query<FullVoucherUsageRow>(
+            `SELECT
+               dp.id AS payment_id,
+               dp.assessment_id,
+               da.year,
+               da.primary_org_name_snapshot,
+               p.name AS member_name,
+               dp.amount_fen::text AS amount_fen,
+               to_char(dp.paid_at, 'YYYY-MM-DD') AS paid_at,
+               dp.payment_method,
+               dp.payer_name
+             FROM dues_payments dp
+             JOIN dues_assessments da ON da.id = dp.assessment_id
+             JOIN members m ON m.id = da.member_id
+             JOIN persons p ON p.id = m.person_id
+             WHERE dp.voucher_no = $1
+               AND dp.status = 'ACTIVE'
+               AND dp.assessment_id <> $2
+             ORDER BY dp.paid_at DESC, dp.recorded_at DESC, dp.id DESC`,
+            [voucherNo, assessmentId],
+          );
+          existingUsages = usagesRes.rows.map((u) =>
+            FullVoucherUsageDtoSchema.parse({
+              paymentId: u.payment_id,
+              assessmentId: u.assessment_id,
+              year: u.year,
+              primaryOrgNameSnapshot: u.primary_org_name_snapshot,
+              memberName: u.member_name,
+              amountFen: Number(u.amount_fen),
+              paidAt: u.paid_at,
+              paymentMethod: u.payment_method,
+              payerName: u.payer_name,
+            }),
+          );
+        } else {
+          // 财务角色物理不 JOIN members / persons，绝不暴露 memberName / memberId / phone
+          const usagesRes = await client.query<FinanceVoucherUsageRow>(
+            `SELECT
+               dp.id AS payment_id,
+               dp.assessment_id,
+               da.year,
+               da.primary_org_name_snapshot,
+               dp.amount_fen::text AS amount_fen,
+               to_char(dp.paid_at, 'YYYY-MM-DD') AS paid_at,
+               dp.payment_method,
+               dp.payer_name
+             FROM dues_payments dp
+             JOIN dues_assessments da ON da.id = dp.assessment_id
+             WHERE dp.voucher_no = $1
+               AND dp.status = 'ACTIVE'
+               AND dp.assessment_id <> $2
+             ORDER BY dp.paid_at DESC, dp.recorded_at DESC, dp.id DESC`,
+            [voucherNo, assessmentId],
+          );
+          existingUsages = usagesRes.rows.map((u) =>
+            FinanceVoucherUsageDtoSchema.parse({
+              paymentId: u.payment_id,
+              assessmentId: u.assessment_id,
+              year: u.year,
+              primaryOrgNameSnapshot: u.primary_org_name_snapshot,
+              amountFen: Number(u.amount_fen),
+              paidAt: u.paid_at,
+              paymentMethod: u.payment_method,
+              payerName: u.payer_name,
+            }),
+          );
+        }
+      }
+
+      const hasCrossVoucherUsages = existingUsages.length > 0;
+      const needsVoucherSplitConfirmation = hasCrossVoucherUsages && !input.confirmVoucherSplit;
+
+      // 超额收款检测（A05、A11）
+      const paidRes = await client.query<{ paid_amount_fen: string }>(
+        `SELECT COALESCE(SUM(amount_fen), 0)::text AS paid_amount_fen
+         FROM dues_payments
+         WHERE assessment_id = $1 AND status = 'ACTIVE'`,
+        [assessmentId],
+      );
+      const currentPaidFen = Number(paidRes.rows[0]?.paid_amount_fen ?? '0');
+      const projectedPaidFen = currentPaidFen + input.amountFen;
+      const isOverpaid = projectedPaidFen > expectedAmountFen;
+      const projectedOverpaidAmountFen = Math.max(0, projectedPaidFen - expectedAmountFen);
+      const needsOverpayConfirmation =
+        isOverpaid && (!input.confirmOverpaid || overpaidReason === null);
+
+      // 缺少确认项时回滚整个事务并释放幂等键
+      if (needsVoucherSplitConfirmation && needsOverpayConfirmation) {
+        throw new AppError(
+          409,
+          API_ERROR_CODES.PAYMENT_CONFIRMATIONS_REQUIRED,
+          `本次收款同时触发跨应缴凭证号拆分（凭证号「${voucherNo}」）与超额收款（将超额 ${formatFenAsCny(projectedOverpaidAmountFen)}），请核对已用明细并确认两项后再提交`,
+          {
+            details: {
+              reasons: ['VOUCHER_SPLIT', 'OVERPAID'],
+              assessmentId: locked.id,
+              voucherNo,
+              existingUsages,
+              expectedAmountFen,
+              currentPaidAmountFen: currentPaidFen,
+              incomingAmountFen: input.amountFen,
+              projectedPaidAmountFen: projectedPaidFen,
+              projectedOverpaidAmountFen,
+            },
+          },
+        );
+      }
+
+      if (needsVoucherSplitConfirmation) {
+        throw new AppError(
+          409,
+          API_ERROR_CODES.VOUCHER_SPLIT_CONFIRMATION_REQUIRED,
+          `凭证号「${voucherNo}」已被其他年度应缴记录使用，请核对已用记录并勾选「确认拆分登记」后提交`,
+          {
+            details: {
+              assessmentId: locked.id,
+              voucherNo,
+              existingUsages,
+            },
+          },
+        );
+      }
+
+      if (needsOverpayConfirmation) {
+        const msg =
+          input.confirmOverpaid && overpaidReason === null
+            ? '确认超额收款时必须填写超额原因说明'
+            : `登记本笔收款后累计已收将达到 ${formatFenAsCny(projectedPaidFen)}，超出年度应缴 ${formatFenAsCny(expectedAmountFen)}（超额 ${formatFenAsCny(projectedOverpaidAmountFen)}），请勾选确认超额并填写原因后提交`;
+        throw new AppError(409, API_ERROR_CODES.OVERPAY_CONFIRMATION_REQUIRED, msg, {
+          details: {
+            assessmentId: locked.id,
+            expectedAmountFen,
+            currentPaidAmountFen: currentPaidFen,
+            incomingAmountFen: input.amountFen,
+            projectedPaidAmountFen: projectedPaidFen,
+            projectedOverpaidAmountFen,
+          },
+        });
+      }
+
+      const isSplitVoucher = hasCrossVoucherUsages && input.confirmVoucherSplit;
+      const isOverpaidConfirmed = isOverpaid && input.confirmOverpaid && overpaidReason !== null;
+      const persistedOverpaidReason = isOverpaidConfirmed ? overpaidReason : null;
+
+      // 落库收款记录
+      const insertPayRes = await client.query<{ id: string }>(
+        `INSERT INTO dues_payments (
+           assessment_id,
+           amount_fen,
+           paid_at,
+           payment_method,
+           voucher_no,
+           payer_name,
+           remark,
+           is_split_voucher,
+           is_overpaid_confirmed,
+           overpaid_reason,
+           status,
+           recorded_by
+         ) VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, 'ACTIVE', $11)
+         RETURNING id`,
+        [
+          assessmentId,
+          input.amountFen,
+          input.paidAt,
+          input.paymentMethod,
+          voucherNo,
+          payerName,
+          remark,
+          isSplitVoucher,
+          isOverpaidConfirmed,
+          persistedOverpaidReason,
+          actor.userId,
+        ],
+      );
+      const paymentId = insertPayRes.rows[0]!.id;
+
+      await client.query(`UPDATE dues_assessments SET updated_at = now() WHERE id = $1`, [
+        assessmentId,
+      ]);
+
+      // 写入会员时间线（明确展示收款金额，Spec 02 §F6.1）
+      const timelineNotes: string[] = [
+        PAYMENT_METHOD_LABELS[input.paymentMethod],
+        `到账日 ${input.paidAt}`,
+      ];
+      if (voucherNo) {
+        timelineNotes.push(`凭证号 ${voucherNo}`);
+      }
+      if (isSplitVoucher) {
+        timelineNotes.push('跨应缴拆分凭证');
+      }
+      if (isOverpaidConfirmed && persistedOverpaidReason) {
+        timelineNotes.push(`已确认超额：${persistedOverpaidReason}`);
+      }
+
+      await this.writeTimelineEvent(client, {
+        memberId: locked.member_id,
+        eventType: 'DUES_PAYMENT_RECORDED',
+        summary: `登记 ${locked.year} 年度会费收款：${formatFenAsCny(input.amountFen)}（${timelineNotes.join('，')}）`,
+        payload: {
+          assessmentId: locked.id,
+          paymentId,
+          year: locked.year,
+          amountFen: input.amountFen,
+          paidAt: input.paidAt,
+          paymentMethod: input.paymentMethod,
+          voucherNo,
+          payerName,
+          isSplitVoucher,
+          isOverpaidConfirmed,
+          overpaidReason: persistedOverpaidReason,
+          paidAmountFenAfter: projectedPaidFen,
+        },
+        actor,
+      });
+
+      // 写入不可篡改审计日志
+      await this.auditService.write(client, {
+        actorUserId: actor.userId,
+        actorUsername: actor.username,
+        actorRole: actor.roleCode,
+        action: 'DUES_PAYMENT_RECORDED',
+        targetType: 'DUES_PAYMENT',
+        targetId: paymentId,
+        targetLabel: `${locked.year}年度 ${locked.primary_org_name_snapshot} ${formatFenAsCny(input.amountFen)}`,
+        before: {
+          assessmentId: locked.id,
+          expectedAmountFen,
+          paidAmountFen: currentPaidFen,
+        },
+        after: {
+          paymentId,
+          assessmentId: locked.id,
+          year: locked.year,
+          amountFen: input.amountFen,
+          paidAt: input.paidAt,
+          paymentMethod: input.paymentMethod,
+          voucherNo,
+          payerName,
+          remark,
+          isSplitVoucher,
+          isOverpaidConfirmed,
+          overpaidReason: persistedOverpaidReason,
+          paidAmountFenAfter: projectedPaidFen,
+        },
+        reason: persistedOverpaidReason ?? remark,
+        requestId: actor.requestId,
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+
+      // 构造按角色严格投影后的返回体并持久化至 idempotency_keys
+      let actionResult: DuesPaymentActionResultDto;
+      if (isFullView) {
+        const updatedDetail = await this.loadFullAssessmentDetail(client, actor, assessmentId);
+        const createdPayment = updatedDetail.payments.find((p) => p.id === paymentId);
+        if (!createdPayment) {
+          throw new AppError(500, API_ERROR_CODES.INTERNAL_SERVER_ERROR, '收款记录读取异常');
+        }
+        actionResult = FullDuesPaymentActionResultDtoSchema.parse({
+          payment: createdPayment,
+          assessment: updatedDetail,
+        });
+      } else {
+        const updatedDetail = await this.loadFinanceAssessmentDetail(client, assessmentId);
+        const createdPayment = updatedDetail.payments.find((p) => p.id === paymentId);
+        if (!createdPayment) {
+          throw new AppError(500, API_ERROR_CODES.INTERNAL_SERVER_ERROR, '收款记录读取异常');
+        }
+        actionResult = FinanceDuesPaymentActionResultDtoSchema.parse({
+          payment: createdPayment,
+          assessment: updatedDetail,
+        });
+      }
+
+      await client.query(
+        `UPDATE idempotency_keys
+         SET status = 'COMPLETED',
+             response_status = 201,
+             response_body_json = $2::jsonb
+         WHERE id = $1`,
+        [idempotencyRowId, JSON.stringify(actionResult)],
+      );
+
+      await client.query('COMMIT');
+      return {
+        statusCode: 201,
+        data: actionResult,
+        replayed: false,
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * 作废收款（POST /api/v1/dues/payments/:paymentId/void，仅 dues:payment_void；财务明确禁止，DEC-07）。
+   * 锁序：先锁父 dues_assessments FOR UPDATE，再锁 dues_payments FOR UPDATE（永不物理删除，原凭证号立即可重录）。
+   */
+  async voidPayment(
+    actor: ActorContext,
+    paymentId: string,
+    input: VoidDuesPaymentRequest,
+  ): Promise<FullDuesPaymentActionResultDto> {
+    requirePermission(actor, 'dues:payment_void');
+    assertNonAiChannel(actor);
+    assertValidPaymentId(paymentId);
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      // 先查所属应缴 ID，严格保证先锁父 dues_assessments 再锁 dues_payments，防止与 recordPayment 死锁
+      const lookupRes = await client.query<{ assessment_id: string }>(
+        `SELECT assessment_id FROM dues_payments WHERE id = $1`,
+        [paymentId],
+      );
+      const assessmentId = lookupRes.rows[0]?.assessment_id;
+      if (!assessmentId) {
+        throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的会费收款记录');
+      }
+
+      const lockedAssessment = await this.lockAssessmentForUpdate(client, assessmentId);
+
+      const payRes = await client.query<LockedPaymentRow>(
+        `SELECT
+           id,
+           assessment_id,
+           amount_fen::text AS amount_fen,
+           to_char(paid_at, 'YYYY-MM-DD') AS paid_at,
+           payment_method,
+           voucher_no,
+           payer_name,
+           remark,
+           is_split_voucher,
+           is_overpaid_confirmed,
+           overpaid_reason,
+           status
+         FROM dues_payments
+         WHERE id = $1 AND assessment_id = $2
+         FOR UPDATE`,
+        [paymentId, assessmentId],
+      );
+      const payment = payRes.rows[0];
+      if (!payment) {
+        throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的会费收款记录');
+      }
+
+      if (payment.status === 'VOIDED') {
+        throw new AppError(
+          409,
+          API_ERROR_CODES.PAYMENT_ALREADY_VOIDED,
+          '该笔收款记录已作废，无需重复操作',
+          { details: { paymentId: payment.id } },
+        );
+      }
+
+      const beforePaidRes = await client.query<{ paid_amount_fen: string }>(
+        `SELECT COALESCE(SUM(amount_fen), 0)::text AS paid_amount_fen
+         FROM dues_payments
+         WHERE assessment_id = $1 AND status = 'ACTIVE'`,
+        [assessmentId],
+      );
+      const beforePaidFen = Number(beforePaidRes.rows[0]?.paid_amount_fen ?? '0');
+      const paymentAmountFen = Number(payment.amount_fen);
+      const afterPaidFen = Math.max(0, beforePaidFen - paymentAmountFen);
+
+      // 永不物理删除，仅置状态为 VOIDED 并记录经办、时间与作废原因；部分唯一索引自动释放原凭证号
+      await client.query(
+        `UPDATE dues_payments
+         SET status = 'VOIDED',
+             voided_by = $2,
+             voided_at = now(),
+             void_reason = $3
+         WHERE id = $1`,
+        [paymentId, actor.userId, input.voidReason],
+      );
+
+      await client.query(`UPDATE dues_assessments SET updated_at = now() WHERE id = $1`, [
+        assessmentId,
+      ]);
+
+      const voucherNote = payment.voucher_no ? `，原凭证号 ${payment.voucher_no} 已释放` : '';
+      await this.writeTimelineEvent(client, {
+        memberId: lockedAssessment.member_id,
+        eventType: 'DUES_PAYMENT_VOIDED',
+        summary: `作废 ${lockedAssessment.year} 年度会费收款：${formatFenAsCny(paymentAmountFen)}（到账日 ${payment.paid_at}${voucherNote}），作废原因：${input.voidReason}`,
+        payload: {
+          assessmentId: lockedAssessment.id,
+          paymentId: payment.id,
+          year: lockedAssessment.year,
+          amountFen: paymentAmountFen,
+          paidAt: payment.paid_at,
+          voucherNo: payment.voucher_no,
+          voidReason: input.voidReason,
+          paidAmountFenBefore: beforePaidFen,
+          paidAmountFenAfter: afterPaidFen,
+        },
+        actor,
+      });
+
+      await this.auditService.write(client, {
+        actorUserId: actor.userId,
+        actorUsername: actor.username,
+        actorRole: actor.roleCode,
+        action: 'DUES_PAYMENT_VOIDED',
+        targetType: 'DUES_PAYMENT',
+        targetId: payment.id,
+        targetLabel: `${lockedAssessment.year}年度 ${lockedAssessment.primary_org_name_snapshot} ${formatFenAsCny(paymentAmountFen)}`,
+        before: {
+          paymentId: payment.id,
+          assessmentId: lockedAssessment.id,
+          status: 'ACTIVE',
+          amountFen: paymentAmountFen,
+          voucherNo: payment.voucher_no,
+          paidAmountFen: beforePaidFen,
+        },
+        after: {
+          paymentId: payment.id,
+          assessmentId: lockedAssessment.id,
+          status: 'VOIDED',
+          amountFen: paymentAmountFen,
+          voucherNo: payment.voucher_no,
+          voidReason: input.voidReason,
+          paidAmountFen: afterPaidFen,
+        },
+        reason: input.voidReason,
+        requestId: actor.requestId,
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+
+      const updatedDetail = await this.loadFullAssessmentDetail(client, actor, assessmentId);
+      const voidedPayment = updatedDetail.payments.find((p) => p.id === paymentId);
+      if (!voidedPayment) {
+        throw new AppError(500, API_ERROR_CODES.INTERNAL_SERVER_ERROR, '作废后收款记录读取异常');
+      }
+
+      const result = FullDuesPaymentActionResultDtoSchema.parse({
+        payment: voidedPayment,
+        assessment: updatedDetail,
+      });
+
+      await client.query('COMMIT');
+      return result;
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;

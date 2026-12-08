@@ -19,6 +19,7 @@ import { AdminUsersService } from './services/admin-users.service.js';
 import { AuditService } from './services/audit.service.js';
 import { AuthService } from './services/auth.service.js';
 import { ConfigService } from './services/config.service.js';
+import { DuesExportService } from './services/dues-export.service.js';
 import { DuesService } from './services/dues.service.js';
 import { ImportsService } from './services/imports.service.js';
 import { MembersService } from './services/members.service.js';
@@ -92,6 +93,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const adminUsersService = new AdminUsersService(pool, env, auditService);
   const configService = new ConfigService(pool, auditService);
   const duesService = new DuesService(pool, auditService);
+  const duesExportService = new DuesExportService(pool, auditService);
   const membersService = new MembersService(pool, storage, auditService);
   const importsService = new ImportsService(pool, auditService);
   const security = createSecurityMiddleware(authService, env);
@@ -211,7 +213,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   registerAdminUserRoutes(app, adminUsersService, security);
   registerAuditLogRoutes(app, auditService, security);
   registerConfigRoutes(app, configService, security);
-  registerDuesRoutes(app, duesService, security);
+  registerDuesRoutes(app, duesService, duesExportService, security);
   registerMemberRoutes(app, membersService, security);
   registerImportRoutes(app, importsService, security);
 

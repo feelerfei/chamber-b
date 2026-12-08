@@ -10,14 +10,17 @@ import type {
   ChangeMemberTitleRequest,
   ChangePasswordRequest,
   CreateAdminUserRequest,
+  CreateDuesPaymentRequestInput,
   CreateMemberRequest,
   DictionariesResponseData,
   DictionaryType,
   DuesAssessmentDetailDto,
   DuesAssessmentListItemDto,
+  DuesPaymentActionResultDto,
   DuesRuleSetDto,
   DuesRulesResponseData,
   FullDuesAssessmentDetailDto,
+  FullDuesPaymentActionResultDto,
   GenerateDuesYearResultDto,
   ImportBatchDetailDto,
   ImportBatchListItemDto,
@@ -39,6 +42,7 @@ import type {
   UpdateSystemConfigsRequest,
   UpsertDuesRuleSetRequest,
   UpsertMemberOrganizationRequest,
+  VoidDuesPaymentRequest,
 } from '@chamber/contracts';
 
 const CSRF_COOKIE_NAME = 'chamber_csrf';
@@ -105,6 +109,7 @@ export function readCsrfCookie(): string | null {
 interface ApiRequestOptions {
   method?: string;
   body?: unknown;
+  headers?: Record<string, string>;
   skipUnauthorizedRedirect?: boolean;
 }
 
@@ -185,6 +190,10 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     if (csrfToken) {
       headers['X-CSRF-Token'] = csrfToken;
     }
+  }
+
+  if (options.headers) {
+    Object.assign(headers, options.headers);
   }
 
   const response = await fetch(path, {
@@ -569,6 +578,27 @@ export interface DuesAssessmentsListParams {
   q?: string;
 }
 
+export interface DuesExportParams {
+  year?: number;
+  status?: string;
+  titleCode?: string;
+  q?: string;
+}
+
+function parseFilenameFromContentDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const utf8Match = /filename\*=UTF-8''([^;\s]+)/i.exec(header);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1]);
+    } catch {
+      return utf8Match[1];
+    }
+  }
+  const asciiMatch = /filename="([^"]+)"/i.exec(header);
+  return asciiMatch?.[1] || fallback;
+}
+
 export const duesApi = {
   generateYear(year: number): Promise<GenerateDuesYearResultDto> {
     return apiRequest<GenerateDuesYearResultDto>(`/api/v1/dues/years/${year}/generate`, {
@@ -641,5 +671,78 @@ export const duesApi = {
         body: payload,
       },
     );
+  },
+  createPayment(
+    assessmentId: string,
+    payload: CreateDuesPaymentRequestInput,
+    idempotencyKey: string,
+  ): Promise<DuesPaymentActionResultDto> {
+    return apiRequest<DuesPaymentActionResultDto>(
+      `/api/v1/dues/assessments/${encodeURIComponent(assessmentId)}/payments`,
+      {
+        method: 'POST',
+        body: payload,
+        headers: {
+          'Idempotency-Key': idempotencyKey,
+        },
+      },
+    );
+  },
+  voidPayment(
+    paymentId: string,
+    payload: VoidDuesPaymentRequest,
+  ): Promise<FullDuesPaymentActionResultDto> {
+    return apiRequest<FullDuesPaymentActionResultDto>(
+      `/api/v1/dues/payments/${encodeURIComponent(paymentId)}/void`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
+  },
+  async exportLedger(params: DuesExportParams = {}): Promise<{ blob: Blob; filename: string }> {
+    const qs = buildQueryString({
+      year: params.year,
+      status: params.status,
+      titleCode: params.titleCode,
+      q: params.q,
+    });
+    const response = await fetch(`/api/v1/dues/export${qs}`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+
+    if (!response.ok) {
+      let parsed: unknown = null;
+      try {
+        const text = await response.text();
+        parsed = text ? JSON.parse(text) : null;
+      } catch {
+        parsed = null;
+      }
+      const errPayload = (parsed as Partial<ApiErrorEnvelope> | null)?.error;
+      const code = errPayload?.code ?? 'INTERNAL_SERVER_ERROR';
+      const message = errPayload?.message ?? `导出失败（HTTP ${response.status}）`;
+
+      if (response.status === 401 && SESSION_INVALID_ERROR_CODES.has(code)) {
+        unauthorizedHandler?.(code);
+      }
+
+      throw new ApiClientError(
+        response.status,
+        code,
+        message,
+        errPayload?.details,
+        errPayload?.requestId,
+      );
+    }
+
+    const blob = await response.blob();
+    const fallbackName = `天津市宁夏商会_${params.year ?? '全部'}年度会费台账.xlsx`;
+    const filename = parseFilenameFromContentDisposition(
+      response.headers.get('content-disposition'),
+      fallbackName,
+    );
+    return { blob, filename };
   },
 };

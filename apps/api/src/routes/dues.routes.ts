@@ -1,17 +1,22 @@
 import {
   AdjustDuesAmountRequestSchema,
   API_ERROR_CODES,
+  CreateDuesPaymentRequestSchema,
+  ExportDuesQuerySchema,
   GenerateDuesYearRequestSchema,
   ListDuesAssessmentsQuerySchema,
   UpdateDuesDeferralRequestSchema,
   UpdateDuesInvoiceCertRequestSchema,
   UpdateDuesPendingVerifyRequestSchema,
   UpsertDuesRuleSetRequestSchema,
+  VoidDuesPaymentRequestSchema,
   YearSchema,
 } from '@chamber/contracts';
 import type { FastifyInstance } from 'fastify';
 import { AppError } from '../security/errors.js';
+import { buildContentDisposition } from '../security/file-validation.js';
 import type { SecurityMiddleware } from '../security/middleware.js';
+import type { DuesExportService } from '../services/dues-export.service.js';
 import type { DuesService } from '../services/dues.service.js';
 
 function parseYearParam(rawYear: string): number {
@@ -28,6 +33,7 @@ function parseYearParam(rawYear: string): number {
 export function registerDuesRoutes(
   app: FastifyInstance,
   duesService: DuesService,
+  duesExportService: DuesExportService,
   security: SecurityMiddleware,
 ): void {
   const requireRuleRead = security.requireAnyPerm(['config:manage', 'dues:read_full']);
@@ -35,6 +41,9 @@ export function registerDuesRoutes(
   const requireDuesRead = security.requireAnyPerm(['dues:read_full', 'dues:read_finance']);
   const requireDuesGenerate = security.requirePerm('dues:generate');
   const requireDuesManage = security.requirePerm('dues:manage');
+  const requirePaymentCreate = security.requirePerm('dues:payment_create');
+  const requirePaymentVoid = security.requirePerm('dues:payment_void');
+  const requireDuesExport = security.requireAnyPerm(['dues:export_full', 'dues:export_finance']);
 
   // --------------------------------------------------------------------------
   // 1. 版本化年度会费规则配置（DEC-10）
@@ -142,6 +151,57 @@ export function registerDuesRoutes(
       const input = UpdateDuesInvoiceCertRequestSchema.parse(request.body ?? {});
       const data = await duesService.updateInvoiceCert(request.actor!, params.id, input);
       return reply.code(200).send({ data });
+    },
+  );
+
+  // --------------------------------------------------------------------------
+  // 4. T6 收款登记（强一致并发防超收/幂等/凭证拆分）、作废与角色裁剪台账导出
+  // --------------------------------------------------------------------------
+
+  app.post(
+    '/api/v1/dues/assessments/:id/payments',
+    { preHandler: [requirePaymentCreate] },
+    async (request, reply) => {
+      const params = request.params as { id: string };
+      const rawKey = request.headers['idempotency-key'];
+      const idempotencyKey = typeof rawKey === 'string' ? rawKey : undefined;
+      const input = CreateDuesPaymentRequestSchema.parse(request.body ?? {});
+      const result = await duesService.recordPayment(
+        request.actor!,
+        params.id,
+        input,
+        idempotencyKey,
+      );
+      if (result.replayed) {
+        reply.header('Idempotency-Replayed', 'true');
+      }
+      return reply.code(result.statusCode).send({ data: result.data });
+    },
+  );
+
+  app.post(
+    '/api/v1/dues/payments/:paymentId/void',
+    { preHandler: [requirePaymentVoid] },
+    async (request, reply) => {
+      const params = request.params as { paymentId: string };
+      const input = VoidDuesPaymentRequestSchema.parse(request.body ?? {});
+      const data = await duesService.voidPayment(request.actor!, params.paymentId, input);
+      return reply.code(200).send({ data });
+    },
+  );
+
+  app.get(
+    '/api/v1/dues/export',
+    { preHandler: [requireDuesExport] },
+    async (request, reply) => {
+      const query = ExportDuesQuerySchema.parse(request.query ?? {});
+      const file = await duesExportService.exportLedger(request.actor!, query);
+      reply
+        .header('Content-Type', file.mimeType)
+        .header('Content-Disposition', buildContentDisposition(file.filename, 'attachment'))
+        .header('X-Content-Type-Options', 'nosniff')
+        .header('Cache-Control', 'private, no-store');
+      return reply.code(200).send(file.buffer);
     },
   );
 }

@@ -11,7 +11,7 @@ import {
   type GenerateDuesYearResultDto,
 } from '@chamber/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, PlusCircle, RotateCcw, Search, Sparkles } from 'lucide-react';
+import { ChevronRight, Download, PlusCircle, RotateCcw, Search, Sparkles } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
@@ -32,6 +32,7 @@ export function DuesLedgerPage() {
 
   const isFullView = hasPermission('dues:read_full');
   const canGenerate = hasPermission('dues:generate');
+  const canExport = hasPermission('dues:export_full') || hasPermission('dues:export_finance');
   const canReadRules = isFullView || hasPermission('config:manage');
 
   const [selectedYear, setSelectedYear] = useState<string>('');
@@ -41,6 +42,9 @@ export function DuesLedgerPage() {
   const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [page, setPage] = useState(1);
   const pageSize = 20;
+
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
   const [generateYearInput, setGenerateYearInput] = useState('2026');
@@ -117,6 +121,35 @@ export function DuesLedgerPage() {
     setPage(1);
   };
 
+  const handleExportExcel = async () => {
+    if (exporting) return;
+    setExportError(null);
+    setExporting(true);
+    try {
+      const { blob, filename } = await duesApi.exportLedger({
+        year: selectedYear ? Number(selectedYear) : undefined,
+        status: selectedStatus || undefined,
+        titleCode: selectedTitle || undefined,
+        q: appliedSearch || undefined,
+      });
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        const anchor = document.createElement('a');
+        anchor.href = objectUrl;
+        anchor.download = filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      }
+    } catch (err) {
+      setExportError(err instanceof ApiClientError ? err.message : '导出会费台账 Excel 失败');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const openGenerateDialog = () => {
     const defaultYear = selectedYear || String(yearOptions[0] ?? 2026);
     setGenerateYearInput(defaultYear);
@@ -159,6 +192,15 @@ export function DuesLedgerPage() {
         {!isFullView ? (
           <div className="rounded-xl border border-bronze/35 bg-bronze-soft/70 px-4 py-2.5 text-xs text-ink">
             当前为<strong>财务核对视图</strong>，仅展示单位快照与收缴核对字段，不包含会员姓名、手机号、会员档案备注与催缴沟通记录。
+          </div>
+        ) : null}
+
+        {exportError ? (
+          <div
+            role="alert"
+            className="rounded-xl border border-status-overdue/30 bg-red-50 px-4 py-2.5 text-xs text-status-overdue"
+          >
+            {exportError}
           </div>
         ) : null}
 
@@ -225,16 +267,29 @@ export function DuesLedgerPage() {
               </button>
             </form>
 
-            {canGenerate ? (
-              <button
-                type="button"
-                onClick={openGenerateDialog}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-bronze px-3.5 py-2 text-xs font-medium text-white hover:opacity-95 shrink-0"
-              >
-                <PlusCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                批量生成年度应缴
-              </button>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {canExport ? (
+                <button
+                  type="button"
+                  onClick={() => void handleExportExcel()}
+                  disabled={exporting}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-pine/30 bg-white px-3.5 py-2 text-xs font-medium text-pine hover:bg-warm-paper disabled:opacity-60 shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  {exporting ? '正在导出...' : '导出 Excel'}
+                </button>
+              ) : null}
+              {canGenerate ? (
+                <button
+                  type="button"
+                  onClick={openGenerateDialog}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-bronze px-3.5 py-2 text-xs font-medium text-white hover:opacity-95 shrink-0"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                  批量生成年度应缴
+                </button>
+              ) : null}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
