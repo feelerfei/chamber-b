@@ -1,0 +1,41 @@
+services:
+  postgres-dev:
+    image: postgres:16-alpine
+    container_name: chamber-b-postgres-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DEV_DB:-chamber_dev}
+      POSTGRES_USER: ${POSTGRES_DEV_USER:-chamber_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_DEV_PASSWORD:-replace_with_local_dev_password}
+      TZ: Asia/Shanghai
+    ports:
+      - "${POSTGRES_DEV_PORT:-54330}:5432"
+    volumes:
+      - chamber_b_pg_dev_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_DEV_USER:-chamber_dev} -d ${POSTGRES_DEV_DB:-chamber_dev}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  postgres-test:
+    image: postgres:16-alpine
+    container_name: chamber-b-postgres-test
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_TEST_DB:-chamber_test}
+      POSTGRES_USER: ${POSTGRES_TEST_USER:-chamber_test}
+      POSTGRES_PASSWORD: ${POSTGRES_TEST_PASSWORD:-replace_with_local_test_password}
+      TZ: Asia/Shanghai
+    ports:
+      - "${POSTGRES_TEST_PORT:-54331}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_TEST_USER:-chamber_test} -d ${POSTGRES_TEST_DB:-chamber_test}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  chamber_b_pg_dev_data:
