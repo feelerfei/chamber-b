@@ -1,0 +1,100 @@
+# ==============================================================================
+# 天津市宁夏商会会员管理与服务系统 — 独立验收环境（与生产同构，供 T-L5 黑盒终验）
+# 端口隔离（Spec 01 §6.1）：
+# - Nginx HTTP 入口：13100 -> 80
+# - PostgreSQL 16 验收库：54332 -> 5432
+# - 仅存放全虚构/脱敏测试集，AUTH_CAPTCHA_MODE=disabled 便于独立黑盒自动化走查（DEC-12）
+# ==============================================================================
+
+services:
+  postgres-acceptance:
+    image: postgres:16-alpine
+    container_name: chamber-b-postgres-acceptance
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_ACCEPTANCE_DB:-chamber_acceptance}
+      POSTGRES_USER: ${POSTGRES_ACCEPTANCE_USER:-chamber_acceptance}
+      POSTGRES_PASSWORD: ${POSTGRES_ACCEPTANCE_PASSWORD:-replace_with_acceptance_db_password}
+      TZ: Asia/Shanghai
+    ports:
+      - "${POSTGRES_ACCEPTANCE_PORT:-54332}:5432"
+    volumes:
+      - chamber_b_pg_acceptance_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_ACCEPTANCE_USER:-chamber_acceptance} -d ${POSTGRES_ACCEPTANCE_DB:-chamber_acceptance}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  app-acceptance:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: api
+    container_name: chamber-b-app-acceptance
+    restart: unless-stopped
+    depends_on:
+      postgres-acceptance:
+        condition: service_healthy
+    environment:
+      APP_ENV: acceptance
+      TZ: Asia/Shanghai
+      API_HOST: 0.0.0.0
+      API_PORT: 13001
+      DATABASE_URL: postgresql://${POSTGRES_ACCEPTANCE_USER:-chamber_acceptance}:${POSTGRES_ACCEPTANCE_PASSWORD:-replace_with_acceptance_db_password}@postgres-acceptance:5432/${POSTGRES_ACCEPTANCE_DB:-chamber_acceptance}
+      STORAGE_LOCAL_DIR: /var/lib/chamber/uploads
+      AUTH_CAPTCHA_MODE: disabled
+      AUTH_COOKIE_SECURE: "false"
+      TRUST_PROXY: "true"
+      APP_ALLOWED_ORIGINS: ${ACCEPTANCE_ALLOWED_ORIGINS:-http://localhost:13100,http://127.0.0.1:13100}
+      AUTH_SESSION_IDLE_DAYS: 7
+      AUTH_SESSION_MAX_DAYS: 30
+      AUTH_PASSWORD_MIN_LENGTH: 10
+      AUTH_PASSWORD_MIN_CLASSES: 2
+      AUTH_IP_RATE_WINDOW_MINUTES: 5
+      AUTH_IP_RATE_WINDOW_MAX: 20
+      AUTH_IP_RATE_BURST_SECONDS: 60
+      AUTH_IP_RATE_BURST_MAX: 10
+    volumes:
+      - chamber_b_acceptance_uploads:/var/lib/chamber/uploads
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:13001/api/v1/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      start_period: 15s
+      retries: 12
+
+  nginx-acceptance:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: web
+    container_name: chamber-b-nginx-acceptance
+    restart: unless-stopped
+    depends_on:
+      app-acceptance:
+        condition: service_healthy
+    ports:
+      - "${ACCEPTANCE_PORT:-13100}:80"
+    volumes:
+      - ./nginx.acceptance.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/api/v1/health >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      start_period: 5s
+      retries: 10
+
+volumes:
+  chamber_b_pg_acceptance_data:
+  chamber_b_acceptance_uploads:

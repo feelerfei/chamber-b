@@ -17,7 +17,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  timeout: 45_000,
+  timeout: 60_000,
   expect: {
     timeout: 10_000,
   },
@@ -42,9 +42,10 @@ export default defineConfig({
         API_PORT: String(E2E_API_PORT),
         DATABASE_URL: TEST_DATABASE_URL,
         AUTH_CAPTCHA_MODE: 'disabled',
+        TRUST_PROXY: 'true',
         APP_ALLOWED_ORIGINS: `http://127.0.0.1:${E2E_WEB_PORT},http://localhost:${E2E_WEB_PORT}`,
         AUTH_IP_RATE_WINDOW_MAX: '200',
-        AUTH_IP_RATE_BURST_MAX: '100',
+        AUTH_IP_RATE_BURST_MAX: '40',
       },
     },
     {

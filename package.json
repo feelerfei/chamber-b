@@ -19,6 +19,8 @@
     "check:licenses": "node scripts/check-licenses.mjs",
     "check:secrets": "node scripts/check-secrets.mjs",
     "db:migrate": "pnpm --filter @chamber/api db:migrate",
+    "db:seed-acceptance": "pnpm --filter @chamber/api db:seed-acceptance",
+    "generate:a01-fixture": "node scripts/generate-a01-fixture.mjs",
     "dev:api": "pnpm --filter @chamber/api dev",
     "dev:web": "pnpm --filter @chamber/web dev"
   },

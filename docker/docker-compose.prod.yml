@@ -1,0 +1,96 @@
+# ==============================================================================
+# 天津市宁夏商会会员管理与服务系统 — 生产环境编排模板（中国大陆单机云主机）
+# 使用方式：
+# 1. cp .env.prod.example .env.prod 并填写真实强口令、已备案 HTTPS 域名与持久化目录
+# 2. docker compose --env-file .env.prod -f docker/docker-compose.prod.yml up -d --build
+# 安全基线（Spec 01 §6.2 & DEC-12）：
+# - PostgreSQL 仅内网互通，绝不向宿主机暴露公网端口；
+# - 强制 APP_ENV=production + AUTH_CAPTCHA_MODE=always + TRUST_PROXY=true + AUTH_COOKIE_SECURE=true；
+# - 附件存储位于宿主机 Web 根目录之外的受保护目录。
+# ==============================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: chamber-b-postgres-prod
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      TZ: Asia/Shanghai
+    volumes:
+      - ${CHAMBER_PGDATA_DIR:-/var/lib/chamber/pgdata}:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: api
+    container_name: chamber-b-app-prod
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      TZ: Asia/Shanghai
+      API_HOST: 0.0.0.0
+      API_PORT: 13001
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      STORAGE_LOCAL_DIR: /var/lib/chamber/uploads
+      AUTH_CAPTCHA_MODE: always
+      AUTH_COOKIE_SECURE: "true"
+      TRUST_PROXY: "true"
+      APP_ALLOWED_ORIGINS: ${APP_ALLOWED_ORIGINS:?APP_ALLOWED_ORIGINS is required}
+      AUTH_SESSION_IDLE_DAYS: ${AUTH_SESSION_IDLE_DAYS:-7}
+      AUTH_SESSION_MAX_DAYS: ${AUTH_SESSION_MAX_DAYS:-30}
+      AUTH_PASSWORD_MIN_LENGTH: ${AUTH_PASSWORD_MIN_LENGTH:-10}
+      AUTH_PASSWORD_MIN_CLASSES: ${AUTH_PASSWORD_MIN_CLASSES:-3}
+      AUTH_IP_RATE_WINDOW_MINUTES: ${AUTH_IP_RATE_WINDOW_MINUTES:-5}
+      AUTH_IP_RATE_WINDOW_MAX: ${AUTH_IP_RATE_WINDOW_MAX:-20}
+      AUTH_IP_RATE_BURST_SECONDS: ${AUTH_IP_RATE_BURST_SECONDS:-60}
+      AUTH_IP_RATE_BURST_MAX: ${AUTH_IP_RATE_BURST_MAX:-10}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - ${CHAMBER_UPLOADS_DIR:-/var/lib/chamber/uploads}:/var/lib/chamber/uploads
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:13001/api/v1/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 10
+
+  nginx:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: web
+    container_name: chamber-b-nginx-prod
+    restart: always
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.prod.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${CHAMBER_CERTS_DIR:-/etc/chamber/certs}:/etc/nginx/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- --no-check-certificate https://127.0.0.1/api/v1/health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 10

@@ -98,7 +98,24 @@ test.describe('T2 E2E Smoke Tests (Auth, RBAC /no-access, Immediate Revocation A
 
       await financePage.reload();
       await expect(financePage).toHaveURL(/\/login/);
+
+      // 6. 恢复启用 finance_demo，确保不污染后续 E2E 用例
+      await financeRow.getByRole('button', { name: '启用' }).click();
+      await expect(financeRow.getByText('正常')).toBeVisible();
     } finally {
+      try {
+        const enableBtn = chairPage
+          .getByTestId('user-row-finance_demo')
+          .getByRole('button', { name: '启用' });
+        if (await enableBtn.isVisible().catch(() => false)) {
+          await enableBtn.click();
+          await expect(
+            chairPage.getByTestId('user-row-finance_demo').getByText('正常'),
+          ).toBeVisible();
+        }
+      } catch {
+        // Ignore cleanup errors if chairPage was never logged in
+      }
       await chairContext.close();
       await financeContext.close();
     }

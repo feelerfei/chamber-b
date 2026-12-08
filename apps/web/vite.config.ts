@@ -22,4 +22,41 @@ export default defineConfig({
     host: '127.0.0.1',
     port: webPort,
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/packages/contracts/') || id.includes('/packages/domain/')) {
+            return 'chamber-shared';
+          }
+          if (!id.includes('node_modules')) {
+            return undefined;
+          }
+          if (id.includes('/zod/')) {
+            return 'zod-vendor';
+          }
+          if (id.includes('/@tanstack/')) {
+            return 'query-vendor';
+          }
+          if (
+            id.includes('/@radix-ui/') ||
+            id.includes('/lucide-react/') ||
+            id.includes('/react-remove-scroll') ||
+            id.includes('/aria-hidden/')
+          ) {
+            return 'ui-vendor';
+          }
+          if (
+            id.includes('/react/') ||
+            id.includes('/react-dom/') ||
+            id.includes('/react-router') ||
+            id.includes('/scheduler/')
+          ) {
+            return 'react-vendor';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
 });
