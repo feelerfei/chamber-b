@@ -1,4 +1,5 @@
 import {
+  COMM_REPLY_TYPE_LABELS,
   CONTACT_RELATION_ROLE_LABELS,
   CONTACT_RELATION_ROLES,
   DUES_STATUS_LABELS,
@@ -35,6 +36,7 @@ import {
   Download,
   FileCheck2,
   History,
+  MessageSquarePlus,
   Pencil,
   Plus,
   ReceiptText,
@@ -48,6 +50,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { ModalDialog } from '../components/ModalDialog';
+import { RecordCommunicationDialog } from '../components/RecordCommunicationDialog';
 import { ApiClientError, configApi, membersApi, organizationsApi } from '../lib/api-client';
 import { useAuth } from '../lib/auth-context';
 import {
@@ -97,6 +100,12 @@ export function MemberDetailPage() {
   const canWrite = hasPermission('members:write');
   const canChangeStatus = hasPermission('members:status_change');
   const canReadPhone = hasPermission('members:read_phone');
+  const canWriteComm = hasPermission('dues:comm_write');
+
+  const [commTarget, setCommTarget] = useState<{
+    assessmentId: string;
+    contextLabel: string;
+  } | null>(null);
 
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -1046,12 +1055,14 @@ export function MemberDetailPage() {
               ) : (
                 <div className="space-y-2 text-xs">
                   {detail.annualDuesSummaries.map((d) => (
-                    <Link
+                    <div
                       key={d.assessmentId}
-                      to={`/dues/assessments/${d.assessmentId}`}
-                      className="rounded-lg border border-warm-border bg-warm-paper/40 hover:bg-bronze-soft/50 transition-colors p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                      className="rounded-lg border border-warm-border bg-warm-paper/40 p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
                     >
-                      <div className="space-y-0.5 min-w-0">
+                      <Link
+                        to={`/dues/assessments/${d.assessmentId}`}
+                        className="flex-1 min-w-0 space-y-1 hover:opacity-85 transition-opacity"
+                      >
                         <div className="flex flex-wrap items-center gap-2 font-semibold text-pine">
                           <span>
                             {d.year} 年度 · {d.titleNameSnapshot ?? '无职务快照'}
@@ -1065,18 +1076,36 @@ export function MemberDetailPage() {
                         <div className="text-[11px] text-ink-muted break-words">
                           主单位快照：{d.primaryOrgNameSnapshot} · 截止日：{d.effectiveDueDate}
                         </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 text-[11px] shrink-0">
-                        <span>应缴：{formatFenToYuan(d.expectedAmountFen)}</span>
-                        <span>已收：{formatFenToYuan(d.paidAmountFen)}</span>
-                        <span>
-                          {d.overpaidAmountFen > 0
-                            ? `超额：${formatFenToYuan(d.overpaidAmountFen)}`
-                            : `未收：${formatFenToYuan(d.unpaidAmountFen)}`}
-                        </span>
-                        <span className="font-medium text-pine">查看详情 →</span>
-                      </div>
-                    </Link>
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink">
+                          <span>应缴：{formatFenToYuan(d.expectedAmountFen)}</span>
+                          <span>已收：{formatFenToYuan(d.paidAmountFen)}</span>
+                          <span>
+                            {d.overpaidAmountFen > 0
+                              ? `超额：${formatFenToYuan(d.overpaidAmountFen)}`
+                              : `未收：${formatFenToYuan(d.unpaidAmountFen)}`}
+                          </span>
+                          <span className="font-medium text-pine">查看会费详情 →</span>
+                        </div>
+                      </Link>
+                      {canWriteComm ? (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            data-testid={`member-dues-comm-btn-${d.assessmentId}`}
+                            onClick={() =>
+                              setCommTarget({
+                                assessmentId: d.assessmentId,
+                                contextLabel: `${d.year} 年度 · ${detail.personName} · ${d.primaryOrgNameSnapshot}`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-pine px-3 py-1.5 text-xs font-medium text-white hover:bg-pine-hover"
+                          >
+                            <MessageSquarePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                            登记沟通
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
                   ))}
                 </div>
               )}
@@ -1783,6 +1812,25 @@ export function MemberDetailPage() {
           </div>
         </form>
       </ModalDialog>
+
+      {/* 登记催缴沟通弹窗（仅 dues:comm_write 角色挂载，A10 手机端直达入口） */}
+      {canWriteComm && commTarget ? (
+        <RecordCommunicationDialog
+          open={Boolean(commTarget)}
+          onOpenChange={(open) => {
+            if (!open) setCommTarget(null);
+          }}
+          assessmentId={commTarget.assessmentId}
+          memberId={memberId}
+          contextLabel={commTarget.contextLabel}
+          onSuccess={(created) => {
+            setBannerError(null);
+            setBannerSuccess(
+              `已登记催缴沟通（${created.commDate} · ${COMM_REPLY_TYPE_LABELS[created.replyType]}），业务时间线已同步更新`,
+            );
+          }}
+        />
+      ) : null}
     </AppShell>
   );
 }

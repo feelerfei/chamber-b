@@ -10,3 +10,5 @@ export * from './config.js';
 export * from './members.js';
 export * from './imports.js';
 export * from './dues.js';
+export * from './workbench.js';
+export * from './stats.js';

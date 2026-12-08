@@ -42,10 +42,12 @@ export {
   PERMISSION_CODES,
   QUALIFICATION_RESULTS,
   QUALIFICATION_TYPES,
+  REMINDER_REASON_CODES,
   STANDARD_TITLE_CODES,
   STANDARD_TITLE_LABELS,
   SYSTEM_ROLE_CODES,
   USER_STATUSES,
+  WORKBENCH_BUCKETS,
   type CertificateStatus,
   type CommMethod,
   type CommReplyType,
@@ -62,9 +64,12 @@ export {
   type PermissionCode,
   type QualificationResult,
   type QualificationType,
+  type ReminderPriorityLevel,
+  type ReminderReasonCode,
   type StandardTitleCode,
   type SystemRoleCode,
   type UserStatus,
+  type WorkbenchBucket,
 } from '@chamber/domain';
 
 export const SystemRoleCodeSchema = z.enum(SYSTEM_ROLE_CODES);

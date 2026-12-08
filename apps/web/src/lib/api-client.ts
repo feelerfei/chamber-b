@@ -10,12 +10,15 @@ import type {
   ChangeMemberTitleRequest,
   ChangePasswordRequest,
   CreateAdminUserRequest,
+  CreateDuesCommunicationRequestInput,
   CreateDuesPaymentRequestInput,
   CreateMemberRequest,
   DictionariesResponseData,
   DictionaryType,
   DuesAssessmentDetailDto,
   DuesAssessmentListItemDto,
+  DuesCommunicationDto,
+  DuesCommunicationListResponseData,
   DuesPaymentActionResultDto,
   DuesRuleSetDto,
   DuesRulesResponseData,
@@ -32,6 +35,7 @@ import type {
   QualificationType,
   ResetAdminUserPasswordRequest,
   SaveImportDecisionsRequest,
+  StatsOverviewResponseData,
   UpdateAdminUserRequest,
   UpdateDictionaryItemsRequest,
   UpdateDuesDeferralRequest,
@@ -43,6 +47,7 @@ import type {
   UpsertDuesRuleSetRequest,
   UpsertMemberOrganizationRequest,
   VoidDuesPaymentRequest,
+  WorkbenchRemindersResponseData,
 } from '@chamber/contracts';
 
 const CSRF_COOKIE_NAME = 'chamber_csrf';
@@ -672,6 +677,23 @@ export const duesApi = {
       },
     );
   },
+  listCommunications(assessmentId: string): Promise<DuesCommunicationListResponseData> {
+    return apiRequest<DuesCommunicationListResponseData>(
+      `/api/v1/dues/assessments/${encodeURIComponent(assessmentId)}/communications`,
+    );
+  },
+  createCommunication(
+    assessmentId: string,
+    payload: CreateDuesCommunicationRequestInput,
+  ): Promise<DuesCommunicationDto> {
+    return apiRequest<DuesCommunicationDto>(
+      `/api/v1/dues/assessments/${encodeURIComponent(assessmentId)}/communications`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
+  },
   createPayment(
     assessmentId: string,
     payload: CreateDuesPaymentRequestInput,
@@ -744,5 +766,19 @@ export const duesApi = {
       fallbackName,
     );
     return { blob, filename };
+  },
+};
+
+export const workbenchApi = {
+  getReminders(params: { year?: number | 'all' } = {}): Promise<WorkbenchRemindersResponseData> {
+    const qs = buildQueryString({ year: params.year });
+    return apiRequest<WorkbenchRemindersResponseData>(`/api/v1/workbench/reminders${qs}`);
+  },
+};
+
+export const statsApi = {
+  getOverview(params: { year?: number } = {}): Promise<StatsOverviewResponseData> {
+    const qs = buildQueryString({ year: params.year });
+    return apiRequest<StatsOverviewResponseData>(`/api/v1/stats/overview${qs}`);
   },
 };

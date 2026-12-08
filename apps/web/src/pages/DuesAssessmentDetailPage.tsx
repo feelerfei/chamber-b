@@ -41,6 +41,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { ModalDialog } from '../components/ModalDialog';
+import { RecordCommunicationDialog } from '../components/RecordCommunicationDialog';
 import { ApiClientError, duesApi } from '../lib/api-client';
 import { useAuth } from '../lib/auth-context';
 import {
@@ -88,8 +89,11 @@ export function DuesAssessmentDetailPage() {
 
   const canManage = hasPermission('dues:manage');
   const canReadComm = hasPermission('dues:comm_read');
+  const canWriteComm = hasPermission('dues:comm_write');
   const canCreatePayment = hasPermission('dues:payment_create');
   const canVoidPayment = hasPermission('dues:payment_void');
+
+  const [commDialogOpen, setCommDialogOpen] = useState(false);
 
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -170,6 +174,8 @@ export function DuesAssessmentDetailPage() {
     const invalidations: Array<Promise<unknown>> = [
       queryClient.invalidateQueries({ queryKey: ['dues-assessment-detail', assessmentId] }),
       queryClient.invalidateQueries({ queryKey: ['dues-assessments'] }),
+      queryClient.invalidateQueries({ queryKey: ['workbench-reminders'] }),
+      queryClient.invalidateQueries({ queryKey: ['stats-overview'] }),
     ];
     if (isFullDetail(updated)) {
       invalidations.push(
@@ -1006,7 +1012,10 @@ export function DuesAssessmentDetailPage() {
 
             {/* 4. 催缴沟通记录展示区（严格仅 dues:comm_read 且完整视图可见，财务绝不渲染） */}
             {canReadComm && fullDetail ? (
-              <section className="rounded-xl border border-warm-border bg-warm-card p-4 sm:p-5 space-y-3">
+              <section
+                data-testid="assessment-communications-section"
+                className="rounded-xl border border-warm-border bg-warm-card p-4 sm:p-5 space-y-3"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <MessageSquare className="w-4 h-4 text-bronze" aria-hidden="true" />
@@ -1014,9 +1023,16 @@ export function DuesAssessmentDetailPage() {
                       缴费催缴沟通记录（{fullDetail.communications.length} 条）
                     </h3>
                   </div>
-                  <span className="text-[11px] text-ink-muted">
-                    新增催缴沟通功能将于 T7 开放
-                  </span>
+                  {canWriteComm ? (
+                    <button
+                      type="button"
+                      onClick={() => setCommDialogOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-pine px-3 py-1.5 text-xs font-medium text-white hover:bg-pine-hover"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                      登记沟通
+                    </button>
+                  ) : null}
                 </div>
 
                 {fullDetail.communications.length === 0 ? (
@@ -1763,6 +1779,23 @@ export function DuesAssessmentDetailPage() {
             </form>
           ) : null}
         </ModalDialog>
+      ) : null}
+
+      {/* 弹窗 7：T7 登记催缴沟通（仅 dues:comm_write 角色挂载） */}
+      {canWriteComm && fullDetail ? (
+        <RecordCommunicationDialog
+          open={commDialogOpen}
+          onOpenChange={setCommDialogOpen}
+          assessmentId={fullDetail.id}
+          memberId={fullDetail.memberId}
+          contextLabel={`${fullDetail.year} 年度 · ${fullDetail.memberName} · ${fullDetail.primaryOrgNameSnapshot}`}
+          onSuccess={(created) => {
+            setBannerError(null);
+            setBannerSuccess(
+              `已成功登记 ${fullDetail.year} 年度催缴沟通（${created.commDate} · ${COMM_REPLY_TYPE_LABELS[created.replyType]}）`,
+            );
+          }}
+        />
       ) : null}
     </AppShell>
   );

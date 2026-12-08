@@ -21,8 +21,8 @@ import {
   Search,
   UserPlus,
 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { ModalDialog } from '../components/ModalDialog';
 import { ApiClientError, configApi, membersApi, organizationsApi } from '../lib/api-client';
@@ -48,21 +48,59 @@ function getMemberPhone(member: MemberListItemDto): string | null {
 export function MembersListPage() {
   const { hasPermission } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
 
   const canWrite = hasPermission('members:write');
   const canReadPhone = hasPermission('members:read_phone');
 
-  const [searchInput, setSearchInput] = useState('');
-  const [appliedSearch, setAppliedSearch] = useState('');
-  const [titleFilter, setTitleFilter] = useState('');
-  const [industryFilter, setIndustryFilter] = useState('');
-  const [unitTypeFilter, setUnitTypeFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [missingFilter, setMissingFilter] = useState<'all' | 'true' | 'false'>('all');
-  const [showFiltersMobile, setShowFiltersMobile] = useState(false);
+  const parseMissingParam = (raw: string | null): 'all' | 'true' | 'false' =>
+    raw === 'true' ? 'true' : raw === 'false' ? 'false' : 'all';
+
+  const [searchInput, setSearchInput] = useState(() => searchParams.get('q') ?? '');
+  const [appliedSearch, setAppliedSearch] = useState(() => searchParams.get('q') ?? '');
+  const [titleFilter, setTitleFilter] = useState(() => searchParams.get('titleCode') ?? '');
+  const [industryFilter, setIndustryFilter] = useState(() => searchParams.get('industryCode') ?? '');
+  const [unitTypeFilter, setUnitTypeFilter] = useState(() => searchParams.get('unitTypeCode') ?? '');
+  const [statusFilter, setStatusFilter] = useState(
+    () => searchParams.get('membershipStatus') ?? '',
+  );
+  const [missingFilter, setMissingFilter] = useState<'all' | 'true' | 'false'>(() =>
+    parseMissingParam(searchParams.get('hasMissingInfo')),
+  );
+  const [showFiltersMobile, setShowFiltersMobile] = useState(
+    () =>
+      Boolean(
+        searchParams.get('titleCode') ||
+          searchParams.get('industryCode') ||
+          searchParams.get('unitTypeCode') ||
+          searchParams.get('membershipStatus'),
+      ),
+  );
   const [page, setPage] = useState(1);
   const pageSize = 20;
+
+  const searchParamsString = searchParams.toString();
+  useEffect(() => {
+    const sp = new URLSearchParams(searchParamsString);
+    const nextQ = sp.get('q') ?? '';
+    const nextTitle = sp.get('titleCode') ?? '';
+    const nextIndustry = sp.get('industryCode') ?? '';
+    const nextUnitType = sp.get('unitTypeCode') ?? '';
+    const nextStatus = sp.get('membershipStatus') ?? '';
+    const nextMissing = parseMissingParam(sp.get('hasMissingInfo'));
+    setSearchInput(nextQ);
+    setAppliedSearch(nextQ);
+    setTitleFilter(nextTitle);
+    setIndustryFilter(nextIndustry);
+    setUnitTypeFilter(nextUnitType);
+    setStatusFilter(nextStatus);
+    setMissingFilter(nextMissing);
+    if (nextTitle || nextIndustry || nextUnitType || nextStatus) {
+      setShowFiltersMobile(true);
+    }
+    setPage(1);
+  }, [searchParamsString]);
 
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
 
@@ -169,6 +207,9 @@ export function MembersListPage() {
     setStatusFilter('');
     setMissingFilter('all');
     setPage(1);
+    if (searchParamsString) {
+      setSearchParams({}, { replace: true });
+    }
   };
 
   const handleCreateSubmit = (e: FormEvent) => {
@@ -353,6 +394,7 @@ export function MembersListPage() {
               className="rounded-lg border border-warm-border bg-white px-2.5 py-2 text-xs text-ink focus:border-pine focus:outline-none"
             >
               <option value="">全部行业</option>
+              <option value="MISSING">未填写（待补）</option>
               {activeIndustries.map((item) => (
                 <option key={item.code} value={item.code}>
                   {item.label}
@@ -370,6 +412,7 @@ export function MembersListPage() {
               className="rounded-lg border border-warm-border bg-white px-2.5 py-2 text-xs text-ink focus:border-pine focus:outline-none"
             >
               <option value="">全部单位类型</option>
+              <option value="MISSING">未填写（待补）</option>
               {activeUnitTypes.map((item) => (
                 <option key={item.code} value={item.code}>
                   {item.label}

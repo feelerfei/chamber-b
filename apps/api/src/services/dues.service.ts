@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 import {
   API_ERROR_CODES,
   CERTIFICATE_STATUS_LABELS,
+  COMM_METHOD_LABELS,
+  COMM_REPLY_TYPE_LABELS,
+  DuesCommunicationDtoSchema,
+  DuesCommunicationListResponseDataSchema,
   DuesRuleSetDtoSchema,
   DuesRulesResponseDataSchema,
   FinanceDuesAssessmentDetailDtoSchema,
@@ -21,9 +25,12 @@ import {
   type CertificateStatus,
   type CommMethod,
   type CommReplyType,
+  type CreateDuesCommunicationRequest,
   type CreateDuesPaymentRequest,
   type DuesAssessmentDetailDto,
   type DuesAssessmentListItemDto,
+  type DuesCommunicationDto,
+  type DuesCommunicationListResponseData,
   type DuesPaymentActionResultDto,
   type DuesRuleSetDto,
   type DuesRulesResponseData,
@@ -393,6 +400,7 @@ export class DuesService {
       eventType: string;
       summary: string;
       payload?: Record<string, unknown>;
+      visibilityScope?: 'MEMBER_VIEW' | 'COMM_VIEW';
       actor: ActorContext;
     },
   ): Promise<void> {
@@ -405,12 +413,13 @@ export class DuesService {
          visibility_scope,
          actor_user_id,
          actor_display_name
-       ) VALUES ($1, $2, $3, $4::jsonb, 'MEMBER_VIEW', $5, $6)`,
+       ) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7)`,
       [
         params.memberId,
         params.eventType,
         maskPhonesInText(params.summary),
         JSON.stringify(params.payload ?? {}),
+        params.visibilityScope ?? 'MEMBER_VIEW',
         params.actor.userId,
         params.actor.displayName,
       ],
@@ -2428,6 +2437,261 @@ export class DuesService {
 
       await client.query('COMMIT');
       return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  // ============================================================================
+  // 6. T7 缴费催缴沟通记录读写（Spec 02 §F5, A03）
+  // ============================================================================
+
+  /**
+   * 按 (comm_date DESC, seq_no DESC) 倒序查询某应缴下的催缴沟通记录（dues:comm_read；财务与副会长 403）。
+   */
+  async listCommunications(
+    actor: ActorContext,
+    assessmentId: string,
+  ): Promise<DuesCommunicationListResponseData> {
+    requirePermission(actor, 'dues:comm_read');
+    assertValidAssessmentId(assessmentId);
+
+    const existsRes = await this.pool.query<{ id: string }>(
+      `SELECT id FROM dues_assessments WHERE id = $1`,
+      [assessmentId],
+    );
+    if (!existsRes.rows[0]) {
+      throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的会费应缴记录');
+    }
+
+    const commRes = await this.pool.query<CommunicationRow>(
+      `SELECT
+         c.id,
+         c.seq_no::text AS seq_no,
+         c.assessment_id,
+         to_char(c.comm_date, 'YYYY-MM-DD') AS comm_date,
+         c.method,
+         c.contact_person,
+         c.reply_type,
+         to_char(c.promised_pay_date, 'YYYY-MM-DD') AS promised_pay_date,
+         to_char(c.next_follow_up_date, 'YYYY-MM-DD') AS next_follow_up_date,
+         c.content,
+         c.created_by,
+         u.display_name AS created_by_display_name,
+         c.created_at
+       FROM dues_communications c
+       JOIN users u ON u.id = c.created_by
+       WHERE c.assessment_id = $1
+       ORDER BY c.comm_date DESC, c.seq_no DESC`,
+      [assessmentId],
+    );
+
+    return DuesCommunicationListResponseDataSchema.parse({
+      assessmentId,
+      items: commRes.rows.map((c) => ({
+        id: c.id,
+        seqNo: Number(c.seq_no),
+        assessmentId: c.assessment_id,
+        commDate: c.comm_date,
+        method: c.method,
+        contactPerson: c.contact_person,
+        replyType: c.reply_type,
+        promisedPayDate: c.promised_pay_date,
+        nextFollowUpDate: c.next_follow_up_date,
+        content: c.content,
+        createdByUserId: c.created_by,
+        createdByDisplayName: c.created_by_display_name,
+        createdAt: c.created_at.toISOString(),
+      })),
+    });
+  }
+
+  /**
+   * 新增缴费催缴沟通记录（dues:comm_write + 非 AI 通道）：
+   * - 同日可录入多条，依靠 dues_communications.seq_no 单调递增区分先后；
+   * - 严禁修改实收金额、应缴金额或 deferred_due_date（口头申请延期绝不自动生效延期）；
+   * - 同事务写入 member_timeline_events（visibility_scope = 'COMM_VIEW'）与脱敏不可篡改审计日志。
+   */
+  async createCommunication(
+    actor: ActorContext,
+    assessmentId: string,
+    input: CreateDuesCommunicationRequest,
+  ): Promise<DuesCommunicationDto> {
+    requirePermission(actor, 'dues:comm_write');
+    assertNonAiChannel(actor);
+    assertValidAssessmentId(assessmentId);
+
+    const promisedPayDate =
+      input.replyType === 'PROMISED_PAY' ? (input.promisedPayDate ?? null) : null;
+    if (input.replyType === 'PROMISED_PAY' && !promisedPayDate) {
+      throw new AppError(
+        400,
+        API_ERROR_CODES.VALIDATION_ERROR,
+        '答复类型为“承诺缴费”时，必须填写承诺缴费日期',
+      );
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const assessRes = await client.query<{
+        id: string;
+        member_id: string;
+        year: number;
+        primary_org_name_snapshot: string;
+      }>(
+        `SELECT id, member_id, year, primary_org_name_snapshot
+         FROM dues_assessments
+         WHERE id = $1`,
+        [assessmentId],
+      );
+      const assessment = assessRes.rows[0];
+      if (!assessment) {
+        throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的会费应缴记录');
+      }
+
+      const insertRes = await client.query<{
+        id: string;
+        seq_no: string;
+        assessment_id: string;
+        comm_date: string;
+        method: CommMethod;
+        contact_person: string | null;
+        reply_type: CommReplyType;
+        promised_pay_date: string | null;
+        next_follow_up_date: string | null;
+        content: string;
+        created_by: string;
+        created_at: Date;
+      }>(
+        `INSERT INTO dues_communications (
+           assessment_id,
+           member_id,
+           comm_date,
+           method,
+           contact_person,
+           reply_type,
+           promised_pay_date,
+           next_follow_up_date,
+           content,
+           created_by
+         ) VALUES ($1, $2, $3::date, $4, $5, $6, $7::date, $8::date, $9, $10)
+         RETURNING
+           id,
+           seq_no::text AS seq_no,
+           assessment_id,
+           to_char(comm_date, 'YYYY-MM-DD') AS comm_date,
+           method,
+           contact_person,
+           reply_type,
+           to_char(promised_pay_date, 'YYYY-MM-DD') AS promised_pay_date,
+           to_char(next_follow_up_date, 'YYYY-MM-DD') AS next_follow_up_date,
+           content,
+           created_by,
+           created_at`,
+        [
+          assessment.id,
+          assessment.member_id,
+          input.commDate,
+          input.method,
+          input.contactPerson ?? null,
+          input.replyType,
+          promisedPayDate,
+          input.nextFollowUpDate ?? null,
+          input.content,
+          actor.userId,
+        ],
+      );
+
+      const row = insertRes.rows[0]!;
+      const createdDto = DuesCommunicationDtoSchema.parse({
+        id: row.id,
+        seqNo: Number(row.seq_no),
+        assessmentId: row.assessment_id,
+        commDate: row.comm_date,
+        method: row.method,
+        contactPerson: row.contact_person,
+        replyType: row.reply_type,
+        promisedPayDate: row.promised_pay_date,
+        nextFollowUpDate: row.next_follow_up_date,
+        content: row.content,
+        createdByUserId: row.created_by,
+        createdByDisplayName: actor.displayName,
+        createdAt: row.created_at.toISOString(),
+      });
+
+      const metaParts: string[] = [
+        createdDto.commDate,
+        COMM_METHOD_LABELS[createdDto.method],
+        COMM_REPLY_TYPE_LABELS[createdDto.replyType],
+      ];
+      if (createdDto.promisedPayDate) {
+        metaParts.push(`承诺缴费日 ${createdDto.promisedPayDate}`);
+      }
+      if (createdDto.nextFollowUpDate) {
+        metaParts.push(`下次跟进日 ${createdDto.nextFollowUpDate}`);
+      }
+
+      const maskedContent = maskPhonesInText(createdDto.content);
+      const maskedContactPerson = createdDto.contactPerson
+        ? maskPhonesInText(createdDto.contactPerson)
+        : null;
+
+      await this.writeTimelineEvent(client, {
+        memberId: assessment.member_id,
+        eventType: 'DUES_COMMUNICATION_RECORDED',
+        summary: `登记 ${assessment.year} 年度催缴沟通（${metaParts.join(' · ')}）：${maskedContent}`,
+        payload: {
+          assessmentId: assessment.id,
+          communicationId: createdDto.id,
+          seqNo: createdDto.seqNo,
+          year: assessment.year,
+          commDate: createdDto.commDate,
+          method: createdDto.method,
+          contactPerson: maskedContactPerson,
+          replyType: createdDto.replyType,
+          promisedPayDate: createdDto.promisedPayDate,
+          nextFollowUpDate: createdDto.nextFollowUpDate,
+          content: maskedContent,
+        },
+        visibilityScope: 'COMM_VIEW',
+        actor,
+      });
+
+      await this.auditService.write(client, {
+        actorUserId: actor.userId,
+        actorUsername: actor.username,
+        actorRole: actor.roleCode,
+        action: 'DUES_COMMUNICATION_RECORDED',
+        targetType: 'DUES_COMMUNICATION',
+        targetId: createdDto.id,
+        targetLabel: `${assessment.year}年度 ${assessment.primary_org_name_snapshot} 催缴沟通`,
+        before: null,
+        after: {
+          communicationId: createdDto.id,
+          seqNo: createdDto.seqNo,
+          assessmentId: assessment.id,
+          year: assessment.year,
+          commDate: createdDto.commDate,
+          method: createdDto.method,
+          contactPerson: createdDto.contactPerson,
+          replyType: createdDto.replyType,
+          promisedPayDate: createdDto.promisedPayDate,
+          nextFollowUpDate: createdDto.nextFollowUpDate,
+          content: createdDto.content,
+        },
+        reason: null,
+        requestId: actor.requestId,
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+
+      await client.query('COMMIT');
+      return createdDto;
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;

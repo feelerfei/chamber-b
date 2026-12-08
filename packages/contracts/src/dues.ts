@@ -523,3 +523,57 @@ export const ExportDuesQuerySchema = z.object({
 });
 
 export type ExportDuesQuery = z.infer<typeof ExportDuesQuerySchema>;
+
+// ============================================================================
+// 5. T7 催缴沟通记录请求与列表响应 Schema（Spec 02 §F5）
+// ============================================================================
+
+export const CreateDuesCommunicationRequestSchema = z
+  .object({
+    commDate: IsoDateSchema,
+    method: CommMethodSchema,
+    contactPerson: OptionalTrimmedString(64),
+    replyType: CommReplyTypeSchema,
+    promisedPayDate: OptionalIsoDate,
+    nextFollowUpDate: OptionalIsoDate,
+    content: z
+      .string()
+      .trim()
+      .min(1, '请填写催缴沟通内容')
+      .max(2000, '催缴沟通内容不能超过 2000 个字符'),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.replyType === 'PROMISED_PAY' && !data.promisedPayDate) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['promisedPayDate'],
+        message: '答复类型为“承诺缴费”时，必须填写承诺缴费日期',
+      });
+    }
+  })
+  .transform((data) => ({
+    commDate: data.commDate,
+    method: data.method,
+    contactPerson: data.contactPerson ?? null,
+    replyType: data.replyType,
+    promisedPayDate: data.replyType === 'PROMISED_PAY' ? (data.promisedPayDate ?? null) : null,
+    nextFollowUpDate: data.nextFollowUpDate ?? null,
+    content: data.content,
+  }));
+
+export type CreateDuesCommunicationRequest = z.infer<typeof CreateDuesCommunicationRequestSchema>;
+export type CreateDuesCommunicationRequestInput = z.input<
+  typeof CreateDuesCommunicationRequestSchema
+>;
+
+export const DuesCommunicationListResponseDataSchema = z
+  .object({
+    assessmentId: z.string().uuid(),
+    items: z.array(DuesCommunicationDtoSchema),
+  })
+  .strip();
+
+export type DuesCommunicationListResponseData = z.infer<
+  typeof DuesCommunicationListResponseDataSchema
+>;

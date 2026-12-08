@@ -12,8 +12,8 @@ import {
 } from '@chamber/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Download, PlusCircle, RotateCcw, Search, Sparkles } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { ModalDialog } from '../components/ModalDialog';
 import { ApiClientError, duesApi, duesRulesApi } from '../lib/api-client';
@@ -28,6 +28,7 @@ const FALLBACK_YEAR_OPTIONS = [2028, 2027, 2026, 2025];
 
 export function DuesLedgerPage() {
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { hasPermission } = useAuth();
 
   const isFullView = hasPermission('dues:read_full');
@@ -35,13 +36,29 @@ export function DuesLedgerPage() {
   const canExport = hasPermission('dues:export_full') || hasPermission('dues:export_finance');
   const canReadRules = isFullView || hasPermission('config:manage');
 
-  const [selectedYear, setSelectedYear] = useState<string>('');
-  const [selectedStatus, setSelectedStatus] = useState<string>('');
-  const [selectedTitle, setSelectedTitle] = useState<string>('');
-  const [searchInput, setSearchInput] = useState<string>('');
-  const [appliedSearch, setAppliedSearch] = useState<string>('');
+  const [selectedYear, setSelectedYear] = useState<string>(() => searchParams.get('year') ?? '');
+  const [selectedStatus, setSelectedStatus] = useState<string>(
+    () => searchParams.get('status') ?? '',
+  );
+  const [selectedTitle, setSelectedTitle] = useState<string>(
+    () => searchParams.get('titleCode') ?? '',
+  );
+  const [searchInput, setSearchInput] = useState<string>(() => searchParams.get('q') ?? '');
+  const [appliedSearch, setAppliedSearch] = useState<string>(() => searchParams.get('q') ?? '');
   const [page, setPage] = useState(1);
   const pageSize = 20;
+
+  const searchParamsString = searchParams.toString();
+  useEffect(() => {
+    const sp = new URLSearchParams(searchParamsString);
+    setSelectedYear(sp.get('year') ?? '');
+    setSelectedStatus(sp.get('status') ?? '');
+    setSelectedTitle(sp.get('titleCode') ?? '');
+    const nextQ = sp.get('q') ?? '';
+    setSearchInput(nextQ);
+    setAppliedSearch(nextQ);
+    setPage(1);
+  }, [searchParamsString]);
 
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -65,8 +82,12 @@ export function DuesLedgerPage() {
     for (const group of rulesQuery.data?.years ?? []) {
       set.add(group.year);
     }
+    const parsedSelectedYear = Number(selectedYear);
+    if (Number.isInteger(parsedSelectedYear) && parsedSelectedYear >= 2000 && parsedSelectedYear <= 2100) {
+      set.add(parsedSelectedYear);
+    }
     return Array.from(set).sort((a, b) => b - a);
-  }, [rulesQuery.data?.years]);
+  }, [rulesQuery.data?.years, selectedYear]);
 
   const listQuery = useQuery({
     queryKey: [
@@ -119,6 +140,9 @@ export function DuesLedgerPage() {
     setSearchInput('');
     setAppliedSearch('');
     setPage(1);
+    if (searchParamsString) {
+      setSearchParams({}, { replace: true });
+    }
   };
 
   const handleExportExcel = async () => {

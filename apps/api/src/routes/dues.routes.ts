@@ -1,6 +1,7 @@
 import {
   AdjustDuesAmountRequestSchema,
   API_ERROR_CODES,
+  CreateDuesCommunicationRequestSchema,
   CreateDuesPaymentRequestSchema,
   ExportDuesQuerySchema,
   GenerateDuesYearRequestSchema,
@@ -41,6 +42,8 @@ export function registerDuesRoutes(
   const requireDuesRead = security.requireAnyPerm(['dues:read_full', 'dues:read_finance']);
   const requireDuesGenerate = security.requirePerm('dues:generate');
   const requireDuesManage = security.requirePerm('dues:manage');
+  const requireCommRead = security.requirePerm('dues:comm_read');
+  const requireCommWrite = security.requirePerm('dues:comm_write');
   const requirePaymentCreate = security.requirePerm('dues:payment_create');
   const requirePaymentVoid = security.requirePerm('dues:payment_void');
   const requireDuesExport = security.requireAnyPerm(['dues:export_full', 'dues:export_finance']);
@@ -155,7 +158,32 @@ export function registerDuesRoutes(
   );
 
   // --------------------------------------------------------------------------
-  // 4. T6 收款登记（强一致并发防超收/幂等/凭证拆分）、作废与角色裁剪台账导出
+  // 4. T7 缴费催缴沟通记录（A03；财务 403，会长/常务副会长仅读）
+  // --------------------------------------------------------------------------
+
+  app.get(
+    '/api/v1/dues/assessments/:id/communications',
+    { preHandler: [requireCommRead] },
+    async (request, reply) => {
+      const params = request.params as { id: string };
+      const data = await duesService.listCommunications(request.actor!, params.id);
+      return reply.code(200).send({ data });
+    },
+  );
+
+  app.post(
+    '/api/v1/dues/assessments/:id/communications',
+    { preHandler: [requireCommWrite] },
+    async (request, reply) => {
+      const params = request.params as { id: string };
+      const input = CreateDuesCommunicationRequestSchema.parse(request.body ?? {});
+      const data = await duesService.createCommunication(request.actor!, params.id, input);
+      return reply.code(201).send({ data });
+    },
+  );
+
+  // --------------------------------------------------------------------------
+  // 5. T6 收款登记（强一致并发防超收/幂等/凭证拆分）、作废与角色裁剪台账导出
   // --------------------------------------------------------------------------
 
   app.post(

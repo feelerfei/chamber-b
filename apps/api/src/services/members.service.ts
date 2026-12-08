@@ -521,13 +521,21 @@ export class MembersService {
     }
 
     if (query.industryCode) {
-      values.push(query.industryCode);
-      conditions.push(`po.industry_code = $${values.length}`);
+      if (query.industryCode === 'MISSING') {
+        conditions.push("(po.industry_code IS NULL OR btrim(po.industry_code) = '')");
+      } else {
+        values.push(query.industryCode);
+        conditions.push(`po.industry_code = $${values.length}`);
+      }
     }
 
     if (query.unitTypeCode) {
-      values.push(query.unitTypeCode);
-      conditions.push(`po.unit_type_code = $${values.length}`);
+      if (query.unitTypeCode === 'MISSING') {
+        conditions.push("(po.unit_type_code IS NULL OR btrim(po.unit_type_code) = '')");
+      } else {
+        values.push(query.unitTypeCode);
+        conditions.push(`po.unit_type_code = $${values.length}`);
+      }
     }
 
     if (query.membershipStatus) {

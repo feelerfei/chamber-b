@@ -12,8 +12,9 @@ import { ImportsPage } from './pages/ImportsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MemberDetailPage } from './pages/MemberDetailPage';
 import { MembersListPage } from './pages/MembersListPage';
-import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
 import { NoAccessPage } from './pages/NoAccessPage';
+import { StatsPage } from './pages/StatsPage';
+import { WorkbenchPage } from './pages/WorkbenchPage';
 
 function LoadingScreen() {
   return (
@@ -83,12 +84,7 @@ export function App() {
             path="/workbench"
             element={
               <RequirePermission anyOf={['workbench:read']}>
-                <ModulePlaceholderPage
-                  title="理事长工作台"
-                  subtitle="待催缴提醒清单、待核实清单与待定金额汇总"
-                  stageTag="M1 · 即将开放（T7）"
-                  description="理事长工作台将聚合 4 级优先级催缴提醒、待核实会费与待定金额清单，方便电脑端与 390px 手机端快速跟进。"
-                />
+                <WorkbenchPage />
               </RequirePermission>
             }
           />
@@ -136,12 +132,7 @@ export function App() {
             path="/stats"
             element={
               <RequirePermission anyOf={['stats:read']}>
-                <ModulePlaceholderPage
-                  title="统计概览"
-                  subtitle="会员结构分布、职务 1/3 比例提示与年度收缴汇总对账"
-                  stageTag="M1 · 即将开放（T7）"
-                  description="统计概览将展示正常会员结构、职务 1/3 比例提示及严格满足财务恒等式的年度收缴概况。"
-                />
+                <StatsPage />
               </RequirePermission>
             }
           />

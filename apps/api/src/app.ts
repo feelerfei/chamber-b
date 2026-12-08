@@ -12,6 +12,8 @@ import { registerConfigRoutes } from './routes/config.routes.js';
 import { registerDuesRoutes } from './routes/dues.routes.js';
 import { registerImportRoutes } from './routes/imports.routes.js';
 import { registerMemberRoutes } from './routes/members.routes.js';
+import { registerStatsRoutes } from './routes/stats.routes.js';
+import { registerWorkbenchRoutes } from './routes/workbench.routes.js';
 import { AppError } from './security/errors.js';
 import { MAX_ATTACHMENT_SIZE_BYTES } from './security/file-validation.js';
 import { createSecurityMiddleware } from './security/middleware.js';
@@ -23,6 +25,8 @@ import { DuesExportService } from './services/dues-export.service.js';
 import { DuesService } from './services/dues.service.js';
 import { ImportsService } from './services/imports.service.js';
 import { MembersService } from './services/members.service.js';
+import { StatsService } from './services/stats.service.js';
+import { WorkbenchService } from './services/workbench.service.js';
 import { LocalDiskStorage } from './storage/local-disk-storage.js';
 import type { StorageAdapter } from './storage/storage-adapter.js';
 
@@ -96,6 +100,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const duesExportService = new DuesExportService(pool, auditService);
   const membersService = new MembersService(pool, storage, auditService);
   const importsService = new ImportsService(pool, auditService);
+  const workbenchService = new WorkbenchService(pool);
+  const statsService = new StatsService(pool);
   const security = createSecurityMiddleware(authService, env);
 
   // 基础响应安全头
@@ -216,6 +222,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   registerDuesRoutes(app, duesService, duesExportService, security);
   registerMemberRoutes(app, membersService, security);
   registerImportRoutes(app, importsService, security);
+  registerWorkbenchRoutes(app, workbenchService, security);
+  registerStatsRoutes(app, statsService, security);
 
   if (ownPool) {
     app.addHook('onClose', async () => {

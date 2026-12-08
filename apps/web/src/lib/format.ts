@@ -1,4 +1,4 @@
-import type { DuesStatus } from '@chamber/contracts';
+import type { DuesStatus, ReminderPriorityLevel } from '@chamber/contracts';
 
 export function formatBeijingDateTime(isoString: string | null | undefined): string {
   if (!isoString) {
@@ -53,6 +53,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   DUES_PAYMENT_RECORDED: '登记会费收款',
   DUES_PAYMENT_VOIDED: '作废会费收款',
   DUES_LEDGER_EXPORTED: '导出会费台账',
+  DUES_COMMUNICATION_RECORDED: '登记催缴沟通记录',
 };
 
 const AUDIT_TARGET_LABELS: Record<string, string> = {
@@ -64,6 +65,7 @@ const AUDIT_TARGET_LABELS: Record<string, string> = {
   DUES_RULE_SET: '年度会费规则',
   DUES_ASSESSMENT: '会费应缴',
   DUES_PAYMENT: '会费收款',
+  DUES_COMMUNICATION: '催缴沟通',
   SYSTEM: '系统配置',
 };
 
@@ -150,5 +152,19 @@ export function getDuesStatusBadgeClass(status: DuesStatus): string {
     case 'UNPAID':
     default:
       return 'bg-warm-paper text-pine border border-warm-border';
+  }
+}
+
+export function getReminderPriorityBadgeClass(priorityLevel: ReminderPriorityLevel): string {
+  switch (priorityLevel) {
+    case 1:
+      return 'bg-red-50 text-status-overdue border border-status-overdue/40';
+    case 2:
+      return 'bg-amber-50 text-status-deferred border border-status-deferred/40';
+    case 3:
+      return 'bg-rose-50 text-rose-800 border border-rose-300';
+    case 4:
+    default:
+      return 'bg-bronze-soft text-bronze border border-bronze/40';
   }
 }
