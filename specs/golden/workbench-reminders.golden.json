@@ -1,0 +1,219 @@
+{
+  "schemaVersion": "1.0",
+  "ruleName": "workbench_reminders_4_level_priority",
+  "specRef": "PRD 4.4.2, A03, A09",
+  "cases": [
+    {
+      "id": "WB-01",
+      "description": "退会会员即使逾期且承诺日已过也不进入任何提醒清单",
+      "input": {
+        "today": "2026-04-01",
+        "reminderLeadDays": 30,
+        "membershipStatus": "WITHDRAWN",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": [{ "seqNo": 1, "commDate": "2026-03-20", "replyType": "PROMISED_PAY", "promisedPayDate": "2026-03-22", "nextFollowUpDate": "2026-03-22" }]
+      },
+      "expected": { "bucket": "NONE", "reasonCode": null, "priorityLevel": null, "reminderDate": null }
+    },
+    {
+      "id": "WB-02",
+      "description": "除名与待核实会籍不进入待核实/待定清单",
+      "input": {
+        "today": "2026-04-01",
+        "reminderLeadDays": 30,
+        "membershipStatus": "EXPELLED",
+        "assessment": { "isPendingVerify": true, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": []
+      },
+      "expected": { "bucket": "NONE", "reasonCode": null, "priorityLevel": null, "reminderDate": null }
+    },
+    {
+      "id": "WB-03",
+      "description": "待核实会籍不进入待定清单",
+      "input": {
+        "today": "2026-04-01",
+        "reminderLeadDays": 30,
+        "membershipStatus": "PENDING_VERIFY",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": null, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": []
+      },
+      "expected": { "bucket": "NONE", "reasonCode": null, "priorityLevel": null, "reminderDate": null }
+    },
+    {
+      "id": "WB-04",
+      "description": "正常会员待核实应缴进入待核实清单",
+      "input": {
+        "today": "2026-04-01",
+        "reminderLeadDays": 30,
+        "membershipStatus": "NORMAL",
+        "assessment": { "isPendingVerify": true, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": []
+      },
+      "expected": { "bucket": "PENDING_VERIFY", "reasonCode": null, "priorityLevel": null, "reminderDate": null }
+    },
+    {
+      "id": "WB-05",
+      "description": "正常会员应缴为空进入待定金额清单",
+      "input": {
+        "today": "2026-04-01",
+        "reminderLeadDays": 30,
+        "membershipStatus": "NORMAL",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": null, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": []
+      },
+      "expected": { "bucket": "TBD", "reasonCode": null, "priorityLevel": null, "reminderDate": null }
+    },
+    {
+      "id": "WB-06",
+      "description": "已缴清自动移出提醒清单（即使有旧承诺已过）",
+      "input": {
+        "today": "2026-04-01",
+        "reminderLeadDays": 30,
+        "membershipStatus": "NORMAL",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 100000, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": [{ "seqNo": 1, "commDate": "2026-03-20", "replyType": "PROMISED_PAY", "promisedPayDate": "2026-03-22", "nextFollowUpDate": "2026-03-22" }]
+      },
+      "expected": { "bucket": "NONE", "reasonCode": null, "priorityLevel": null, "reminderDate": null }
+    },
+    {
+      "id": "WB-07",
+      "description": "超额与免缴不进入提醒清单",
+      "input": {
+        "today": "2026-04-01",
+        "reminderLeadDays": 30,
+        "membershipStatus": "NORMAL",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": 0, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": []
+      },
+      "expected": { "bucket": "NONE", "reasonCode": null, "priorityLevel": null, "reminderDate": null }
+    },
+    {
+      "id": "WB-08",
+      "description": "P1 承诺日已过（严格早于当天），优先级高于跟进日与逾期",
+      "input": {
+        "today": "2026-03-28",
+        "reminderLeadDays": 30,
+        "membershipStatus": "NORMAL",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": [{ "seqNo": 1, "commDate": "2026-03-20", "replyType": "PROMISED_PAY", "promisedPayDate": "2026-03-27", "nextFollowUpDate": "2026-03-26" }]
+      },
+      "expected": { "bucket": "ACTION", "reasonCode": "PROMISE_OVERDUE", "priorityLevel": 1, "reminderDate": "2026-03-27" }
+    },
+    {
+      "id": "WB-09",
+      "description": "边界：承诺日正好等于当天不触发 P1，若跟进日等于当天则命中 P2",
+      "input": {
+        "today": "2026-03-24",
+        "reminderLeadDays": 30,
+        "membershipStatus": "NORMAL",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": [{ "seqNo": 1, "commDate": "2026-03-20", "replyType": "PROMISED_PAY", "promisedPayDate": "2026-03-24", "nextFollowUpDate": "2026-03-24" }]
+      },
+      "expected": { "bucket": "ACTION", "reasonCode": "FOLLOW_UP_DUE", "priorityLevel": 2, "reminderDate": "2026-03-24" }
+    },
+    {
+      "id": "WB-10",
+      "description": "A03 覆盖原则：先承诺(已过期)后新增拒绝沟通，旧承诺失效，转为 P3 逾期未缴",
+      "input": {
+        "today": "2026-03-28",
+        "reminderLeadDays": 30,
+        "membershipStatus": "NORMAL",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": [
+          { "seqNo": 1, "commDate": "2026-03-20", "replyType": "PROMISED_PAY", "promisedPayDate": "2026-03-22", "nextFollowUpDate": null },
+          { "seqNo": 2, "commDate": "2026-03-27", "replyType": "REFUSED", "promisedPayDate": null, "nextFollowUpDate": null }
+        ]
+      },
+      "expected": { "bucket": "ACTION", "reasonCode": "OVERDUE_UNPAID", "priorityLevel": 3, "reminderDate": "2026-03-25" }
+    },
+    {
+      "id": "WB-11",
+      "description": "同日多条沟通按 seqNo 区分先后：同日后录的暂未答复覆盖先录的过期承诺",
+      "input": {
+        "today": "2026-03-28",
+        "reminderLeadDays": 30,
+        "membershipStatus": "NORMAL",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": [
+          { "seqNo": 10, "commDate": "2026-03-26", "replyType": "PROMISED_PAY", "promisedPayDate": "2026-03-20", "nextFollowUpDate": null },
+          { "seqNo": 11, "commDate": "2026-03-26", "replyType": "NO_REPLY", "promisedPayDate": null, "nextFollowUpDate": "2026-04-05" }
+        ]
+      },
+      "expected": { "bucket": "ACTION", "reasonCode": "OVERDUE_UNPAID", "priorityLevel": 3, "reminderDate": "2026-03-25" }
+    },
+    {
+      "id": "WB-12",
+      "description": "补录更早日期沟通不覆盖较晚沟通日期记录（commDate 优先于 seqNo）",
+      "input": {
+        "today": "2026-03-28",
+        "reminderLeadDays": 30,
+        "membershipStatus": "NORMAL",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": [
+          { "seqNo": 20, "commDate": "2026-03-27", "replyType": "REFUSED", "promisedPayDate": null, "nextFollowUpDate": null },
+          { "seqNo": 21, "commDate": "2026-03-15", "replyType": "PROMISED_PAY", "promisedPayDate": "2026-03-18", "nextFollowUpDate": null }
+        ]
+      },
+      "expected": { "bucket": "ACTION", "reasonCode": "OVERDUE_UNPAID", "priorityLevel": 3, "reminderDate": "2026-03-25" }
+    },
+    {
+      "id": "WB-13",
+      "description": "P4 即将到期精确 30 天边界（2026年2月28天：2月23日至3月25日正好30天）触发提醒",
+      "input": {
+        "today": "2026-02-23",
+        "reminderLeadDays": 30,
+        "membershipStatus": "NORMAL",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": []
+      },
+      "expected": { "bucket": "ACTION", "reasonCode": "DUE_SOON", "priorityLevel": 4, "reminderDate": "2026-03-25" }
+    },
+    {
+      "id": "WB-14",
+      "description": "P4 即将到期精确 31 天边界（2月22日至3月25日为31天）不提醒",
+      "input": {
+        "today": "2026-02-22",
+        "reminderLeadDays": 30,
+        "membershipStatus": "NORMAL",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+        "communications": []
+      },
+      "expected": { "bucket": "NONE", "reasonCode": null, "priorityLevel": null, "reminderDate": null }
+    },
+    {
+      "id": "WB-15",
+      "description": "有效延期拉长到期日超过30天时暂不触发即将到期",
+      "input": {
+        "today": "2026-03-20",
+        "reminderLeadDays": 30,
+        "membershipStatus": "NORMAL",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": "2026-05-15" },
+        "communications": []
+      },
+      "expected": { "bucket": "NONE", "reasonCode": null, "priorityLevel": null, "reminderDate": null }
+    },
+    {
+      "id": "WB-16",
+      "description": "有效延期到期前30天内触发 P4 即将到期且排序日取延期日",
+      "input": {
+        "today": "2026-04-20",
+        "reminderLeadDays": 30,
+        "membershipStatus": "NORMAL",
+        "assessment": { "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": "2026-05-15" },
+        "communications": []
+      },
+      "expected": { "bucket": "ACTION", "reasonCode": "DUE_SOON", "priorityLevel": 4, "reminderDate": "2026-05-15" }
+    }
+  ],
+  "sortingCase": {
+    "id": "WB-SORT-01",
+    "description": "工作台待催缴清单按 reminderDate 升序、同日按 priorityLevel 升序、再按 assessmentId 升序排列",
+    "items": [
+      { "assessmentId": "a-03", "reminderDate": "2026-03-25", "priorityLevel": 3 },
+      { "assessmentId": "a-01", "reminderDate": "2026-03-20", "priorityLevel": 4 },
+      { "assessmentId": "a-04", "reminderDate": "2026-03-25", "priorityLevel": 1 },
+      { "assessmentId": "a-02", "reminderDate": "2026-03-25", "priorityLevel": 1 }
+    ],
+    "expectedOrder": ["a-01", "a-02", "a-04", "a-03"]
+  }
+}

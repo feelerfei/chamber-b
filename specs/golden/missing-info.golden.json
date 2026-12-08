@@ -1,0 +1,167 @@
+{
+  "schemaVersion": "1.0",
+  "ruleName": "member_missing_info_count",
+  "specRef": "PRD 4.1.7",
+  "cases": [
+    {
+      "id": "MI-01",
+      "description": "7项信息全部完整且两项资格已核实 → 0",
+      "input": {
+        "primaryOrgUnitTypeCode": "ENTERPRISE",
+        "primaryOrgIndustryCode": "CATERING",
+        "joinedAt": "2025-01-10",
+        "archiveNo": "TJNX-2025-001",
+        "hasCurrentTitle": true,
+        "ningxiaOriginResult": "VERIFIED",
+        "tianjinEnterpriseResult": "VERIFIED"
+      },
+      "expected": { "missingCount": 0, "missingFields": [] }
+    },
+    {
+      "id": "MI-02",
+      "description": "7项全部缺失/待核实 → 7",
+      "input": {
+        "primaryOrgUnitTypeCode": null,
+        "primaryOrgIndustryCode": null,
+        "joinedAt": null,
+        "archiveNo": null,
+        "hasCurrentTitle": false,
+        "ningxiaOriginResult": "PENDING",
+        "tianjinEnterpriseResult": "PENDING"
+      },
+      "expected": {
+        "missingCount": 7,
+        "missingFields": [
+          "PRIMARY_ORG_UNIT_TYPE",
+          "PRIMARY_ORG_INDUSTRY",
+          "JOINED_AT",
+          "ARCHIVE_NO",
+          "CURRENT_TITLE",
+          "QUAL_NINGXIA_ORIGIN",
+          "QUAL_TIANJIN_ENTERPRISE"
+        ]
+      }
+    },
+    {
+      "id": "MI-03",
+      "description": "资格核验结果为 UNQUALIFIED（不符合）属于已有明确核验结论，不计入信息待补 → 0",
+      "input": {
+        "primaryOrgUnitTypeCode": "LAW_FIRM",
+        "primaryOrgIndustryCode": "LEGAL",
+        "joinedAt": "2025-03-01",
+        "archiveNo": "TJNX-2025-002",
+        "hasCurrentTitle": true,
+        "ningxiaOriginResult": "UNQUALIFIED",
+        "tianjinEnterpriseResult": "UNQUALIFIED"
+      },
+      "expected": { "missingCount": 0, "missingFields": [] }
+    },
+    {
+      "id": "MI-04",
+      "description": "仅档案编号为空白串计为缺失 → 1",
+      "input": {
+        "primaryOrgUnitTypeCode": "FINANCIAL",
+        "primaryOrgIndustryCode": "FINANCE",
+        "joinedAt": "2025-03-01",
+        "archiveNo": "   \u3000 ",
+        "hasCurrentTitle": true,
+        "ningxiaOriginResult": "VERIFIED",
+        "tianjinEnterpriseResult": "VERIFIED"
+      },
+      "expected": { "missingCount": 1, "missingFields": ["ARCHIVE_NO"] }
+    },
+    {
+      "id": "MI-05",
+      "description": "批量导入典型结果：有行业、有职务，缺单位类型/入会日期/档案编号且两项资格待核实 → 5",
+      "input": {
+        "primaryOrgUnitTypeCode": null,
+        "primaryOrgIndustryCode": "LOGISTICS",
+        "joinedAt": null,
+        "archiveNo": "",
+        "hasCurrentTitle": true,
+        "ningxiaOriginResult": "PENDING",
+        "tianjinEnterpriseResult": "PENDING"
+      },
+      "expected": {
+        "missingCount": 5,
+        "missingFields": [
+          "PRIMARY_ORG_UNIT_TYPE",
+          "JOINED_AT",
+          "ARCHIVE_NO",
+          "QUAL_NINGXIA_ORIGIN",
+          "QUAL_TIANJIN_ENTERPRISE"
+        ]
+      }
+    },
+    {
+      "id": "MI-06",
+      "description": "仅缺主单位类型 → 1",
+      "input": {
+        "primaryOrgUnitTypeCode": "",
+        "primaryOrgIndustryCode": "IT",
+        "joinedAt": "2025-01-01",
+        "archiveNo": "A-01",
+        "hasCurrentTitle": true,
+        "ningxiaOriginResult": "VERIFIED",
+        "tianjinEnterpriseResult": "VERIFIED"
+      },
+      "expected": { "missingCount": 1, "missingFields": ["PRIMARY_ORG_UNIT_TYPE"] }
+    },
+    {
+      "id": "MI-07",
+      "description": "仅缺标准行业 → 1",
+      "input": {
+        "primaryOrgUnitTypeCode": "ENTERPRISE",
+        "primaryOrgIndustryCode": "  ",
+        "joinedAt": "2025-01-01",
+        "archiveNo": "A-02",
+        "hasCurrentTitle": true,
+        "ningxiaOriginResult": "VERIFIED",
+        "tianjinEnterpriseResult": "VERIFIED"
+      },
+      "expected": { "missingCount": 1, "missingFields": ["PRIMARY_ORG_INDUSTRY"] }
+    },
+    {
+      "id": "MI-08",
+      "description": "仅无在任职务与入会日期为空 → 2",
+      "input": {
+        "primaryOrgUnitTypeCode": "MEDICAL",
+        "primaryOrgIndustryCode": "HEALTHCARE",
+        "joinedAt": null,
+        "archiveNo": "A-03",
+        "hasCurrentTitle": false,
+        "ningxiaOriginResult": "VERIFIED",
+        "tianjinEnterpriseResult": "VERIFIED"
+      },
+      "expected": { "missingCount": 2, "missingFields": ["JOINED_AT", "CURRENT_TITLE"] }
+    },
+    {
+      "id": "MI-09",
+      "description": "一项资格已核实、一项仍待核实 → 1",
+      "input": {
+        "primaryOrgUnitTypeCode": "EDUCATION",
+        "primaryOrgIndustryCode": "EDUCATION",
+        "joinedAt": "2025-02-02",
+        "archiveNo": "A-04",
+        "hasCurrentTitle": true,
+        "ningxiaOriginResult": "VERIFIED",
+        "tianjinEnterpriseResult": "PENDING"
+      },
+      "expected": { "missingCount": 1, "missingFields": ["QUAL_TIANJIN_ENTERPRISE"] }
+    },
+    {
+      "id": "MI-10",
+      "description": "宁夏人待核实、在津企业不符合 → 仅宁夏人计1",
+      "input": {
+        "primaryOrgUnitTypeCode": "SOCIAL_ORG",
+        "primaryOrgIndustryCode": "OTHER",
+        "joinedAt": "2025-02-02",
+        "archiveNo": "A-05",
+        "hasCurrentTitle": true,
+        "ningxiaOriginResult": "PENDING",
+        "tianjinEnterpriseResult": "UNQUALIFIED"
+      },
+      "expected": { "missingCount": 1, "missingFields": ["QUAL_NINGXIA_ORIGIN"] }
+    }
+  ]
+}

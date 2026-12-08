@@ -1,0 +1,52 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Dependencies & Build Outputs
+node_modules/
+.pnpm-store/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# Environment & Secrets (NEVER commit real secrets or production env files)
+.env
+.env.local
+.env.*.local
+.env.dev
+.env.test
+.env.acceptance
+.env.prod
+.env.production
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.crt
+*.p12
+secrets/
+
+# Runtime Uploads, Backups, Logs & Test Artifacts
+uploads/
+backups/
+data/
+logs/
+*.log
+*.dump
+*.bak
+*.enc
+coverage/
+playwright-report/
+test-results/
+blob-report/
+tmp/
+
+# Python cache
+__pycache__/
+*.py[cod]

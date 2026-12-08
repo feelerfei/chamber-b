@@ -1,0 +1,267 @@
+{
+  "schemaVersion": "1.0",
+  "ruleName": "dues_status_8_level_priority",
+  "specRef": "PRD 4.6.1",
+  "cases": [
+    {
+      "id": "DS-01",
+      "description": "L1 待核实优先于待定（应缴为空）",
+      "input": {
+        "isPendingVerify": true,
+        "expectedAmountFen": null,
+        "paidAmountFen": 0,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": null,
+        "today": "2026-04-01"
+      },
+      "expected": { "status": "PENDING_VERIFY", "effectiveDueDate": "2026-03-25" }
+    },
+    {
+      "id": "DS-02",
+      "description": "L1 待核实优先于超额（即使已收大于应缴）",
+      "input": {
+        "isPendingVerify": true,
+        "expectedAmountFen": 100000,
+        "paidAmountFen": 150000,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": null,
+        "today": "2026-03-01"
+      },
+      "expected": { "status": "PENDING_VERIFY", "effectiveDueDate": "2026-03-25" }
+    },
+    {
+      "id": "DS-03",
+      "description": "L1 待核实优先于免缴（应缴为0）",
+      "input": {
+        "isPendingVerify": true,
+        "expectedAmountFen": 0,
+        "paidAmountFen": 0,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": null,
+        "today": "2026-03-01"
+      },
+      "expected": { "status": "PENDING_VERIFY", "effectiveDueDate": "2026-03-25" }
+    },
+    {
+      "id": "DS-04",
+      "description": "L2 应缴为空判定为待定（即使已过截止日）",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": null,
+        "paidAmountFen": 0,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": null,
+        "today": "2026-06-01"
+      },
+      "expected": { "status": "TBD", "effectiveDueDate": "2026-03-25" }
+    },
+    {
+      "id": "DS-05",
+      "description": "L3 实收比应缴多1分即判定超额",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 100000,
+        "paidAmountFen": 100001,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": null,
+        "today": "2026-02-01"
+      },
+      "expected": { "status": "OVERPAID", "effectiveDueDate": "2026-03-25" }
+    },
+    {
+      "id": "DS-06",
+      "description": "L3 应缴为0但收到了钱判定超额（优先于L4免缴）",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 0,
+        "paidAmountFen": 100,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": null,
+        "today": "2026-03-01"
+      },
+      "expected": { "status": "OVERPAID", "effectiveDueDate": "2026-03-25" }
+    },
+    {
+      "id": "DS-07",
+      "description": "L4 应缴为0且未收款判定免缴（即使已过截止日）",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 0,
+        "paidAmountFen": 0,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": null,
+        "today": "2026-05-01"
+      },
+      "expected": { "status": "EXEMPT", "effectiveDueDate": "2026-03-25" }
+    },
+    {
+      "id": "DS-08",
+      "description": "L4 应缴为0且存在延期仍判定免缴",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 0,
+        "paidAmountFen": 0,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": "2026-05-01",
+        "today": "2026-04-01"
+      },
+      "expected": { "status": "EXEMPT", "effectiveDueDate": "2026-05-01" }
+    },
+    {
+      "id": "DS-09",
+      "description": "L5 实收等于应缴判定已缴清（即使已过截止日）",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 1000000,
+        "paidAmountFen": 1000000,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": null,
+        "today": "2026-05-01"
+      },
+      "expected": { "status": "PAID", "effectiveDueDate": "2026-03-25" }
+    },
+    {
+      "id": "DS-10",
+      "description": "L5 有效延期内缴清判定已缴清（优先于L6延期）",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 300000,
+        "paidAmountFen": 300000,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": "2026-05-01",
+        "today": "2026-04-01"
+      },
+      "expected": { "status": "PAID", "effectiveDueDate": "2026-05-01" }
+    },
+    {
+      "id": "DS-11",
+      "description": "L6 截止日前已批准有效延期即判定为延期",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 100000,
+        "paidAmountFen": 0,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": "2026-05-01",
+        "today": "2026-03-01"
+      },
+      "expected": { "status": "DEFERRED", "effectiveDueDate": "2026-05-01" }
+    },
+    {
+      "id": "DS-12",
+      "description": "L6 当天等于有效延期日判定延期（含当天）",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 100000,
+        "paidAmountFen": 0,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": "2026-05-01",
+        "today": "2026-05-01"
+      },
+      "expected": { "status": "DEFERRED", "effectiveDueDate": "2026-05-01" }
+    },
+    {
+      "id": "DS-13",
+      "description": "L6 有效延期内部分缴费仍判定延期",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 100000,
+        "paidAmountFen": 50000,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": "2026-05-01",
+        "today": "2026-04-15"
+      },
+      "expected": { "status": "DEFERRED", "effectiveDueDate": "2026-05-01" }
+    },
+    {
+      "id": "DS-14",
+      "description": "L7 当天晚于有效延期日1天判定逾期",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 100000,
+        "paidAmountFen": 0,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": "2026-05-01",
+        "today": "2026-05-02"
+      },
+      "expected": { "status": "OVERDUE", "effectiveDueDate": "2026-05-01" }
+    },
+    {
+      "id": "DS-15",
+      "description": "防御边界：延期日等于截止日视为无效延期，截止日当天为待缴",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 100000,
+        "paidAmountFen": 0,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": "2026-03-25",
+        "today": "2026-03-25"
+      },
+      "expected": { "status": "UNPAID", "effectiveDueDate": "2026-03-25" }
+    },
+    {
+      "id": "DS-16",
+      "description": "防御边界：延期日早于截止日视为无效延期，按原截止日判定逾期",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 100000,
+        "paidAmountFen": 0,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": "2026-03-20",
+        "today": "2026-03-26"
+      },
+      "expected": { "status": "OVERDUE", "effectiveDueDate": "2026-03-25" }
+    },
+    {
+      "id": "DS-17",
+      "description": "L8 无延期且当天正好等于截止日判定待缴（未逾期）",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 100000,
+        "paidAmountFen": 0,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": null,
+        "today": "2026-03-25"
+      },
+      "expected": { "status": "UNPAID", "effectiveDueDate": "2026-03-25" }
+    },
+    {
+      "id": "DS-18",
+      "description": "L7 无延期且晚于截止日1天、差1分未缴清仍判定逾期",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 100000,
+        "paidAmountFen": 99999,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": null,
+        "today": "2026-03-26"
+      },
+      "expected": { "status": "OVERDUE", "effectiveDueDate": "2026-03-25" }
+    },
+    {
+      "id": "DS-19",
+      "description": "L8 无延期且早于截止日、未付款判定待缴",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 5000000,
+        "paidAmountFen": 0,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": null,
+        "today": "2026-03-24"
+      },
+      "expected": { "status": "UNPAID", "effectiveDueDate": "2026-03-25" }
+    },
+    {
+      "id": "DS-20",
+      "description": "L8 无延期且早于截止日、部分付款判定待缴",
+      "input": {
+        "isPendingVerify": false,
+        "expectedAmountFen": 100000,
+        "paidAmountFen": 50000,
+        "dueDate": "2026-03-25",
+        "deferredDueDate": null,
+        "today": "2026-03-20"
+      },
+      "expected": { "status": "UNPAID", "effectiveDueDate": "2026-03-25" }
+    }
+  ]
+}

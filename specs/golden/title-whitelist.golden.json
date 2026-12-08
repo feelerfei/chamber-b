@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "ruleName": "member_title_strict_whitelist",
+  "specRef": "PRD 4.1.5, 4.2.3 & DEC-01",
+  "cases": [
+    { "id": "TW-01", "input": { "raw": "会长", "allowBlank": true }, "expected": { "valid": true, "titleCode": "PRESIDENT", "normalizedLabel": "会长" } },
+    { "id": "TW-02", "input": { "raw": "常务副会长", "allowBlank": true }, "expected": { "valid": true, "titleCode": "EXEC_VICE_PRESIDENT", "normalizedLabel": "常务副会长" } },
+    { "id": "TW-03", "input": { "raw": "副会长", "allowBlank": true }, "expected": { "valid": true, "titleCode": "VICE_PRESIDENT", "normalizedLabel": "副会长" } },
+    { "id": "TW-04", "input": { "raw": "秘书长", "allowBlank": true }, "expected": { "valid": true, "titleCode": "SECRETARY_GENERAL", "normalizedLabel": "秘书长" } },
+    { "id": "TW-05", "input": { "raw": "理事", "allowBlank": true }, "expected": { "valid": true, "titleCode": "COUNCIL_MEMBER", "normalizedLabel": "理事" } },
+    { "id": "TW-06", "input": { "raw": "会员", "allowBlank": true }, "expected": { "valid": true, "titleCode": "MEMBER", "normalizedLabel": "会员" } },
+    { "id": "TW-07", "input": { "raw": " \u3000副会长\t ", "allowBlank": true }, "expected": { "valid": true, "titleCode": "VICE_PRESIDENT", "normalizedLabel": "副会长" } },
+    { "id": "TW-08", "input": { "raw": "", "allowBlank": true }, "expected": { "valid": true, "titleCode": null, "normalizedLabel": null } },
+    { "id": "TW-09", "input": { "raw": "  \u3000 ", "allowBlank": true }, "expected": { "valid": true, "titleCode": null, "normalizedLabel": null } },
+    { "id": "TW-10", "input": { "raw": "", "allowBlank": false }, "expected": { "valid": false, "titleCode": null, "normalizedLabel": null } },
+    { "id": "TW-11", "input": { "raw": "副秘书长", "allowBlank": true }, "expected": { "valid": false, "titleCode": null, "normalizedLabel": null } },
+    { "id": "TW-12", "input": { "raw": "执行会长", "allowBlank": true }, "expected": { "valid": false, "titleCode": null, "normalizedLabel": null } },
+    { "id": "TW-13", "input": { "raw": "常务 副会长", "allowBlank": true }, "expected": { "valid": false, "titleCode": null, "normalizedLabel": null } },
+    { "id": "TW-14", "input": { "raw": "会员(拟)", "allowBlank": true }, "expected": { "valid": false, "titleCode": null, "normalizedLabel": null } }
+  ]
+}

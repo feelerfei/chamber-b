@@ -1,0 +1,265 @@
+{
+  "schemaVersion": "1.0",
+  "ruleName": "title_one_third_ratio",
+  "specRef": "PRD 4.6.4 & DEC-04",
+  "cases": [
+    {
+      "id": "TR-01",
+      "description": "商会150家参考规模（会长1、常务副2、副会长8、秘书长1、理事38、会员100）：完全合规",
+      "input": {
+        "ratioDivisor": 3,
+        "normalCounts": {
+          "PRESIDENT": 1,
+          "EXEC_VICE_PRESIDENT": 2,
+          "VICE_PRESIDENT": 8,
+          "SECRETARY_GENERAL": 1,
+          "COUNCIL_MEMBER": 38,
+          "MEMBER": 100,
+          "NONE": 0
+        }
+      },
+      "expected": {
+        "totalNormalMembers": 150,
+        "viceLayerCount": 10,
+        "councilLayerCount": 49,
+        "viceLayerLimit": 16,
+        "councilLayerLimit": 50,
+        "viceLayerExceeded": false,
+        "councilLayerExceeded": false
+      }
+    },
+    {
+      "id": "TR-02",
+      "description": "理事层恰好等于上限 floor(150/3)=50：不超限",
+      "input": {
+        "ratioDivisor": 3,
+        "normalCounts": {
+          "PRESIDENT": 1,
+          "EXEC_VICE_PRESIDENT": 2,
+          "VICE_PRESIDENT": 8,
+          "SECRETARY_GENERAL": 0,
+          "COUNCIL_MEMBER": 39,
+          "MEMBER": 100,
+          "NONE": 0
+        }
+      },
+      "expected": {
+        "totalNormalMembers": 150,
+        "viceLayerCount": 10,
+        "councilLayerCount": 50,
+        "viceLayerLimit": 16,
+        "councilLayerLimit": 50,
+        "viceLayerExceeded": false,
+        "councilLayerExceeded": false
+      }
+    },
+    {
+      "id": "TR-03",
+      "description": "理事层超过上限1人（51 > floor(151/3)=50）：理事层超限",
+      "input": {
+        "ratioDivisor": 3,
+        "normalCounts": {
+          "PRESIDENT": 1,
+          "EXEC_VICE_PRESIDENT": 2,
+          "VICE_PRESIDENT": 8,
+          "SECRETARY_GENERAL": 0,
+          "COUNCIL_MEMBER": 40,
+          "MEMBER": 100,
+          "NONE": 0
+        }
+      },
+      "expected": {
+        "totalNormalMembers": 151,
+        "viceLayerCount": 10,
+        "councilLayerCount": 51,
+        "viceLayerLimit": 17,
+        "councilLayerLimit": 50,
+        "viceLayerExceeded": false,
+        "councilLayerExceeded": true
+      }
+    },
+    {
+      "id": "TR-04",
+      "description": "副会长层恰好等于 floor(29/3)=9 不超限",
+      "input": {
+        "ratioDivisor": 3,
+        "normalCounts": {
+          "PRESIDENT": 1,
+          "EXEC_VICE_PRESIDENT": 3,
+          "VICE_PRESIDENT": 6,
+          "SECRETARY_GENERAL": 1,
+          "COUNCIL_MEMBER": 19,
+          "MEMBER": 70,
+          "NONE": 0
+        }
+      },
+      "expected": {
+        "totalNormalMembers": 100,
+        "viceLayerCount": 9,
+        "councilLayerCount": 29,
+        "viceLayerLimit": 9,
+        "councilLayerLimit": 33,
+        "viceLayerExceeded": false,
+        "councilLayerExceeded": false
+      }
+    },
+    {
+      "id": "TR-05",
+      "description": "副会长层超过上限1人（10 > floor(29/3)=9）：副会长层超限",
+      "input": {
+        "ratioDivisor": 3,
+        "normalCounts": {
+          "PRESIDENT": 1,
+          "EXEC_VICE_PRESIDENT": 4,
+          "VICE_PRESIDENT": 6,
+          "SECRETARY_GENERAL": 1,
+          "COUNCIL_MEMBER": 18,
+          "MEMBER": 70,
+          "NONE": 0
+        }
+      },
+      "expected": {
+        "totalNormalMembers": 100,
+        "viceLayerCount": 10,
+        "councilLayerCount": 29,
+        "viceLayerLimit": 9,
+        "councilLayerLimit": 33,
+        "viceLayerExceeded": true,
+        "councilLayerExceeded": false
+      }
+    },
+    {
+      "id": "TR-06",
+      "description": "秘书长与无在任职务仅计入正常会员总数，不计入副会长层与理事层",
+      "input": {
+        "ratioDivisor": 3,
+        "normalCounts": {
+          "PRESIDENT": 0,
+          "EXEC_VICE_PRESIDENT": 0,
+          "VICE_PRESIDENT": 0,
+          "SECRETARY_GENERAL": 2,
+          "COUNCIL_MEMBER": 3,
+          "MEMBER": 0,
+          "NONE": 4
+        }
+      },
+      "expected": {
+        "totalNormalMembers": 9,
+        "viceLayerCount": 0,
+        "councilLayerCount": 3,
+        "viceLayerLimit": 1,
+        "councilLayerLimit": 3,
+        "viceLayerExceeded": false,
+        "councilLayerExceeded": false
+      }
+    },
+    {
+      "id": "TR-07",
+      "description": "空商会（0位正常会员）：所有上限为0，均不超限",
+      "input": {
+        "ratioDivisor": 3,
+        "normalCounts": {
+          "PRESIDENT": 0,
+          "EXEC_VICE_PRESIDENT": 0,
+          "VICE_PRESIDENT": 0,
+          "SECRETARY_GENERAL": 0,
+          "COUNCIL_MEMBER": 0,
+          "MEMBER": 0,
+          "NONE": 0
+        }
+      },
+      "expected": {
+        "totalNormalMembers": 0,
+        "viceLayerCount": 0,
+        "councilLayerCount": 0,
+        "viceLayerLimit": 0,
+        "councilLayerLimit": 0,
+        "viceLayerExceeded": false,
+        "councilLayerExceeded": false
+      }
+    },
+    {
+      "id": "TR-08",
+      "description": "双层同时超限（仅有1名常务副会长，无普通会员与理事）",
+      "input": {
+        "ratioDivisor": 3,
+        "normalCounts": {
+          "PRESIDENT": 0,
+          "EXEC_VICE_PRESIDENT": 1,
+          "VICE_PRESIDENT": 0,
+          "SECRETARY_GENERAL": 0,
+          "COUNCIL_MEMBER": 0,
+          "MEMBER": 0,
+          "NONE": 0
+        }
+      },
+      "expected": {
+        "totalNormalMembers": 1,
+        "viceLayerCount": 1,
+        "councilLayerCount": 1,
+        "viceLayerLimit": 0,
+        "councilLayerLimit": 0,
+        "viceLayerExceeded": true,
+        "councilLayerExceeded": true
+      }
+    },
+    {
+      "id": "TR-09",
+      "description": "可配置比例除数 divisor=4 向下取整校验",
+      "input": {
+        "ratioDivisor": 4,
+        "normalCounts": {
+          "PRESIDENT": 1,
+          "EXEC_VICE_PRESIDENT": 1,
+          "VICE_PRESIDENT": 4,
+          "SECRETARY_GENERAL": 1,
+          "COUNCIL_MEMBER": 13,
+          "MEMBER": 60,
+          "NONE": 0
+        }
+      },
+      "expected": {
+        "totalNormalMembers": 80,
+        "viceLayerCount": 5,
+        "councilLayerCount": 19,
+        "viceLayerLimit": 4,
+        "councilLayerLimit": 20,
+        "viceLayerExceeded": true,
+        "councilLayerExceeded": false
+      }
+    },
+    {
+      "id": "TR-10",
+      "description": "仅统计 NORMAL 会籍输入（非 NORMAL 会员过滤测试）",
+      "input": {
+        "ratioDivisor": 3,
+        "membersList": [
+          { "membershipStatus": "NORMAL", "titleCode": "PRESIDENT" },
+          { "membershipStatus": "NORMAL", "titleCode": "VICE_PRESIDENT" },
+          { "membershipStatus": "WITHDRAWN", "titleCode": "VICE_PRESIDENT" },
+          { "membershipStatus": "EXPELLED", "titleCode": "COUNCIL_MEMBER" },
+          { "membershipStatus": "PENDING_VERIFY", "titleCode": "MEMBER" },
+          { "membershipStatus": "NORMAL", "titleCode": "COUNCIL_MEMBER" },
+          { "membershipStatus": "NORMAL", "titleCode": "COUNCIL_MEMBER" },
+          { "membershipStatus": "NORMAL", "titleCode": "MEMBER" },
+          { "membershipStatus": "NORMAL", "titleCode": "MEMBER" },
+          { "membershipStatus": "NORMAL", "titleCode": "MEMBER" },
+          { "membershipStatus": "NORMAL", "titleCode": "MEMBER" },
+          { "membershipStatus": "NORMAL", "titleCode": "MEMBER" },
+          { "membershipStatus": "NORMAL", "titleCode": "MEMBER" },
+          { "membershipStatus": "NORMAL", "titleCode": "MEMBER" },
+          { "membershipStatus": "NORMAL", "titleCode": "MEMBER" }
+        ]
+      },
+      "expected": {
+        "totalNormalMembers": 12,
+        "viceLayerCount": 1,
+        "councilLayerCount": 4,
+        "viceLayerLimit": 1,
+        "councilLayerLimit": 4,
+        "viceLayerExceeded": false,
+        "councilLayerExceeded": false
+      }
+    }
+  ]
+}

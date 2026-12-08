@@ -1,0 +1,218 @@
+{
+  "schemaVersion": "1.0",
+  "ruleName": "dues_annual_summary_and_identities",
+  "specRef": "PRD 4.6.2 & DEC-16",
+  "cases": [
+    {
+      "id": "SUM-01",
+      "description": "空年度（0条应缴）全部为0，收缴率显示破折号",
+      "input": { "today": "2026-04-01", "records": [] },
+      "expected": {
+        "totalRecords": 0,
+        "countableRecords": 0,
+        "receivableFen": 0,
+        "appliedPaidFen": 0,
+        "unpaidFen": 0,
+        "overpaidFen": 0,
+        "overdueFen": 0,
+        "pendingVerifyCount": 0,
+        "pendingVerifyPaidFen": 0,
+        "tbdCount": 0,
+        "totalPaidFen": 0,
+        "collectionRateBasisPoints": null,
+        "collectionRateDisplay": "—"
+      }
+    },
+    {
+      "id": "SUM-02",
+      "description": "综合全状态混合年度：含缴清、部分逾期、超额、延期部分、免缴、未到期、待核实(有收款/无收款)、待定",
+      "input": {
+        "today": "2026-04-01",
+        "records": [
+          { "titleCode": "PRESIDENT", "isPendingVerify": false, "expectedAmountFen": 5000000, "paidAmountFen": 5000000, "dueDate": "2026-03-25", "deferredDueDate": null },
+          { "titleCode": "EXEC_VICE_PRESIDENT", "isPendingVerify": false, "expectedAmountFen": 3000000, "paidAmountFen": 1000000, "dueDate": "2026-03-25", "deferredDueDate": null },
+          { "titleCode": "VICE_PRESIDENT", "isPendingVerify": false, "expectedAmountFen": 1000000, "paidAmountFen": 1200000, "dueDate": "2026-03-25", "deferredDueDate": null },
+          { "titleCode": "SECRETARY_GENERAL", "isPendingVerify": false, "expectedAmountFen": 1000000, "paidAmountFen": 400000, "dueDate": "2026-03-25", "deferredDueDate": "2026-05-01" },
+          { "titleCode": "COUNCIL_MEMBER", "isPendingVerify": false, "expectedAmountFen": 0, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+          { "titleCode": "MEMBER", "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-04-30", "deferredDueDate": null },
+          { "titleCode": "MEMBER", "isPendingVerify": true, "expectedAmountFen": 100000, "paidAmountFen": 100000, "dueDate": "2026-03-25", "deferredDueDate": null },
+          { "titleCode": "MEMBER", "isPendingVerify": true, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+          { "titleCode": null, "isPendingVerify": false, "expectedAmountFen": null, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null }
+        ]
+      },
+      "expected": {
+        "totalRecords": 9,
+        "countableRecords": 6,
+        "receivableFen": 10100000,
+        "appliedPaidFen": 7400000,
+        "unpaidFen": 2700000,
+        "overpaidFen": 200000,
+        "overdueFen": 2000000,
+        "pendingVerifyCount": 2,
+        "pendingVerifyPaidFen": 100000,
+        "tbdCount": 1,
+        "totalPaidFen": 7700000,
+        "collectionRateBasisPoints": 7327,
+        "collectionRateDisplay": "73.27%"
+      }
+    },
+    {
+      "id": "SUM-03",
+      "description": "应收为0但存在免缴超额收款与待核实名下收款：恒等式仍严格成立，收缴率为破折号",
+      "input": {
+        "today": "2026-04-01",
+        "records": [
+          { "titleCode": "MEMBER", "isPendingVerify": false, "expectedAmountFen": 0, "paidAmountFen": 50000, "dueDate": "2026-03-25", "deferredDueDate": null },
+          { "titleCode": "MEMBER", "isPendingVerify": false, "expectedAmountFen": 0, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null },
+          { "titleCode": "COUNCIL_MEMBER", "isPendingVerify": true, "expectedAmountFen": 300000, "paidAmountFen": 100000, "dueDate": "2026-03-25", "deferredDueDate": null },
+          { "titleCode": null, "isPendingVerify": false, "expectedAmountFen": null, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null }
+        ]
+      },
+      "expected": {
+        "totalRecords": 4,
+        "countableRecords": 2,
+        "receivableFen": 0,
+        "appliedPaidFen": 0,
+        "unpaidFen": 0,
+        "overpaidFen": 50000,
+        "overdueFen": 0,
+        "pendingVerifyCount": 1,
+        "pendingVerifyPaidFen": 100000,
+        "tbdCount": 1,
+        "totalPaidFen": 150000,
+        "collectionRateBasisPoints": null,
+        "collectionRateDisplay": "—"
+      }
+    },
+    {
+      "id": "SUM-04",
+      "description": "收缴率精确 Half-Up 四舍五入边界：1/3=33.33%",
+      "input": {
+        "today": "2026-03-01",
+        "records": [
+          { "titleCode": "MEMBER", "isPendingVerify": false, "expectedAmountFen": 300000, "paidAmountFen": 100000, "dueDate": "2026-03-25", "deferredDueDate": null }
+        ]
+      },
+      "expected": {
+        "totalRecords": 1,
+        "countableRecords": 1,
+        "receivableFen": 300000,
+        "appliedPaidFen": 100000,
+        "unpaidFen": 200000,
+        "overpaidFen": 0,
+        "overdueFen": 0,
+        "pendingVerifyCount": 0,
+        "pendingVerifyPaidFen": 0,
+        "tbdCount": 0,
+        "totalPaidFen": 100000,
+        "collectionRateBasisPoints": 3333,
+        "collectionRateDisplay": "33.33%"
+      }
+    },
+    {
+      "id": "SUM-05",
+      "description": "收缴率精确 Half-Up 中点进位边界：50.005% 进位为 50.01%",
+      "input": {
+        "today": "2026-03-01",
+        "records": [
+          { "titleCode": "MEMBER", "isPendingVerify": false, "expectedAmountFen": 20000, "paidAmountFen": 10001, "dueDate": "2026-03-25", "deferredDueDate": null }
+        ]
+      },
+      "expected": {
+        "totalRecords": 1,
+        "countableRecords": 1,
+        "receivableFen": 20000,
+        "appliedPaidFen": 10001,
+        "unpaidFen": 9999,
+        "overpaidFen": 0,
+        "overdueFen": 0,
+        "pendingVerifyCount": 0,
+        "pendingVerifyPaidFen": 0,
+        "tbdCount": 0,
+        "totalPaidFen": 10001,
+        "collectionRateBasisPoints": 5001,
+        "collectionRateDisplay": "50.01%"
+      }
+    },
+    {
+      "id": "SUM-06",
+      "description": "存在大额超额收款时收缴率封顶 100.00%（按冲抵应收实收计算，绝不虚高）",
+      "input": {
+        "today": "2026-04-01",
+        "records": [
+          { "titleCode": "MEMBER", "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 250000, "dueDate": "2026-03-25", "deferredDueDate": null },
+          { "titleCode": "COUNCIL_MEMBER", "isPendingVerify": false, "expectedAmountFen": 300000, "paidAmountFen": 300000, "dueDate": "2026-03-25", "deferredDueDate": null }
+        ]
+      },
+      "expected": {
+        "totalRecords": 2,
+        "countableRecords": 2,
+        "receivableFen": 400000,
+        "appliedPaidFen": 400000,
+        "unpaidFen": 0,
+        "overpaidFen": 150000,
+        "overdueFen": 0,
+        "pendingVerifyCount": 0,
+        "pendingVerifyPaidFen": 0,
+        "tbdCount": 0,
+        "totalPaidFen": 550000,
+        "collectionRateBasisPoints": 10000,
+        "collectionRateDisplay": "100.00%"
+      }
+    },
+    {
+      "id": "SUM-07",
+      "description": "延期未收与未到期未收不计入逾期金额，仅逾期状态计入逾期金额",
+      "input": {
+        "today": "2026-04-10",
+        "records": [
+          { "titleCode": "MEMBER", "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 20000, "dueDate": "2026-03-25", "deferredDueDate": null },
+          { "titleCode": "MEMBER", "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 30000, "dueDate": "2026-03-25", "deferredDueDate": "2026-05-01" },
+          { "titleCode": "MEMBER", "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 10000, "dueDate": "2026-04-20", "deferredDueDate": null },
+          { "titleCode": "MEMBER", "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 40000, "dueDate": "2026-03-25", "deferredDueDate": "2026-04-05" }
+        ]
+      },
+      "expected": {
+        "totalRecords": 4,
+        "countableRecords": 4,
+        "receivableFen": 400000,
+        "appliedPaidFen": 100000,
+        "unpaidFen": 300000,
+        "overpaidFen": 0,
+        "overdueFen": 140000,
+        "pendingVerifyCount": 0,
+        "pendingVerifyPaidFen": 0,
+        "tbdCount": 0,
+        "totalPaidFen": 100000,
+        "collectionRateBasisPoints": 2500,
+        "collectionRateDisplay": "25.00%"
+      }
+    },
+    {
+      "id": "SUM-08",
+      "description": "单条超额不会冲抵另一条未收（必须先逐条取 min 再求和）",
+      "input": {
+        "today": "2026-04-01",
+        "records": [
+          { "titleCode": "MEMBER", "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 200000, "dueDate": "2026-03-25", "deferredDueDate": null },
+          { "titleCode": "MEMBER", "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null }
+        ]
+      },
+      "expected": {
+        "totalRecords": 2,
+        "countableRecords": 2,
+        "receivableFen": 200000,
+        "appliedPaidFen": 100000,
+        "unpaidFen": 100000,
+        "overpaidFen": 100000,
+        "overdueFen": 100000,
+        "pendingVerifyCount": 0,
+        "pendingVerifyPaidFen": 0,
+        "tbdCount": 0,
+        "totalPaidFen": 200000,
+        "collectionRateBasisPoints": 5000,
+        "collectionRateDisplay": "50.00%"
+      }
+    }
+  ]
+}

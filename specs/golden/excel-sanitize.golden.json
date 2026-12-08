@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "1.0",
+  "ruleName": "excel_formula_injection_and_sensitive_headers",
+  "specRef": "PRD 4.2.2, 4.6.3 & 6.3",
+  "formulaSanitizeCases": [
+    { "id": "EX-01", "input": "=SUM(A1:A10)", "expected": "'=SUM(A1:A10)" },
+    { "id": "EX-02", "input": "+cmd|' /C calc'!A0", "expected": "'+cmd|' /C calc'!A0" },
+    { "id": "EX-03", "input": "-2+3+cmd|' /C calc'!A0", "expected": "'-2+3+cmd|' /C calc'!A0" },
+    { "id": "EX-04", "input": "@SUM(1+1)", "expected": "'@SUM(1+1)" },
+    { "id": "EX-05", "input": "\t=1+1", "expected": "'\t=1+1" },
+    { "id": "EX-06", "input": "\r=1+1", "expected": "'\r=1+1" },
+    { "id": "EX-07", "input": "   =HYPERLINK(\"http://example.com\")", "expected": "'   =HYPERLINK(\"http://example.com\")" },
+    { "id": "EX-08", "input": "天津（示例）商贸有限公司", "expected": "天津（示例）商贸有限公司" },
+    { "id": "EX-09", "input": "凭证号-2026-001", "expected": "凭证号-2026-001" },
+    { "id": "EX-10", "input": "", "expected": "" }
+  ],
+  "sensitiveHeaderCases": [
+    { "id": "SH-01", "header": "身份证号", "keywords": ["身份证", "证件", "手机", "电话"], "expectedIgnored": true },
+    { "id": "SH-02", "header": "法人证件号码", "keywords": ["身份证", "证件", "手机", "电话"], "expectedIgnored": true },
+    { "id": "SH-03", "header": " 手机号 ", "keywords": ["身份证", "证件", "手机", "电话"], "expectedIgnored": true },
+    { "id": "SH-04", "header": "联系电话", "keywords": ["身份证", "证件", "手机", "电话"], "expectedIgnored": true },
+    { "id": "SH-05", "header": "单位名称", "keywords": ["身份证", "证件", "手机", "电话"], "expectedIgnored": false },
+    { "id": "SH-06", "header": "会员姓名", "keywords": ["身份证", "证件", "手机", "电话"], "expectedIgnored": false }
+  ]
+}

@@ -1,0 +1,123 @@
+{
+  "schemaVersion": "1.0",
+  "ruleName": "organization_name_normalization_and_dedup",
+  "specRef": "PRD 4.2.4 & A01",
+  "normalizationCases": [
+    {
+      "id": "NORM-01",
+      "description": "去除半角空格、全角空格、制表符并将英文字母转大写",
+      "input": "  天津（示例） abc\u3000科技\t有限公司  ",
+      "expectedNormalized": "天津(示例)ABC科技有限公司",
+      "expectedCore": "天津(示例)ABC科技"
+    },
+    {
+      "id": "NORM-02",
+      "description": "全角英数字与符号转半角",
+      "input": "天津（示例）ＡＢＣ１２３股份有限公司",
+      "expectedNormalized": "天津(示例)ABC123股份有限公司",
+      "expectedCore": "天津(示例)ABC123"
+    },
+    {
+      "id": "NORM-03",
+      "description": "有限责任公司后缀剥离（优先剥离较长后缀）",
+      "input": "天津（示例）贺兰山物流有限责任公司",
+      "expectedNormalized": "天津(示例)贺兰山物流有限责任公司",
+      "expectedCore": "天津(示例)贺兰山物流"
+    },
+    {
+      "id": "NORM-04",
+      "description": "非企业单位（银行支行）无公司后缀，保留原核心名",
+      "input": "示例宁夏银行 天津和平支行",
+      "expectedNormalized": "示例宁夏银行天津和平支行",
+      "expectedCore": "示例宁夏银行天津和平支行"
+    },
+    {
+      "id": "NORM-05",
+      "description": "非企业单位（律师事务所）无公司后缀",
+      "input": "天津（示例）星河律师事务所",
+      "expectedNormalized": "天津(示例)星河律师事务所",
+      "expectedCore": "天津(示例)星河律师事务所"
+    },
+    {
+      "id": "NORM-06",
+      "description": "纯后缀边界：仅含有限公司剥离后核心为空串",
+      "input": " 有限公司 ",
+      "expectedNormalized": "有限公司",
+      "expectedCore": ""
+    }
+  ],
+  "comparisonCases": [
+    {
+      "id": "CMP-01",
+      "description": "全半角、空格与英文大小写差异，清洗后完全一致 → EXACT_MATCH",
+      "input": { "a": "天津（示例）abc 商贸有限公司", "b": "天津(示例)ＡＢＣ商贸有限公司" },
+      "expected": { "relation": "EXACT_MATCH", "reason": "NORMALIZED_EQUAL" }
+    },
+    {
+      "id": "CMP-02",
+      "description": "有限公司 vs 有限责任公司，去后缀后完全一致 → SUSPECTED_DUPLICATE",
+      "input": { "a": "天津（示例）贺兰商贸有限公司", "b": "天津（示例）贺兰商贸有限责任公司" },
+      "expected": { "relation": "SUSPECTED_DUPLICATE", "reason": "CORE_EQUAL" }
+    },
+    {
+      "id": "CMP-03",
+      "description": "有限公司 vs 股份有限公司，去后缀后完全一致 → SUSPECTED_DUPLICATE",
+      "input": { "a": "天津（示例）塞上实业有限公司", "b": "天津（示例）塞上实业股份有限公司" },
+      "expected": { "relation": "SUSPECTED_DUPLICATE", "reason": "CORE_EQUAL" }
+    },
+    {
+      "id": "CMP-04",
+      "description": "有后缀 vs 无后缀简称，去后缀后完全一致 → SUSPECTED_DUPLICATE",
+      "input": { "a": "天津（示例）黄河建材有限公司", "b": "天津（示例）黄河建材" },
+      "expected": { "relation": "SUSPECTED_DUPLICATE", "reason": "CORE_EQUAL" }
+    },
+    {
+      "id": "CMP-05",
+      "description": "去后缀包含关系：较短核心名恰好 4 个字（示例贺兰）→ SUSPECTED_DUPLICATE",
+      "input": { "a": "示例贺兰有限公司", "b": "天津示例贺兰商贸有限公司" },
+      "expected": { "relation": "SUSPECTED_DUPLICATE", "reason": "CORE_CONTAINS" }
+    },
+    {
+      "id": "CMP-06",
+      "description": "去后缀包含边界：较短核心名仅 3 个字（示例甲 < 4）→ NO_MATCH",
+      "input": { "a": "示例甲有限公司", "b": "天津示例甲商贸有限公司" },
+      "expected": { "relation": "NO_MATCH", "reason": null }
+    },
+    {
+      "id": "CMP-07",
+      "description": "反向包含（长在前、短在后）且较短核心 ≥ 4 字 → SUSPECTED_DUPLICATE",
+      "input": { "a": "天津市（示例）宁商国际物流集团有限公司", "b": "（示例）宁商国际物流" },
+      "expected": { "relation": "SUSPECTED_DUPLICATE", "reason": "CORE_CONTAINS" }
+    },
+    {
+      "id": "CMP-08",
+      "description": "银行总行与支行（非企业，核心包含且较短 ≥ 4 字）→ SUSPECTED_DUPLICATE",
+      "input": { "a": "示例宁夏银行", "b": "示例宁夏银行天津分行" },
+      "expected": { "relation": "SUSPECTED_DUPLICATE", "reason": "CORE_CONTAINS" }
+    },
+    {
+      "id": "CMP-09",
+      "description": "律所简称与全称包含且较短 ≥ 4 字 → SUSPECTED_DUPLICATE",
+      "input": { "a": "示例星河律所", "b": "天津示例星河律所分所" },
+      "expected": { "relation": "SUSPECTED_DUPLICATE", "reason": "CORE_CONTAINS" }
+    },
+    {
+      "id": "CMP-10",
+      "description": "完全不同企业 → NO_MATCH",
+      "input": { "a": "天津（示例）东升食品有限公司", "b": "天津（示例）西域建筑有限公司" },
+      "expected": { "relation": "NO_MATCH", "reason": null }
+    },
+    {
+      "id": "CMP-11",
+      "description": "两个不同纯后缀（有限公司 vs 有限责任公司）剥离后核心均为空，不误判重复 → NO_MATCH",
+      "input": { "a": "有限公司", "b": "有限责任公司" },
+      "expected": { "relation": "NO_MATCH", "reason": null }
+    },
+    {
+      "id": "CMP-12",
+      "description": "仅部分重叠但互不包含 → NO_MATCH",
+      "input": { "a": "天津（示例）贺兰山餐饮有限公司", "b": "天津（示例）贺兰山物业有限公司" },
+      "expected": { "relation": "NO_MATCH", "reason": null }
+    }
+  ]
+}
