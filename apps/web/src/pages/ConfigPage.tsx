@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookMarked, Layers, Plus, ReceiptText, Save, SlidersHorizontal } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { AppShell } from '../components/AppShell';
+import { DuesRulesPanel } from '../components/DuesRulesPanel';
 import { ApiClientError, configApi } from '../lib/api-client';
 
 type ConfigTab = 'UNIT_TYPE' | 'INDUSTRY' | 'SYSTEM_CONFIG' | 'DUES_RULES';
@@ -493,20 +494,16 @@ export function ConfigPage() {
               </div>
             </form>
           ) : (
-            <div className="space-y-3 text-xs">
-              <div className="inline-flex items-center rounded-full bg-bronze-soft border border-bronze/40 px-3 py-1 text-[11px] font-medium text-bronze">
-                M1 · 年度会费规则版本管理将于 T5 上线
-              </div>
-              <p className="text-ink-muted leading-relaxed">
-                数据库已按默认口径 <span className="font-mono text-ink">DEC-10</span> 预置{' '}
-                <strong className="text-ink">2025、2026、2027</strong> 三个年度的生效会费标准（截止日
-                3 月 25 日、提前 30 天提醒）：会长 ¥50,000、常务副会长 ¥30,000、副会长 ¥10,000、秘书长
-                ¥10,000、理事 ¥3,000、会员 ¥1,000。
-              </p>
-              <p className="text-ink-muted leading-relaxed">
-                T5 上线后，理事长与秘书长可在此标签页平滑创建任意新年度或升级新版本规则，且绝不影响已生成的历史应缴记录。
-              </p>
-            </div>
+            <DuesRulesPanel
+              onSuccess={(msg) => {
+                setBannerError(null);
+                setBannerSuccess(msg);
+              }}
+              onError={(msg) => {
+                setBannerSuccess(null);
+                setBannerError(msg);
+              }}
+            />
           )}
         </section>
       </div>

@@ -6,6 +6,8 @@ import { useAuth } from './lib/auth-context';
 import { AdminAuditLogsPage } from './pages/AdminAuditLogsPage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
 import { ConfigPage } from './pages/ConfigPage';
+import { DuesAssessmentDetailPage } from './pages/DuesAssessmentDetailPage';
+import { DuesLedgerPage } from './pages/DuesLedgerPage';
 import { ImportsPage } from './pages/ImportsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MemberDetailPage } from './pages/MemberDetailPage';
@@ -118,12 +120,15 @@ export function App() {
             path="/dues"
             element={
               <RequirePermission anyOf={['dues:read_full', 'dues:read_finance']}>
-                <ModulePlaceholderPage
-                  title="会费台账"
-                  subtitle="年度应缴生成、收款登记、并发防超收与按角色裁剪导出"
-                  stageTag="M1 · 即将开放（T5 / T6）"
-                  description="会费台账将支持年度应缴管理、分次收款登记、凭证号拆分核对与财务/完整双视图导出。"
-                />
+                <DuesLedgerPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/dues/assessments/:id"
+            element={
+              <RequirePermission anyOf={['dues:read_full', 'dues:read_finance']}>
+                <DuesAssessmentDetailPage />
               </RequirePermission>
             }
           />

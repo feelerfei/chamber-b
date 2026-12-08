@@ -1,3 +1,5 @@
+import type { DuesStatus } from '@chamber/contracts';
+
 export function formatBeijingDateTime(isoString: string | null | undefined): string {
   if (!isoString) {
     return '—';
@@ -40,6 +42,14 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   MEMBERS_IMPORT_CONFIRMED: '确认批量导入会员',
   CONFIG_DICTIONARY_UPDATED: '更新数据字典',
   SYSTEM_CONFIG_UPDATED: '更新系统参数',
+  DUES_RULE_CREATED: '新建年度会费规则',
+  DUES_RULE_VERSION_UPGRADED: '升级年度会费规则版本',
+  DUES_ASSESSMENTS_GENERATED: '批量生成年度会费应缴',
+  DUES_AMOUNT_ADJUSTED: '调整会费应缴金额',
+  DUES_DEFERRAL_UPDATED: '更新会费延期状态',
+  DUES_PENDING_VERIFY_MARKED: '标记会费待核实',
+  DUES_PENDING_VERIFY_CLEARED: '解除会费待核实',
+  DUES_INVOICE_CERT_UPDATED: '维护开票与会员证状态',
 };
 
 const AUDIT_TARGET_LABELS: Record<string, string> = {
@@ -48,6 +58,7 @@ const AUDIT_TARGET_LABELS: Record<string, string> = {
   ORGANIZATION: '会员单位',
   IMPORT_BATCH: '名单导入批次',
   DICTIONARY: '数据字典',
+  DUES_RULE_SET: '年度会费规则',
   DUES_ASSESSMENT: '会费应缴',
   DUES_PAYMENT: '会费收款',
   SYSTEM: '系统配置',
@@ -81,4 +92,42 @@ export function formatFenToYuan(fen: number | null | undefined): string {
   const cents = String(abs % 100).padStart(2, '0');
   const formattedYuan = yuan.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   return `${negative ? '-' : ''}¥${formattedYuan}.${cents}`;
+}
+
+/**
+ * 纯整数分转换为表单输入框的元文本（无浮点误差，整元省略 .00）。
+ */
+export function formatFenToInputYuan(fen: number | null | undefined): string {
+  if (fen === null || fen === undefined) {
+    return '';
+  }
+  const abs = Math.abs(fen);
+  const yuan = Math.floor(abs / 100);
+  const cents = abs % 100;
+  if (cents === 0) {
+    return String(yuan);
+  }
+  return `${yuan}.${String(cents).padStart(2, '0')}`;
+}
+
+export function getDuesStatusBadgeClass(status: DuesStatus): string {
+  switch (status) {
+    case 'PAID':
+      return 'bg-emerald-50 text-status-paid border border-status-paid/30';
+    case 'EXEMPT':
+      return 'bg-teal-50 text-teal-800 border border-teal-300';
+    case 'OVERPAID':
+      return 'bg-indigo-50 text-indigo-800 border border-indigo-300';
+    case 'DEFERRED':
+      return 'bg-amber-50 text-status-deferred border border-status-deferred/35';
+    case 'OVERDUE':
+      return 'bg-red-50 text-status-overdue border border-status-overdue/35';
+    case 'PENDING_VERIFY':
+      return 'bg-slate-100 text-status-pending border border-slate-300';
+    case 'TBD':
+      return 'bg-bronze-soft text-bronze border border-bronze/40';
+    case 'UNPAID':
+    default:
+      return 'bg-warm-paper text-pine border border-warm-border';
+  }
 }

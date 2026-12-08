@@ -1,5 +1,6 @@
 import type {
   AddOrganizationContactRequest,
+  AdjustDuesAmountRequest,
   AdminUserDto,
   ApiErrorEnvelope,
   AuditLogDto,
@@ -12,6 +13,12 @@ import type {
   CreateMemberRequest,
   DictionariesResponseData,
   DictionaryType,
+  DuesAssessmentDetailDto,
+  DuesAssessmentListItemDto,
+  DuesRuleSetDto,
+  DuesRulesResponseData,
+  FullDuesAssessmentDetailDto,
+  GenerateDuesYearResultDto,
   ImportBatchDetailDto,
   ImportBatchListItemDto,
   LoginRequest,
@@ -24,9 +31,13 @@ import type {
   SaveImportDecisionsRequest,
   UpdateAdminUserRequest,
   UpdateDictionaryItemsRequest,
+  UpdateDuesDeferralRequest,
+  UpdateDuesInvoiceCertRequest,
+  UpdateDuesPendingVerifyRequest,
   UpdateMemberRequest,
   UpdateQualificationRequest,
   UpdateSystemConfigsRequest,
+  UpsertDuesRuleSetRequest,
   UpsertMemberOrganizationRequest,
 } from '@chamber/contracts';
 
@@ -532,6 +543,102 @@ export const importsApi = {
       `/api/v1/imports/members/${encodeURIComponent(batchId)}/confirm`,
       {
         method: 'POST',
+      },
+    );
+  },
+};
+
+export const duesRulesApi = {
+  list(): Promise<DuesRulesResponseData> {
+    return apiRequest<DuesRulesResponseData>('/api/v1/config/dues-rules');
+  },
+  upsert(year: number, payload: UpsertDuesRuleSetRequest): Promise<DuesRuleSetDto> {
+    return apiRequest<DuesRuleSetDto>(`/api/v1/config/dues-rules/${year}`, {
+      method: 'POST',
+      body: payload,
+    });
+  },
+};
+
+export interface DuesAssessmentsListParams {
+  page?: number;
+  pageSize?: number;
+  year?: number;
+  status?: string;
+  titleCode?: string;
+  q?: string;
+}
+
+export const duesApi = {
+  generateYear(year: number): Promise<GenerateDuesYearResultDto> {
+    return apiRequest<GenerateDuesYearResultDto>(`/api/v1/dues/years/${year}/generate`, {
+      method: 'POST',
+      body: {},
+    });
+  },
+  listAssessments(
+    params: DuesAssessmentsListParams = {},
+  ): Promise<PaginatedData<DuesAssessmentListItemDto>> {
+    const qs = buildQueryString({
+      page: params.page,
+      pageSize: params.pageSize,
+      year: params.year,
+      status: params.status,
+      titleCode: params.titleCode,
+      q: params.q,
+    });
+    return apiRequest<PaginatedData<DuesAssessmentListItemDto>>(`/api/v1/dues/assessments${qs}`);
+  },
+  getAssessment(assessmentId: string): Promise<DuesAssessmentDetailDto> {
+    return apiRequest<DuesAssessmentDetailDto>(
+      `/api/v1/dues/assessments/${encodeURIComponent(assessmentId)}`,
+    );
+  },
+  adjustAmount(
+    assessmentId: string,
+    payload: AdjustDuesAmountRequest,
+  ): Promise<FullDuesAssessmentDetailDto> {
+    return apiRequest<FullDuesAssessmentDetailDto>(
+      `/api/v1/dues/assessments/${encodeURIComponent(assessmentId)}/amount`,
+      {
+        method: 'PATCH',
+        body: payload,
+      },
+    );
+  },
+  updateDeferral(
+    assessmentId: string,
+    payload: UpdateDuesDeferralRequest,
+  ): Promise<FullDuesAssessmentDetailDto> {
+    return apiRequest<FullDuesAssessmentDetailDto>(
+      `/api/v1/dues/assessments/${encodeURIComponent(assessmentId)}/deferral`,
+      {
+        method: 'PATCH',
+        body: payload,
+      },
+    );
+  },
+  updatePendingVerify(
+    assessmentId: string,
+    payload: UpdateDuesPendingVerifyRequest,
+  ): Promise<FullDuesAssessmentDetailDto> {
+    return apiRequest<FullDuesAssessmentDetailDto>(
+      `/api/v1/dues/assessments/${encodeURIComponent(assessmentId)}/pending-verify`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
+  },
+  updateInvoiceCert(
+    assessmentId: string,
+    payload: UpdateDuesInvoiceCertRequest,
+  ): Promise<FullDuesAssessmentDetailDto> {
+    return apiRequest<FullDuesAssessmentDetailDto>(
+      `/api/v1/dues/assessments/${encodeURIComponent(assessmentId)}/invoice-cert`,
+      {
+        method: 'PATCH',
+        body: payload,
       },
     );
   },

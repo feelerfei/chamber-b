@@ -50,7 +50,12 @@ import { AppShell } from '../components/AppShell';
 import { ModalDialog } from '../components/ModalDialog';
 import { ApiClientError, configApi, membersApi, organizationsApi } from '../lib/api-client';
 import { useAuth } from '../lib/auth-context';
-import { formatBeijingDateTime, formatFenToYuan, formatFileSize } from '../lib/format';
+import {
+  formatBeijingDateTime,
+  formatFenToYuan,
+  formatFileSize,
+  getDuesStatusBadgeClass,
+} from '../lib/format';
 
 function membershipStatusClass(status: MembershipStatus): string {
   switch (status) {
@@ -1041,25 +1046,37 @@ export function MemberDetailPage() {
               ) : (
                 <div className="space-y-2 text-xs">
                   {detail.annualDuesSummaries.map((d) => (
-                    <div
+                    <Link
                       key={d.assessmentId}
-                      className="rounded-lg border border-warm-border bg-warm-paper/40 p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                      to={`/dues/assessments/${d.assessmentId}`}
+                      className="rounded-lg border border-warm-border bg-warm-paper/40 hover:bg-bronze-soft/50 transition-colors p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
                     >
-                      <div className="space-y-0.5">
-                        <div className="font-semibold text-pine">
-                          {d.year} 年度 · {d.titleNameSnapshot ?? '无职务快照'} ·{' '}
-                          {DUES_STATUS_LABELS[d.status]}
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 font-semibold text-pine">
+                          <span>
+                            {d.year} 年度 · {d.titleNameSnapshot ?? '无职务快照'}
+                          </span>
+                          <span
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${getDuesStatusBadgeClass(d.status)}`}
+                          >
+                            {DUES_STATUS_LABELS[d.status]}
+                          </span>
                         </div>
-                        <div className="text-[11px] text-ink-muted">
+                        <div className="text-[11px] text-ink-muted break-words">
                           主单位快照：{d.primaryOrgNameSnapshot} · 截止日：{d.effectiveDueDate}
                         </div>
                       </div>
-                      <div className="flex flex-wrap gap-3 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] shrink-0">
                         <span>应缴：{formatFenToYuan(d.expectedAmountFen)}</span>
                         <span>已收：{formatFenToYuan(d.paidAmountFen)}</span>
-                        <span>未收：{formatFenToYuan(d.unpaidAmountFen)}</span>
+                        <span>
+                          {d.overpaidAmountFen > 0
+                            ? `超额：${formatFenToYuan(d.overpaidAmountFen)}`
+                            : `未收：${formatFenToYuan(d.unpaidAmountFen)}`}
+                        </span>
+                        <span className="font-medium text-pine">查看详情 →</span>
                       </div>
-                    </div>
+                    </Link>
                   ))}
                 </div>
               )}
