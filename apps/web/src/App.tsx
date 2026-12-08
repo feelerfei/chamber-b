@@ -6,6 +6,7 @@ import { useAuth } from './lib/auth-context';
 import { AdminAuditLogsPage } from './pages/AdminAuditLogsPage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
 import { ConfigPage } from './pages/ConfigPage';
+import { ImportsPage } from './pages/ImportsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MemberDetailPage } from './pages/MemberDetailPage';
 import { MembersListPage } from './pages/MembersListPage';
@@ -109,12 +110,7 @@ export function App() {
             path="/imports"
             element={
               <RequirePermission anyOf={['members:import']}>
-                <ModulePlaceholderPage
-                  title="名单导入"
-                  subtitle="Excel 两步预检导入、敏感列自动屏蔽与冲突人工裁决"
-                  stageTag="M1 · 即将开放（T4）"
-                  description="名单导入将提供 .xlsx 上传预检、敏感列自动屏蔽提醒、疑似重复单位与同名人员人工裁决及事务入库。"
-                />
+                <ImportsPage />
               </RequirePermission>
             }
           />

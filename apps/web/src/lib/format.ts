@@ -36,6 +36,8 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   MEMBER_ORG_CONTACT_ADDED: '新增单位联系人',
   MEMBER_ORG_CONTACT_REMOVED: '移除单位联系人',
   MEMBER_APPROVAL_FILE_UPLOADED: '上传/替换签批文件',
+  MEMBERS_IMPORT_PREVIEWED: '上传名单预检',
+  MEMBERS_IMPORT_CONFIRMED: '确认批量导入会员',
   CONFIG_DICTIONARY_UPDATED: '更新数据字典',
   SYSTEM_CONFIG_UPDATED: '更新系统参数',
 };
@@ -44,6 +46,7 @@ const AUDIT_TARGET_LABELS: Record<string, string> = {
   USER: '系统账号',
   MEMBER: '会员档案',
   ORGANIZATION: '会员单位',
+  IMPORT_BATCH: '名单导入批次',
   DICTIONARY: '数据字典',
   DUES_ASSESSMENT: '会费应缴',
   DUES_PAYMENT: '会费收款',

@@ -9,6 +9,7 @@ import { registerAdminUserRoutes } from './routes/admin-users.routes.js';
 import { registerAuditLogRoutes } from './routes/audit-logs.routes.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
 import { registerConfigRoutes } from './routes/config.routes.js';
+import { registerImportRoutes } from './routes/imports.routes.js';
 import { registerMemberRoutes } from './routes/members.routes.js';
 import { AppError } from './security/errors.js';
 import { MAX_ATTACHMENT_SIZE_BYTES } from './security/file-validation.js';
@@ -17,6 +18,7 @@ import { AdminUsersService } from './services/admin-users.service.js';
 import { AuditService } from './services/audit.service.js';
 import { AuthService } from './services/auth.service.js';
 import { ConfigService } from './services/config.service.js';
+import { ImportsService } from './services/imports.service.js';
 import { MembersService } from './services/members.service.js';
 import { LocalDiskStorage } from './storage/local-disk-storage.js';
 import type { StorageAdapter } from './storage/storage-adapter.js';
@@ -88,6 +90,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const adminUsersService = new AdminUsersService(pool, env, auditService);
   const configService = new ConfigService(pool, auditService);
   const membersService = new MembersService(pool, storage, auditService);
+  const importsService = new ImportsService(pool, auditService);
   const security = createSecurityMiddleware(authService, env);
 
   // 基础响应安全头
@@ -206,6 +209,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   registerAuditLogRoutes(app, auditService, security);
   registerConfigRoutes(app, configService, security);
   registerMemberRoutes(app, membersService, security);
+  registerImportRoutes(app, importsService, security);
 
   if (ownPool) {
     app.addHook('onClose', async () => {

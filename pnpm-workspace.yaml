@@ -6,3 +6,6 @@ packages:
 
 allowBuilds:
   esbuild: true
+
+overrides:
+  'exceljs>unzipper': '^0.12.5'

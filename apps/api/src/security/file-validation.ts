@@ -3,6 +3,11 @@ import { API_ERROR_CODES } from '@chamber/contracts';
 import { AppError } from './errors.js';
 
 export const MAX_ATTACHMENT_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
+export const MAX_IMPORT_XLSX_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
+export const MAX_IMPORT_DATA_ROWS = 5000;
+
+const MAX_XLSX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100MB zip-bomb protection
+const MAX_XLSX_ZIP_ENTRIES = 5000;
 
 export interface ValidatedApprovalAttachment {
   mimeType: 'image/jpeg' | 'image/png' | 'application/pdf';
@@ -10,8 +15,19 @@ export interface ValidatedApprovalAttachment {
   safeFilename: string;
 }
 
+export interface ValidatedXlsxUpload {
+  mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  ext: '.xlsx';
+  safeFilename: string;
+}
+
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PDF_MAGIC = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d]); // %PDF-
+const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]); // PK\x03\x04
+
+const ZIP_EOCD_SIGNATURE = 0x06054b50;
+const ZIP_CD_SIGNATURE = 0x02014b50;
+const REQUIRED_OOXML_ENTRIES = ['[content_types].xml', 'xl/workbook.xml'] as const;
 
 function detectFileSignature(
   buffer: Buffer,
@@ -73,6 +89,140 @@ export function validateApprovalAttachment(
   return {
     mimeType: detected.mimeType,
     ext: detected.ext,
+    safeFilename,
+  };
+}
+
+function inspectZipCentralDirectory(buffer: Buffer): {
+  entries: Set<string>;
+  totalUncompressedBytes: number;
+} | null {
+  if (buffer.length < 22) {
+    return null;
+  }
+
+  // 查找 End-of-Central-Directory (EOCD) 记录（ZIP 注释最长 65535 字节）
+  const minOffset = Math.max(0, buffer.length - 22 - 65535);
+  let eocdOffset = -1;
+  for (let offset = buffer.length - 22; offset >= minOffset; offset -= 1) {
+    if (buffer.readUInt32LE(offset) === ZIP_EOCD_SIGNATURE) {
+      const commentLen = buffer.readUInt16LE(offset + 20);
+      if (offset + 22 + commentLen === buffer.length) {
+        eocdOffset = offset;
+        break;
+      }
+    }
+  }
+
+  if (eocdOffset < 0) {
+    return null;
+  }
+
+  const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
+  const cdSize = buffer.readUInt32LE(eocdOffset + 12);
+  const cdOffset = buffer.readUInt32LE(eocdOffset + 16);
+
+  if (totalEntries === 0 || totalEntries > MAX_XLSX_ZIP_ENTRIES) {
+    return null;
+  }
+  if (cdOffset + cdSize > eocdOffset) {
+    return null;
+  }
+
+  const entries = new Set<string>();
+  let totalUncompressedBytes = 0;
+  let cursor = cdOffset;
+
+  for (let i = 0; i < totalEntries; i += 1) {
+    if (cursor + 46 > cdOffset + cdSize) {
+      return null;
+    }
+    if (buffer.readUInt32LE(cursor) !== ZIP_CD_SIGNATURE) {
+      return null;
+    }
+
+    const uncompressedSize = buffer.readUInt32LE(cursor + 24);
+    const filenameLen = buffer.readUInt16LE(cursor + 28);
+    const extraLen = buffer.readUInt16LE(cursor + 30);
+    const commentLen = buffer.readUInt16LE(cursor + 32);
+
+    const nameStart = cursor + 46;
+    const nameEnd = nameStart + filenameLen;
+    if (nameEnd > cdOffset + cdSize) {
+      return null;
+    }
+
+    const entryName = buffer
+      .subarray(nameStart, nameEnd)
+      .toString('utf8')
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '')
+      .toLowerCase();
+    entries.add(entryName);
+
+    totalUncompressedBytes += uncompressedSize;
+    if (totalUncompressedBytes > MAX_XLSX_UNCOMPRESSED_BYTES) {
+      return null;
+    }
+
+    cursor = nameEnd + extraLen + commentLen;
+  }
+
+  return { entries, totalUncompressedBytes };
+}
+
+/**
+ * 校验会员名单导入 .xlsx 文件的扩展名、大小上限（10MB）、ZIP 魔数（50 4B 03 04）
+ * 及 OOXML 核心条目（[Content_Types].xml、xl/workbook.xml），拒绝改名假 .xlsx（Spec 02 F3.1）。
+ */
+export function validateXlsxUpload(buffer: Buffer, originalFilename: string): ValidatedXlsxUpload {
+  if (!Buffer.isBuffer(buffer) || buffer.byteLength === 0) {
+    throw new AppError(400, API_ERROR_CODES.INVALID_FILE_TYPE, '上传的 Excel 文件不能为空');
+  }
+
+  if (buffer.byteLength > MAX_IMPORT_XLSX_SIZE_BYTES) {
+    throw new AppError(413, API_ERROR_CODES.FILE_TOO_LARGE, '导入 Excel 文件大小不能超过 10MB');
+  }
+
+  const safeFilename = sanitizeOriginalFilename(originalFilename);
+  const extLower = path.extname(safeFilename).toLowerCase();
+  if (extLower !== '.xlsx') {
+    throw new AppError(
+      400,
+      API_ERROR_CODES.INVALID_FILE_TYPE,
+      '仅支持 .xlsx 格式的 Excel 工作簿，请另存为 .xlsx 后上传',
+    );
+  }
+
+  if (buffer.length < ZIP_MAGIC.length || !buffer.subarray(0, ZIP_MAGIC.length).equals(ZIP_MAGIC)) {
+    throw new AppError(
+      400,
+      API_ERROR_CODES.INVALID_FILE_TYPE,
+      '文件内容与 .xlsx 扩展名不符，请上传真实的 Excel (.xlsx) 工作簿',
+    );
+  }
+
+  const zipInfo = inspectZipCentralDirectory(buffer);
+  if (!zipInfo) {
+    throw new AppError(
+      400,
+      API_ERROR_CODES.INVALID_FILE_TYPE,
+      'Excel 文件结构已损坏或超出安全解压上限，无法解析',
+    );
+  }
+
+  const missingCore = REQUIRED_OOXML_ENTRIES.filter((entry) => !zipInfo.entries.has(entry));
+  if (missingCore.length > 0) {
+    throw new AppError(
+      400,
+      API_ERROR_CODES.INVALID_FILE_TYPE,
+      '文件不是有效的 Excel (.xlsx) 工作簿，缺少核心工作簿定义',
+    );
+  }
+
+  return {
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ext: '.xlsx',
     safeFilename,
   };
 }

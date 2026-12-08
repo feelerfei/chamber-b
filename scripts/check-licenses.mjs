@@ -6,7 +6,7 @@
  * 1. 生产运行时依赖（--prod，覆盖根及全部 workspace 包，零例外）：
  *    仅允许严格宽松白名单：
  *    MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD,
- *    Unlicense, CC0-1.0, BlueOak-1.0.0, PostgreSQL, Python-2.0
+ *    Unlicense, CC0-1.0, BlueOak-1.0.0, PostgreSQL, Python-2.0, Zlib
  * 2. 仅开发/构建期传递依赖（devDependencies，严禁进入生产依赖树或运行时产物）：
  *    除上述白名单外，额外允许经审计的 MPL-2.0（构建工具如 lightningcss）与
  *    CC-BY-4.0（构建期静态兼容数据如 caniuse-lite），并强制校验绝未进入 prod 树且逐项输出审计明细。
@@ -36,6 +36,7 @@ const PROD_ALLOWED_LICENSES = new Set([
   'BlueOak-1.0.0',
   'PostgreSQL',
   'Python-2.0',
+  'Zlib',
 ]);
 
 // 仅限纯开发/构建期传递依赖（绝不允许进入 --prod 树）
@@ -73,6 +74,7 @@ const NORMALIZATION_MAP = new Map([
   ['blueoak-1.0.0', 'BlueOak-1.0.0'],
   ['postgresql', 'PostgreSQL'],
   ['python-2.0', 'Python-2.0'],
+  ['zlib', 'Zlib'],
   ['mpl-2.0', 'MPL-2.0'],
   ['cc-by-4.0', 'CC-BY-4.0'],
 ]);

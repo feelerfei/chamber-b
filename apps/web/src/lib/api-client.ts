@@ -12,6 +12,8 @@ import type {
   CreateMemberRequest,
   DictionariesResponseData,
   DictionaryType,
+  ImportBatchDetailDto,
+  ImportBatchListItemDto,
   LoginRequest,
   MemberDetailDto,
   MemberListItemDto,
@@ -19,6 +21,7 @@ import type {
   PaginatedData,
   QualificationType,
   ResetAdminUserPasswordRequest,
+  SaveImportDecisionsRequest,
   UpdateAdminUserRequest,
   UpdateDictionaryItemsRequest,
   UpdateMemberRequest,
@@ -485,6 +488,51 @@ export const membersApi = {
     return apiUpload<MemberDetailDto>(
       `/api/v1/members/${encodeURIComponent(memberId)}/approval-files`,
       formData,
+    );
+  },
+};
+
+export interface ImportBatchesListParams {
+  page?: number;
+  pageSize?: number;
+}
+
+export const importsApi = {
+  preview(file: File): Promise<ImportBatchDetailDto> {
+    const formData = new FormData();
+    formData.append('file', file);
+    return apiUpload<ImportBatchDetailDto>('/api/v1/imports/members/preview', formData);
+  },
+  list(params: ImportBatchesListParams = {}): Promise<PaginatedData<ImportBatchListItemDto>> {
+    const qs = buildQueryString({
+      page: params.page,
+      pageSize: params.pageSize,
+    });
+    return apiRequest<PaginatedData<ImportBatchListItemDto>>(`/api/v1/imports/members${qs}`);
+  },
+  get(batchId: string): Promise<ImportBatchDetailDto> {
+    return apiRequest<ImportBatchDetailDto>(
+      `/api/v1/imports/members/${encodeURIComponent(batchId)}`,
+    );
+  },
+  saveDecisions(
+    batchId: string,
+    payload: SaveImportDecisionsRequest,
+  ): Promise<ImportBatchDetailDto> {
+    return apiRequest<ImportBatchDetailDto>(
+      `/api/v1/imports/members/${encodeURIComponent(batchId)}/decisions`,
+      {
+        method: 'PATCH',
+        body: payload,
+      },
+    );
+  },
+  confirm(batchId: string): Promise<ImportBatchDetailDto> {
+    return apiRequest<ImportBatchDetailDto>(
+      `/api/v1/imports/members/${encodeURIComponent(batchId)}/confirm`,
+      {
+        method: 'POST',
+      },
     );
   },
 };

@@ -16,6 +16,7 @@
     "@chamber/contracts": "workspace:*",
     "@chamber/domain": "workspace:*",
     "@fastify/multipart": "^10.1.9",
+    "exceljs": "^4.4.0",
     "fastify": "^5.2.2",
     "pg": "^8.14.1",
     "pino": "^9.6.0",
