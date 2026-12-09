@@ -189,3 +189,8 @@
     - **加密备份与恢复演练**：实跑 `scripts/backup-prod.sh` + `scripts/restore-verify.sh` 完成 AES-256 加密备份、SHA-256 校验、独立临时空库全量恢复、`schema_migrations=3` 校验及 `audit_logs` `UPDATE`/`DELETE`/`TRUNCATE` 触发器验证通过，并清理临时演练目录；
     - 实测完毕后再次重置验收环境并灌入干净初始虚构数据集（`users(+6), members(+21), assessments2026(+21), 2027=0, payments(+13), comms(+6)`），`GET http://localhost:13100/api/v1/health` 返回 `200 {"data":{"status":"ok","db":"up"}}`。
 - 结论：**通过**（M-01、M-02 与 m-01~m-08、S-02 全部完成闭环修复与验证，提交至 `dev/m1` 并移交独立 Claude 执行 Gate 3 回归关闭）
+
+## 独立终验回归关闭记录（Gate 3 放行，2026-12-09）
+- 复验依据：[T-L5-回归复验报告-2026-12-08.md](../reviews/T-L5-回归复验报告-2026-12-08.md)（独立 Claude 只读黑盒回归，被测基线 `dev/m1` @ `9271ee6`）
+- 逐项关闭状态：**Major 2 项（M-01、M-02）、Minor 8 项（m-01 ~ m-08）及风格意见 S-02 全部实测验证关闭**；`chamber_app` 低权限角色下核心业务读写与 2026/2027 双年度财务恒等式、工作台提醒复算零差异、零权限异常。
+- Gate 3 结论：**✅ 通过（0 Blocker / 0 Major）** — 达到《开发流程与验收规范》阶段 4 放行标准，移交用户人工合并 `main` 并打 `v0.1.0` 发版标签。
