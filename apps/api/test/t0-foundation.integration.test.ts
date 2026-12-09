@@ -121,6 +121,7 @@ describe('T0 Foundation Integration Tests (Real PostgreSQL 54331)', () => {
     expect(firstRun.applied).toEqual([
       '0001_init_schema.sql',
       '0002_seed_roles_and_defaults.sql',
+      '0003_harden_audit_logs_truncate.sql',
     ]);
     expect(firstRun.skipped).toEqual([]);
 
@@ -156,6 +157,7 @@ describe('T0 Foundation Integration Tests (Real PostgreSQL 54331)', () => {
     expect(secondRun.skipped).toEqual([
       '0001_init_schema.sql',
       '0002_seed_roles_and_defaults.sql',
+      '0003_harden_audit_logs_truncate.sql',
     ]);
 
     // Re-executing 0002 SQL directly must also be idempotent
@@ -176,7 +178,7 @@ describe('T0 Foundation Integration Tests (Real PostgreSQL 54331)', () => {
       const originalSql = await readFile(targetFile, 'utf8');
       await writeFile(targetFile, `${originalSql}\n-- tampered comment\n`, 'utf8');
       await writeFile(
-        path.join(tempDir, '0003_should_not_apply.sql'),
+        path.join(tempDir, '9999_should_not_apply.sql'),
         'CREATE TABLE should_not_exist (id INT PRIMARY KEY);',
         'utf8',
       );
@@ -186,7 +188,7 @@ describe('T0 Foundation Integration Tests (Real PostgreSQL 54331)', () => {
       ).rejects.toThrow(MigrationChecksumError);
 
       const appliedCheck = await pool.query<{ count: string }>(
-        `SELECT COUNT(*)::text AS count FROM schema_migrations WHERE version = '0003'`,
+        `SELECT COUNT(*)::text AS count FROM schema_migrations WHERE version = '9999'`,
       );
       expect(appliedCheck.rows[0]?.count).toBe('0');
     } finally {
@@ -194,7 +196,7 @@ describe('T0 Foundation Integration Tests (Real PostgreSQL 54331)', () => {
     }
   });
 
-  it('3. enforces append-only audit_logs via PostgreSQL trigger (ERRCODE 42501 on UPDATE and DELETE)', async () => {
+  it('3. enforces append-only audit_logs via PostgreSQL triggers (ERRCODE 42501 on UPDATE, DELETE and TRUNCATE)', async () => {
     const inserted = await pool.query<{ id: string }>(
       `INSERT INTO audit_logs (
         actor_username, actor_role, action, target_type, target_id, target_label, reason, request_id
@@ -220,6 +222,14 @@ describe('T0 Foundation Integration Tests (Real PostgreSQL 54331)', () => {
       deleteError = err;
     }
     expect(getPgErrorCode(deleteError)).toBe('42501');
+
+    let truncateError: unknown;
+    try {
+      await pool.query(`TRUNCATE TABLE audit_logs`);
+    } catch (err) {
+      truncateError = err;
+    }
+    expect(getPgErrorCode(truncateError)).toBe('42501');
 
     const checkRow = await pool.query<{ reason: string }>(
       `SELECT reason FROM audit_logs WHERE id = $1`,

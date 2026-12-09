@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, RotateCcw, Search, ShieldCheck } from 'lucide-r
 import { Fragment, useState, type FormEvent } from 'react';
 import { AppShell } from '../components/AppShell';
 import { auditLogsApi } from '../lib/api-client';
+import { formatAuditSnapshotForDisplay } from '../lib/audit-display';
 import {
   formatAuditAction,
   formatAuditTargetType,
@@ -237,9 +238,7 @@ export function AdminAuditLogsPage() {
                                       变更前快照（已脱敏）
                                     </div>
                                     <pre className="rounded-lg border border-warm-border bg-white p-3 text-[11px] overflow-x-auto text-ink">
-                                      {row.beforeJson
-                                        ? JSON.stringify(row.beforeJson, null, 2)
-                                        : '无'}
+                                      {formatAuditSnapshotForDisplay(row.beforeJson)}
                                     </pre>
                                   </div>
                                   <div>
@@ -247,9 +246,7 @@ export function AdminAuditLogsPage() {
                                       变更后快照（已脱敏）
                                     </div>
                                     <pre className="rounded-lg border border-warm-border bg-white p-3 text-[11px] overflow-x-auto text-ink">
-                                      {row.afterJson
-                                        ? JSON.stringify(row.afterJson, null, 2)
-                                        : '无'}
+                                      {formatAuditSnapshotForDisplay(row.afterJson)}
                                     </pre>
                                   </div>
                                 </div>
@@ -298,10 +295,10 @@ export function AdminAuditLogsPage() {
                       {isExpanded ? (
                         <div className="space-y-2 pt-1">
                           <pre className="rounded-lg border border-warm-border bg-warm-paper/60 p-2.5 text-[11px] overflow-x-auto">
-                            变更前：{row.beforeJson ? JSON.stringify(row.beforeJson, null, 2) : '无'}
+                            变更前：{formatAuditSnapshotForDisplay(row.beforeJson)}
                           </pre>
                           <pre className="rounded-lg border border-warm-border bg-warm-paper/60 p-2.5 text-[11px] overflow-x-auto">
-                            变更后：{row.afterJson ? JSON.stringify(row.afterJson, null, 2) : '无'}
+                            变更后：{formatAuditSnapshotForDisplay(row.afterJson)}
                           </pre>
                         </div>
                       ) : null}

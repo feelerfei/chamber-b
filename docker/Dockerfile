@@ -90,8 +90,8 @@ EXPOSE 13001
 HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=6 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.API_PORT || '13001') + '/api/v1/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-# 启动时自动执行向前追加数据库迁移（含校验和防篡改），随后 exec 启动 API 服务
-CMD ["sh", "-c", "node dist/db/migrate.js && exec node dist/server.js"]
+# 运行时默认仅以低权限数据库角色启动 API 服务；迁移与最小权限角色置备由前置 migrate 初始化容器执行
+CMD ["node", "dist/server.js"]
 
 # ------------------------------------------------------------------------------
 # Stage 4: 前端静态资源与 Nginx 反向代理镜像（nginx:1.26-alpine, BSD-2-Clause）

@@ -7,6 +7,7 @@ import {
   DuesStatusSchema,
   IsoDateSchema,
   ReminderReasonCodeSchema,
+  SafeAggregateAmountFenSchema,
   StandardTitleCodeSchema,
   YearSchema,
 } from './enums.js';
@@ -91,8 +92,8 @@ const WorkbenchAssessmentItemBaseShape = {
   deferredDueDate: IsoDateSchema.nullable(),
   effectiveDueDate: IsoDateSchema,
   expectedAmountFen: AmountFenNonNegativeSchema.nullable(),
-  paidAmountFen: AmountFenNonNegativeSchema,
-  unpaidAmountFen: AmountFenNonNegativeSchema,
+  paidAmountFen: SafeAggregateAmountFenSchema,
+  unpaidAmountFen: SafeAggregateAmountFenSchema,
   status: DuesStatusSchema,
   pendingVerifyReason: z.string().nullable(),
   latestCommunication: WorkbenchLatestCommunicationDtoSchema.nullable(),

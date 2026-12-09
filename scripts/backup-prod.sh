@@ -7,6 +7,7 @@
 # 3. OpenSSL AES-256-CBC + PBKDF2 + Salt 加密（跨 macOS LibreSSL / OpenSSL 3+ & Linux 兼容）
 # 4. 生成 SHA-256 完整性校验文件
 # 5. 自动清理超期本地归档（保留天数强制 >= 30 天）
+# 6. 可选失败告警钩子（配置 BACKUP_ALERT_WEBHOOK_URL 时，异常退出自动发送脱敏 JSON 告警）
 # ==============================================================================
 
 set -euo pipefail
@@ -22,6 +23,67 @@ PGDATABASE="${PGDATABASE:-chamber_prod}"
 UPLOADS_DIR="${UPLOADS_DIR:-}"
 APP_CONTAINER="${APP_CONTAINER:-}"
 APP_UPLOADS_PATH="${APP_UPLOADS_PATH:-/var/lib/chamber/uploads}"
+BACKUP_ALERT_WEBHOOK_URL="${BACKUP_ALERT_WEBHOOK_URL-}"
+
+WORK_DIR=""
+BACKUP_SUCCEEDED="false"
+LAST_FAILED_LINE="0"
+
+json_escape() {
+  local raw="${1-}"
+  raw="${raw//\\/\\\\}"
+  raw="${raw//\"/\\\"}"
+  raw="${raw//$'\n'/ }"
+  raw="${raw//$'\r'/ }"
+  printf '%s' "${raw}"
+}
+
+send_failure_alert() {
+  local exit_code="$1"
+  if [[ -z "${BACKUP_ALERT_WEBHOOK_URL-}" ]]; then
+    return 0
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "[backup] WARN: BACKUP_ALERT_WEBHOOK_URL is set, but curl is not installed; skipping failure alert." >&2
+    return 0
+  fi
+
+  local host_name
+  host_name="$(hostname 2>/dev/null || echo 'unknown-host')"
+  local alert_time
+  alert_time="$(TZ=Asia/Shanghai date '+%Y-%m-%dT%H:%M:%S+08:00')"
+  local payload
+  payload="$(printf '{"event":"chamber_backup_failed","status":"error","database":"%s","host":"%s","timestamp":"%s","exitCode":%s,"failedLine":%s,"message":"Encrypted backup failed; inspect host backup logs."}' \
+    "$(json_escape "${PGDATABASE}")" \
+    "$(json_escape "${host_name}")" \
+    "$(json_escape "${alert_time}")" \
+    "${exit_code}" \
+    "${LAST_FAILED_LINE}")"
+
+  echo "[backup] Sending failure alert webhook notification..." >&2
+  curl -fsS --max-time 10 -X POST \
+    -H 'Content-Type: application/json' \
+    --data "${payload}" \
+    "${BACKUP_ALERT_WEBHOOK_URL}" >/dev/null 2>&1 || \
+    echo "[backup] WARN: Failed to deliver backup failure alert webhook." >&2
+}
+
+on_err() {
+  LAST_FAILED_LINE="$1"
+}
+
+cleanup() {
+  local exit_code=$?
+  if [[ -n "${WORK_DIR-}" && -d "${WORK_DIR}" ]]; then
+    rm -rf "${WORK_DIR}"
+  fi
+  if [[ "${exit_code}" -ne 0 && "${BACKUP_SUCCEEDED}" != "true" ]]; then
+    send_failure_alert "${exit_code}" || true
+  fi
+}
+
+trap 'on_err "$LINENO"' ERR
+trap cleanup EXIT
 
 if [[ -z "${BACKUP_PASSPHRASE-}" ]]; then
   echo "[backup] ERROR: BACKUP_PASSPHRASE environment variable is required." >&2
@@ -47,10 +109,6 @@ compute_sha256() {
 
 mkdir -p "${BACKUP_DIR}"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/chamber-backup.XXXXXX")"
-cleanup() {
-  rm -rf "${WORK_DIR}"
-}
-trap cleanup EXIT
 
 DB_DUMP_FILE="${WORK_DIR}/db.dump"
 UPLOADS_ARCHIVE="${WORK_DIR}/uploads.tar.gz"
@@ -137,6 +195,7 @@ if [[ -n "${BACKUP_REMOTE_SYNC_CMD:-}" ]]; then
   bash -c "${BACKUP_REMOTE_SYNC_CMD}"
 fi
 
+BACKUP_SUCCEEDED="true"
 echo "[backup] SUCCESS: Encrypted archive written to ${FINAL_ENC_FILE}"
 echo "[backup] SHA-256: ${ENC_SHA} (saved to ${FINAL_SHA_FILE})"
 echo "[backup] Retention policy: >= ${BACKUP_RETENTION_DAYS} days (expired files pruned: ${DELETED_COUNT})"

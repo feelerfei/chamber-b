@@ -1,9 +1,14 @@
-import { API_ERROR_CODES } from '@chamber/contracts';
+import { API_ERROR_CODES, registerChineseZodErrorMap, zhCnZodErrorMap } from '@chamber/contracts';
 import multipart from '@fastify/multipart';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
-import { ZodError } from 'zod';
-import { getApiEnv, type ApiEnvConfig } from './config/env.js';
+import { z, ZodError } from 'zod';
+import {
+  getApiEnv,
+  resolveFastifyTrustProxy,
+  type ApiEnvConfig,
+  type TrustProxyConfig,
+} from './config/env.js';
 import { createDbPool } from './db/pool.js';
 import { registerAdminUserRoutes } from './routes/admin-users.routes.js';
 import { registerAuditLogRoutes } from './routes/audit-logs.routes.js';
@@ -30,11 +35,14 @@ import { WorkbenchService } from './services/workbench.service.js';
 import { LocalDiskStorage } from './storage/local-disk-storage.js';
 import type { StorageAdapter } from './storage/storage-adapter.js';
 
+registerChineseZodErrorMap();
+z.setErrorMap(zhCnZodErrorMap);
+
 export interface BuildAppOptions {
   pool?: Pool;
   storage?: StorageAdapter;
   logger?: boolean;
-  trustProxy?: boolean;
+  trustProxy?: TrustProxyConfig;
   envOverride?: Partial<ApiEnvConfig>;
 }
 
@@ -52,14 +60,17 @@ function isPublicRoute(method: string, url: string): boolean {
 }
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
-  // 校验并加载环境变量（包含 DEC-12 生产禁用验证码启动拦截）
-  const env = getApiEnv(options.envOverride);
+  // 校验并加载环境变量（包含 DEC-12 生产禁用验证码与 M-01 禁止无条件 TRUST_PROXY=true 启动拦截）
+  const env = getApiEnv({
+    ...options.envOverride,
+    ...(options.trustProxy !== undefined ? { trustProxy: options.trustProxy } : {}),
+  });
   const ownPool = !options.pool;
   const pool = options.pool ?? createDbPool(env.databaseUrl);
   const storage = options.storage ?? new LocalDiskStorage(env.storageLocalDir);
 
   const app = Fastify({
-    trustProxy: options.trustProxy ?? env.trustProxy,
+    trustProxy: resolveFastifyTrustProxy(env.trustProxy),
     logger:
       options.logger === false
         ? false

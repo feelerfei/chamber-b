@@ -276,7 +276,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance),
       payload: {
         amountFen: 40_000,
-        paidAt: '2027-02-10',
+        paidAt: '2026-02-10',
         paymentMethod: 'BANK_TRANSFER',
       },
     });
@@ -291,7 +291,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance, { 'Idempotency-Key': firstKey }),
       payload: {
         amountFen: 40_000,
-        paidAt: '2027-02-10',
+        paidAt: '2026-02-10',
         paymentMethod: 'BANK_TRANSFER',
         voucherNo: 'PZ-A04-001',
         payerName: '天津宁夏分次实业对公户（示例）',
@@ -318,7 +318,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
     const secondKey = randomUUID();
     const secondPayload = {
       amountFen: 60_000,
-      paidAt: '2027-02-15',
+      paidAt: '2026-02-15',
       paymentMethod: 'BANK_TRANSFER' as const,
       voucherNo: 'PZ-A04-002',
       payerName: '天津宁夏分次实业对公户（示例）',
@@ -416,7 +416,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance, { 'Idempotency-Key': randomUUID() }),
       payload: {
         amountFen: 100_000,
-        paidAt: '2027-02-20',
+        paidAt: '2026-02-20',
         paymentMethod: 'BANK_TRANSFER',
         voucherNo: 'PZ-A05-001',
       },
@@ -433,7 +433,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
         headers: writeHeaders(finance, { 'Idempotency-Key': overpayKey }),
         payload: {
           amountFen: 20_000,
-          paidAt: '2027-02-21',
+          paidAt: '2026-02-21',
           paymentMethod: 'BANK_TRANSFER',
           voucherNo: 'PZ-A05-002',
         },
@@ -444,7 +444,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
         headers: writeHeaders(finance, { 'Idempotency-Key': overpayKey }),
         payload: {
           amountFen: 20_000,
-          paidAt: '2027-02-21',
+          paidAt: '2026-02-21',
           paymentMethod: 'BANK_TRANSFER',
           voucherNo: 'PZ-A05-002',
         },
@@ -470,7 +470,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance, { 'Idempotency-Key': overpayKey }),
       payload: {
         amountFen: 20_000,
-        paidAt: '2027-02-21',
+        paidAt: '2026-02-21',
         paymentMethod: 'BANK_TRANSFER',
         voucherNo: 'PZ-A05-002',
         confirmOverpaid: true,
@@ -487,7 +487,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance, { 'Idempotency-Key': overpayKey }),
       payload: {
         amountFen: 20_000,
-        paidAt: '2027-02-21',
+        paidAt: '2026-02-21',
         paymentMethod: 'BANK_TRANSFER',
         voucherNo: 'PZ-A05-002',
         confirmOverpaid: true,
@@ -560,7 +560,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance, { 'Idempotency-Key': randomUUID() }),
       payload: {
         amountFen: 50_000,
-        paidAt: '2027-02-22',
+        paidAt: '2026-02-22',
         paymentMethod: 'BANK_TRANSFER',
       },
     });
@@ -574,7 +574,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance, { 'Idempotency-Key': randomUUID() }),
       payload: {
         amountFen: 50_000,
-        paidAt: '2027-02-22',
+        paidAt: '2026-02-22',
         paymentMethod: 'BANK_TRANSFER',
       },
     });
@@ -603,7 +603,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
         headers: writeHeaders(finance, { 'Idempotency-Key': randomUUID() }),
         payload: {
           amountFen: 60_000,
-          paidAt: '2027-03-01',
+          paidAt: '2026-03-01',
           paymentMethod: 'BANK_TRANSFER',
           voucherNo: 'PZ-A11-WIN1',
           payerName: '窗口A打款（示例）',
@@ -615,7 +615,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
         headers: writeHeaders(chair, { 'Idempotency-Key': randomUUID() }),
         payload: {
           amountFen: 60_000,
-          paidAt: '2027-03-01',
+          paidAt: '2026-03-01',
           paymentMethod: 'BANK_TRANSFER',
           voucherNo: 'PZ-A11-WIN2',
           payerName: '窗口B打款（示例）',
@@ -678,7 +678,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
         headers: writeHeaders(session, { 'Idempotency-Key': randomUUID() }),
         payload: {
           amountFen: 50_000,
-          paidAt: '2027-03-02',
+          paidAt: '2026-03-02',
           paymentMethod: 'BANK_TRANSFER',
         },
       });
@@ -692,7 +692,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance, { 'Idempotency-Key': randomUUID() }),
       payload: {
         amountFen: 50_000,
-        paidAt: '2027-03-02',
+        paidAt: '2026-03-02',
         paymentMethod: 'BANK_TRANSFER',
         voucherNo: 'PZ-SHARED-2027',
         payerName: '宁夏集团统一账户（示例）',
@@ -708,7 +708,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance, { 'Idempotency-Key': randomUUID() }),
       payload: {
         amountFen: 10_000,
-        paidAt: '2027-03-03',
+        paidAt: '2026-03-03',
         paymentMethod: 'BANK_TRANSFER',
         voucherNo: 'PZ-SHARED-2027',
       },
@@ -788,7 +788,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance, { 'Idempotency-Key': randomUUID() }),
       payload: {
         amountFen: 60_000,
-        paidAt: '2027-03-02',
+        paidAt: '2026-03-02',
         paymentMethod: 'BANK_TRANSFER',
         voucherNo: 'PZ-SHARED-2027',
         payerName: '宁夏集团统一账户（示例）',
@@ -806,7 +806,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance, { 'Idempotency-Key': randomUUID() }),
       payload: {
         amountFen: 50_000,
-        paidAt: '2027-03-02',
+        paidAt: '2026-03-02',
         paymentMethod: 'BANK_TRANSFER',
         voucherNo: 'PZ-SHARED-2027',
         payerName: '宁夏集团统一账户（示例）',
@@ -839,7 +839,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(chair, { 'Idempotency-Key': randomUUID() }),
       payload: {
         amountFen: 50_000,
-        paidAt: '2027-03-02',
+        paidAt: '2026-03-02',
         paymentMethod: 'BANK_TRANSFER',
         voucherNo: 'PZ-SHARED-2027',
       },
@@ -857,7 +857,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance, { 'Idempotency-Key': randomUUID() }),
       payload: {
         amountFen: 50_000,
-        paidAt: '2027-03-02',
+        paidAt: '2026-03-02',
         paymentMethod: 'BANK_TRANSFER',
         voucherNo: 'PZ-SHARED-2027',
         payerName: '宁夏集团统一账户（示例）',
@@ -875,7 +875,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance, { 'Idempotency-Key': randomUUID() }),
       payload: {
         amountFen: 120_000, // 超过 1000 元应缴
-        paidAt: '2027-03-02',
+        paidAt: '2026-03-02',
         paymentMethod: 'BANK_TRANSFER',
         voucherNo: 'PZ-SHARED-2027',
       },
@@ -905,7 +905,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
       headers: writeHeaders(finance, { 'Idempotency-Key': randomUUID() }),
       payload: {
         amountFen: 120_000,
-        paidAt: '2027-03-02',
+        paidAt: '2026-03-02',
         paymentMethod: 'BANK_TRANSFER',
         voucherNo: 'PZ-SHARED-2027',
         confirmVoucherSplit: true,
@@ -926,7 +926,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
         headers: writeHeaders(finance, { 'Idempotency-Key': randomUUID() }),
         payload: {
           amountFen: 10_000,
-          paidAt: '2027-03-04',
+          paidAt: '2026-03-04',
           paymentMethod: 'BANK_TRANSFER',
           voucherNo: 'PZ-CONCURRENT-SPLIT-2027',
         },
@@ -937,7 +937,7 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
         headers: writeHeaders(chair, { 'Idempotency-Key': randomUUID() }),
         payload: {
           amountFen: 10_000,
-          paidAt: '2027-03-04',
+          paidAt: '2026-03-04',
           paymentMethod: 'BANK_TRANSFER',
           voucherNo: 'PZ-CONCURRENT-SPLIT-2027',
         },

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
-  AmountFenNonNegativeSchema,
   IsoDateSchema,
+  SafeAggregateAmountFenSchema,
   StandardTitleCodeSchema,
   YearSchema,
 } from './enums.js';
@@ -91,15 +91,15 @@ export const StatsDuesSummaryNumbersDtoSchema = z
   .object({
     totalRecords: z.number().int().min(0),
     countableRecords: z.number().int().min(0),
-    receivableFen: AmountFenNonNegativeSchema,
-    appliedPaidFen: AmountFenNonNegativeSchema,
-    unpaidFen: AmountFenNonNegativeSchema,
-    overpaidFen: AmountFenNonNegativeSchema,
-    overdueFen: AmountFenNonNegativeSchema,
+    receivableFen: SafeAggregateAmountFenSchema,
+    appliedPaidFen: SafeAggregateAmountFenSchema,
+    unpaidFen: SafeAggregateAmountFenSchema,
+    overpaidFen: SafeAggregateAmountFenSchema,
+    overdueFen: SafeAggregateAmountFenSchema,
     pendingVerifyCount: z.number().int().min(0),
-    pendingVerifyPaidFen: AmountFenNonNegativeSchema,
+    pendingVerifyPaidFen: SafeAggregateAmountFenSchema,
     tbdCount: z.number().int().min(0),
-    totalPaidFen: AmountFenNonNegativeSchema,
+    totalPaidFen: SafeAggregateAmountFenSchema,
     collectionRateBasisPoints: z.number().int().min(0).max(10000).nullable(),
     collectionRateDisplay: z.string(),
   })

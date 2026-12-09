@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Tianjin Ningxia Chamber Daily Encrypted Backup at 02:30 Asia/Shanghai
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=120
+Persistent=true
+Unit=chamber-backup.service
+
+[Install]
+WantedBy=timers.target

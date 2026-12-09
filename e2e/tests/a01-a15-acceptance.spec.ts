@@ -474,10 +474,12 @@ test.describe.serial('M1 Full Black-Box Acceptance Suite (A01–A15)', () => {
       await expect(financePage.getByTestId('assessment-status-badge')).toHaveText('超额');
       await expect(financePage.getByTestId('summary-paid-amount')).toHaveText('¥1,200.00');
 
-      // 3. 理事长在变更审计页验证完整审计记录
+      // 3. 理事长在变更审计页验证完整审计记录（含展开快照零 UUID 断言，T9 m-06）
       await chairPage.goto('/admin/audit-logs');
       await expect(chairPage.getByRole('heading', { name: '系统变更审计', level: 1 })).toBeVisible();
       await expect(chairPage.locator('table').getByText('登记会费收款').first()).toBeVisible();
+      await chairPage.getByRole('button', { name: '展开' }).first().click();
+      await expect(chairPage.getByText('变更后快照（已脱敏）')).toBeVisible();
       await assertNoRawUuidVisible(chairPage);
 
       chairGuard.assertHealthy();
@@ -1233,6 +1235,49 @@ test.describe.serial('M1 Full Black-Box Acceptance Suite (A01–A15)', () => {
         return body.data.total;
       }, dirtyName);
       expect(searchTotal).toBe(0);
+
+      guard.assertHealthy();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('T9 m-06 回归: 审计日志筛选「会员档案」并展开变更详情后，页面严禁出现原始 UUID', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ viewport: DESKTOP_VIEWPORT });
+    const page = await context.newPage();
+    const guard = attachPageHealthGuard(page);
+
+    try {
+      await loginThroughForm(page, 'chair_demo');
+
+      // 新建一名虚构会员确保产生含 primaryOrgId UUID 的 MEMBER 审计记录
+      const createStatus = await page.evaluate(async () => {
+        const csrfMatch = document.cookie.match(/(?:^|;\s*)chamber_csrf=([^;]+)/);
+        const csrf = csrfMatch ? decodeURIComponent(csrfMatch[1]!) : '';
+        const res = await fetch('/api/v1/members', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+          body: JSON.stringify({
+            personName: '审计零编号（示例）',
+            primaryOrgName: '天津审计零编号有限公司（示例）',
+          }),
+        });
+        return res.status;
+      });
+      expect(createStatus).toBe(201);
+
+      await page.goto('/admin/audit-logs');
+      await page.getByLabel('对象类型').selectOption('MEMBER');
+      await page.getByRole('button', { name: '筛选', exact: true }).click();
+      await expect(page.locator('table').getByText('新建会员档案').first()).toBeVisible();
+
+      await page.getByRole('button', { name: '展开' }).first().click();
+      await expect(page.getByText('变更后快照（已脱敏）')).toBeVisible();
+      await expect(page.locator('pre').last()).toContainText('天津审计零编号有限公司（示例）');
+      await assertNoRawUuidVisible(page);
 
       guard.assertHealthy();
     } finally {

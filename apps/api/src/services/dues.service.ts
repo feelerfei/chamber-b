@@ -1821,6 +1821,11 @@ export class DuesService {
     assertValidAssessmentId(assessmentId);
 
     const idempotencyKey = validateIdempotencyKey(rawIdempotencyKey);
+    const todayShanghai = getShanghaiTodayDate();
+    if (input.paidAt > todayShanghai) {
+      throw new AppError(400, API_ERROR_CODES.VALIDATION_ERROR, '到账日期不能晚于今天');
+    }
+
     const requestHash = computePaymentRequestHash(assessmentId, input);
     const isFullView = hasPermission(actor, 'dues:read_full');
 
@@ -2100,7 +2105,7 @@ export class DuesService {
         throw new AppError(
           409,
           API_ERROR_CODES.VOUCHER_SPLIT_CONFIRMATION_REQUIRED,
-          `凭证号「${voucherNo}」已被其他年度应缴记录使用，请核对已用记录并勾选「确认拆分登记」后提交`,
+          `凭证号「${voucherNo}」已被其他应缴记录使用，请核对已用记录并勾选「确认拆分登记」后提交`,
           {
             details: {
               assessmentId: locked.id,
@@ -2523,6 +2528,11 @@ export class DuesService {
     requirePermission(actor, 'dues:comm_write');
     assertNonAiChannel(actor);
     assertValidAssessmentId(assessmentId);
+
+    const todayShanghai = getShanghaiTodayDate();
+    if (input.commDate > todayShanghai) {
+      throw new AppError(400, API_ERROR_CODES.VALIDATION_ERROR, '沟通日期不能晚于今天');
+    }
 
     const promisedPayDate =
       input.replyType === 'PROMISED_PAY' ? (input.promisedPayDate ?? null) : null;

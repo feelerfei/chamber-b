@@ -85,6 +85,19 @@ const OptionalTrimmedString = (maxLength: number) =>
     .nullable()
     .optional();
 
+// T9 m-04: 非空手机号严格校验 11 位中国大陆手机号，留空/null 视为未填
+export const CN_MOBILE_PHONE_RE = /^1[3-9]\d{9}$/;
+
+const OptionalCnMobilePhone = z
+  .string()
+  .trim()
+  .transform((v) => (v.length > 0 ? v : null))
+  .refine((v) => v === null || CN_MOBILE_PHONE_RE.test(v), {
+    message: '手机号格式不正确，请填写 11 位中国大陆手机号',
+  })
+  .nullable()
+  .optional();
+
 const OptionalIsoDate = z
   .union([IsoDateSchema, z.literal(''), z.null()])
   .transform((v) => (v === '' ? null : v))
@@ -416,7 +429,7 @@ export const CreateMemberRequestSchema = z
   .object({
     personName: z.string().trim().min(1, '请输入会员姓名').max(64, '会员姓名不能超过 64 个字符'),
     gender: GenderSchema.nullable().optional(),
-    phone: OptionalTrimmedString(32),
+    phone: OptionalCnMobilePhone,
     archiveNo: OptionalTrimmedString(64),
     joinedAt: OptionalIsoDate,
     approvedAt: OptionalIsoDate,
@@ -449,7 +462,7 @@ export const UpdateMemberRequestSchema = z
       .max(64, '会员姓名不能超过 64 个字符')
       .optional(),
     gender: GenderSchema.nullable().optional(),
-    phone: OptionalTrimmedString(32),
+    phone: OptionalCnMobilePhone,
     archiveNo: OptionalTrimmedString(64),
     joinedAt: OptionalIsoDate,
     approvedAt: OptionalIsoDate,
@@ -534,7 +547,7 @@ export const AddOrganizationContactRequestSchema = z
   .object({
     name: z.string().trim().min(1, '请输入联系人姓名').max(64, '联系人姓名不能超过 64 个字符'),
     gender: GenderSchema.nullable().optional(),
-    phone: OptionalTrimmedString(32),
+    phone: OptionalCnMobilePhone,
     relationRole: ContactRelationRoleSchema.default('DAILY_CONTACT'),
     isPrimaryContact: z.boolean().default(false),
   })

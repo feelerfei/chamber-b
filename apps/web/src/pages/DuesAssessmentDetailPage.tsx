@@ -314,7 +314,7 @@ export function DuesAssessmentDetailPage() {
             projectedOverpaidFen: Number.isFinite(projectedOverpaidFen) ? projectedOverpaidFen : 0,
           });
           setPayVoucherSplitPrompt({
-            message: `凭证号「${String(err.details?.voucherNo ?? payVoucherNo.trim())}」已被其他年度应缴记录使用，请核对已用记录并勾选确认拆分`,
+            message: `凭证号「${String(err.details?.voucherNo ?? payVoucherNo.trim())}」已被其他应缴记录使用，请核对已用记录并勾选确认拆分`,
             voucherNo: String(err.details?.voucherNo ?? payVoucherNo.trim()),
             existingUsages: parseVoucherUsagesFromDetails(err.details),
           });
@@ -487,6 +487,10 @@ export function DuesAssessmentDetailPage() {
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(payPaidAt.trim())) {
       setPayError('请选择有效的到账日期');
+      return;
+    }
+    if (payPaidAt.trim() > getShanghaiTodayIsoDate()) {
+      setPayError('到账日期不能晚于今天');
       return;
     }
     if (payVoucherSplitPrompt && !payConfirmVoucherSplit) {
@@ -1509,6 +1513,7 @@ export function DuesAssessmentDetailPage() {
                 <input
                   type="date"
                   required
+                  max={getShanghaiTodayIsoDate()}
                   value={payPaidAt}
                   onChange={(e) => {
                     setPayPaidAt(e.target.value);

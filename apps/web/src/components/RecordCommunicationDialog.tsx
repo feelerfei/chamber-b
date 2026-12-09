@@ -86,8 +86,13 @@ export function RecordCommunicationDialog({
     if (mutation.isPending) return;
     setFormError(null);
 
+    const todayShanghai = getShanghaiTodayIsoDate();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(commDate.trim())) {
       setFormError('请选择有效的沟通日期');
+      return;
+    }
+    if (commDate.trim() > todayShanghai) {
+      setFormError('沟通日期不能晚于今天');
       return;
     }
     if (replyType === 'PROMISED_PAY' && !/^\d{4}-\d{2}-\d{2}$/.test(promisedPayDate.trim())) {
@@ -139,6 +144,7 @@ export function RecordCommunicationDialog({
             <input
               type="date"
               required
+              max={getShanghaiTodayIsoDate()}
               value={commDate}
               onChange={(e) => setCommDate(e.target.value)}
               className="w-full rounded-lg border border-warm-border bg-white px-2.5 py-2 text-xs text-ink focus:border-pine focus:outline-none"

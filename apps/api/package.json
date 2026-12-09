@@ -8,6 +8,8 @@
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
     "db:migrate": "tsx src/db/migrate.ts",
+    "db:provision-app-role": "tsx src/db/provision-app-role.ts",
+    "db:bootstrap-admin": "tsx src/db/bootstrap-admin.ts",
     "db:seed-dev": "tsx src/db/seed-dev-admin.ts",
     "db:seed-acceptance": "tsx src/db/seed-acceptance.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",

@@ -3,9 +3,11 @@
 # 使用方式：
 # 1. cp .env.prod.example .env.prod 并填写真实强口令、已备案 HTTPS 域名与持久化目录
 # 2. docker compose --env-file .env.prod -f docker/docker-compose.prod.yml up -d --build
-# 安全基线（Spec 01 §6.2 & DEC-12）：
+# 安全基线（Spec 01 §6.2 & Spec 03 §27 & DEC-12 & T9 M-01/M-02）：
 # - PostgreSQL 仅内网互通，绝不向宿主机暴露公网端口；
-# - 强制 APP_ENV=production + AUTH_CAPTCHA_MODE=always + TRUST_PROXY=true + AUTH_COOKIE_SECURE=true；
+# - 严格双数据库账号分离：一次性 migrate 容器持管理员凭据建表并置备最小权限角色 chamber_app，
+#   运行时 app 容器仅持 APP_DB_USER / APP_DB_PASSWORD（对 audit_logs 仅具 SELECT/INSERT）；
+# - 强制 APP_ENV=production + AUTH_CAPTCHA_MODE=always + TRUST_PROXY=1 + AUTH_COOKIE_SECURE=true；
 # - 附件存储位于宿主机 Web 根目录之外的受保护目录。
 # ==============================================================================
 
@@ -27,6 +29,27 @@ services:
       timeout: 5s
       retries: 10
 
+  migrate:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: api
+    container_name: chamber-b-migrate-prod
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["sh", "-c", "node dist/db/migrate.js && node dist/db/provision-app-role.js"]
+    environment:
+      APP_ENV: production
+      TZ: Asia/Shanghai
+      AUTH_CAPTCHA_MODE: always
+      TRUST_PROXY: "${TRUST_PROXY:-1}"
+      APP_ALLOWED_ORIGINS: ${APP_ALLOWED_ORIGINS:?APP_ALLOWED_ORIGINS is required}
+      DATABASE_URL: postgresql://${POSTGRES_USER:?POSTGRES_USER is required}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB is required}
+      APP_DB_USER: ${APP_DB_USER:-chamber_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?APP_DB_PASSWORD is required}
+
   app:
     build:
       context: ..
@@ -37,16 +60,19 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       APP_ENV: production
       TZ: Asia/Shanghai
       API_HOST: 0.0.0.0
       API_PORT: 13001
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # 严格最小权限分离：运行时仅使用非超级用户 APP_DB_USER，绝不向 app 容器注入 POSTGRES_PASSWORD
+      DATABASE_URL: postgresql://${APP_DB_USER:-chamber_app}:${APP_DB_PASSWORD:?APP_DB_PASSWORD is required}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB is required}
       STORAGE_LOCAL_DIR: /var/lib/chamber/uploads
       AUTH_CAPTCHA_MODE: always
       AUTH_COOKIE_SECURE: "true"
-      TRUST_PROXY: "true"
+      TRUST_PROXY: "${TRUST_PROXY:-1}"
       APP_ALLOWED_ORIGINS: ${APP_ALLOWED_ORIGINS:?APP_ALLOWED_ORIGINS is required}
       AUTH_SESSION_IDLE_DAYS: ${AUTH_SESSION_IDLE_DAYS:-7}
       AUTH_SESSION_MAX_DAYS: ${AUTH_SESSION_MAX_DAYS:-30}

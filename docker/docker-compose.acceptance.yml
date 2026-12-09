@@ -30,6 +30,26 @@ services:
       timeout: 5s
       retries: 15
 
+  migrate-acceptance:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: api
+    container_name: chamber-b-migrate-acceptance
+    restart: "no"
+    depends_on:
+      postgres-acceptance:
+        condition: service_healthy
+    command: ["sh", "-c", "node dist/db/migrate.js && node dist/db/provision-app-role.js"]
+    environment:
+      APP_ENV: acceptance
+      TZ: Asia/Shanghai
+      AUTH_CAPTCHA_MODE: disabled
+      TRUST_PROXY: "1"
+      DATABASE_URL: postgresql://${POSTGRES_ACCEPTANCE_USER:-chamber_acceptance}:${POSTGRES_ACCEPTANCE_PASSWORD:-replace_with_acceptance_db_password}@postgres-acceptance:5432/${POSTGRES_ACCEPTANCE_DB:-chamber_acceptance}
+      APP_DB_USER: ${APP_ACCEPTANCE_DB_USER:-chamber_app}
+      APP_DB_PASSWORD: ${APP_ACCEPTANCE_DB_PASSWORD:-replace_with_acceptance_app_db_password}
+
   app-acceptance:
     build:
       context: ..
@@ -40,16 +60,19 @@ services:
     depends_on:
       postgres-acceptance:
         condition: service_healthy
+      migrate-acceptance:
+        condition: service_completed_successfully
     environment:
       APP_ENV: acceptance
       TZ: Asia/Shanghai
       API_HOST: 0.0.0.0
       API_PORT: 13001
-      DATABASE_URL: postgresql://${POSTGRES_ACCEPTANCE_USER:-chamber_acceptance}:${POSTGRES_ACCEPTANCE_PASSWORD:-replace_with_acceptance_db_password}@postgres-acceptance:5432/${POSTGRES_ACCEPTANCE_DB:-chamber_acceptance}
+      # 严格最小权限分离：运行时仅使用非超级用户 chamber_app，绝不注入 PostgreSQL 管理员凭据
+      DATABASE_URL: postgresql://${APP_ACCEPTANCE_DB_USER:-chamber_app}:${APP_ACCEPTANCE_DB_PASSWORD:-replace_with_acceptance_app_db_password}@postgres-acceptance:5432/${POSTGRES_ACCEPTANCE_DB:-chamber_acceptance}
       STORAGE_LOCAL_DIR: /var/lib/chamber/uploads
       AUTH_CAPTCHA_MODE: disabled
       AUTH_COOKIE_SECURE: "false"
-      TRUST_PROXY: "true"
+      TRUST_PROXY: "1"
       APP_ALLOWED_ORIGINS: ${ACCEPTANCE_ALLOWED_ORIGINS:-http://localhost:13100,http://127.0.0.1:13100}
       AUTH_SESSION_IDLE_DAYS: 7
       AUTH_SESSION_MAX_DAYS: 30

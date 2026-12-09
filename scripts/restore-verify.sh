@@ -6,7 +6,7 @@
 # 2. 使用 OpenSSL AES-256-CBC + PBKDF2 解密并校验内部 db.dump & uploads.tar.gz 摘要
 # 3. 创建全新独立临时空库并执行 pg_restore 全量恢复
 # 4. 校验关键业务表行数（roles / users / members / dues_assessments / audit_logs 等）
-# 5. 验证恢复库中 audit_logs 防篡改触发器（BEFORE UPDATE/DELETE）持续生效
+# 5. 验证恢复库中 audit_logs 防篡改触发器（BEFORE UPDATE/DELETE/TRUNCATE）持续生效
 # 6. 结束后自动清理临时解密文件与临时验证数据库
 # ==============================================================================
 
@@ -154,7 +154,7 @@ check_min_rows() {
   fi
 }
 
-check_min_rows "schema_migrations" 2
+check_min_rows "schema_migrations" 3
 check_min_rows "roles" 6
 check_min_rows "users" 1
 
@@ -188,6 +188,15 @@ BEGIN
   EXCEPTION
     WHEN insufficient_privilege THEN
       -- Expected SQLSTATE 42501 from fn_prevent_audit_log_mutation()
+      NULL;
+  END;
+
+  BEGIN
+    TRUNCATE TABLE audit_logs;
+    RAISE EXCEPTION 'FAILURE: TRUNCATE on audit_logs unexpectedly succeeded';
+  EXCEPTION
+    WHEN insufficient_privilege THEN
+      -- Expected SQLSTATE 42501 from trg_audit_logs_no_truncate / fn_prevent_audit_log_mutation()
       NULL;
   END;
 END $$;

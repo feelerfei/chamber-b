@@ -117,9 +117,18 @@ const RULES = [
     id: 'UNMASKED_CN_PHONE',
     description: 'Detected unmasked 11-digit mainland China phone number pattern',
     regex: /(?<!\d)(1[3-9]\d{9})(?!\d)/g,
-    filter: (_match, lineText) => {
+    filter: (match, lineText, relPath) => {
       // 允许测试夹具中明确标注 "check-secrets:allow-synthetic-phone" 的虚构测试号
-      return !lineText.includes('check-secrets:allow-synthetic-phone');
+      if (lineText.includes('check-secrets:allow-synthetic-phone')) {
+        return false;
+      }
+      // 仅对只读独立终验报告目录 reviews/ 中的仓库保留虚构演示号段 1380000xxxx 豁免
+      const inReviewsDir =
+        relPath.startsWith(`reviews${path.sep}`) || relPath.startsWith('reviews/');
+      if (inReviewsDir && /^1380000\d{4}$/.test(match[1] ?? '')) {
+        return false;
+      }
+      return true;
     },
   },
 ];

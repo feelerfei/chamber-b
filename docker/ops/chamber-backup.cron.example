@@ -1,0 +1,20 @@
+# ==============================================================================
+# 天津市宁夏商会会员管理与服务系统 — 生产环境每日加密备份与月度恢复演练 Cron 模板
+# 安装方式（示例路径 /opt/chamber-b，请按实际部署目录调整）：
+#   sudo cp /opt/chamber-b/docker/ops/chamber-backup.cron.example /etc/cron.d/chamber-backup
+#   sudo chmod 644 /etc/cron.d/chamber-backup
+# 说明：
+#   - 请确保 /opt/chamber-b/.env.prod 权限为 600，仅 root/运维账号可读；
+#   - 每日 02:30（Asia/Shanghai）执行加密备份并清理超 30 天本地归档；
+#   - 每月 1 日 03:30 自动选取最新加密归档执行独立空库恢复与防篡改触发器演练。
+# ==============================================================================
+
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+TZ=Asia/Shanghai
+
+# 1. 每日凌晨 02:30 执行全量加密备份（失败时若已配置 BACKUP_ALERT_WEBHOOK_URL 将自动发送脱敏告警）
+30 2 * * * root bash -c 'set -euo pipefail; set -a; source /opt/chamber-b/.env.prod; set +a; PG_CONTAINER=chamber-b-postgres-prod PGUSER="${POSTGRES_USER}" PGDATABASE="${POSTGRES_DB}" UPLOADS_DIR="${CHAMBER_UPLOADS_DIR:-/var/lib/chamber/uploads}" /opt/chamber-b/scripts/backup-prod.sh' >> /var/log/chamber-backup.log 2>&1
+
+# 2. 每月 1 日凌晨 03:30 选取最新备份执行解密与空库恢复校验演练（含 schema_migrations >= 3 与 UPDATE/DELETE/TRUNCATE 触发器校验）
+30 3 1 * * root bash -c 'set -euo pipefail; set -a; source /opt/chamber-b/.env.prod; set +a; LATEST="$(ls -1t "${BACKUP_DIR:-/var/backups/chamber}"/chamber_backup_*.tar.enc | head -n 1)"; PG_CONTAINER=chamber-b-postgres-prod PGUSER="${POSTGRES_USER}" /opt/chamber-b/scripts/restore-verify.sh "${LATEST}"' >> /var/log/chamber-restore-verify.log 2>&1

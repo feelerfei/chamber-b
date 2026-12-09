@@ -100,12 +100,44 @@ export const IsoDateSchema = z
 
 export const YearSchema = z.number().int().min(2000).max(2100);
 
-export const AmountFenNonNegativeSchema = z.number().int().min(0);
-export const AmountFenPositiveSchema = z.number().int().positive();
+// T9 m-02: 单笔金额业务合理上限 ¥10,000,000.00（1,000 万元 = 1,000,000,000 分），并强制安全整数防溢出 500
+export const MAX_AMOUNT_FEN = 1_000_000_000;
+
+export const SafeAggregateAmountFenSchema = z
+  .number()
+  .int('金额必须为整数（单位：分）')
+  .refine((v) => Number.isSafeInteger(v), { message: '金额超出安全整数范围' })
+  .refine((v) => v >= 0, { message: '金额不能小于 0' });
+
+export const AmountFenNonNegativeSchema = z
+  .number()
+  .int('金额必须为整数（单位：分）')
+  .refine((v) => Number.isSafeInteger(v), { message: '金额超出安全整数范围' })
+  .refine((v) => v >= 0, { message: '金额不能小于 0' })
+  .refine((v) => v <= MAX_AMOUNT_FEN, {
+    message: '单笔金额不能超过 1,000 万元（1,000,000,000 分）',
+  });
+
+export const AmountFenPositiveSchema = z
+  .number()
+  .int('金额必须为整数（单位：分）')
+  .refine((v) => Number.isSafeInteger(v), { message: '金额超出安全整数范围' })
+  .refine((v) => v > 0, { message: '金额必须大于 0' })
+  .refine((v) => v <= MAX_AMOUNT_FEN, {
+    message: '单笔金额不能超过 1,000 万元（1,000,000,000 分）',
+  });
 
 export const YuanStringToFenSchema = z.string().transform((val, ctx) => {
   try {
-    return yuanStringToFen(val);
+    const fen = yuanStringToFen(val);
+    if (!Number.isSafeInteger(fen) || fen > MAX_AMOUNT_FEN) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: '单笔金额不能超过 1,000 万元',
+      });
+      return z.NEVER;
+    }
+    return fen;
   } catch {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
