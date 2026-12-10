@@ -135,6 +135,11 @@ export const UpdateSystemConfigsRequestSchema = z
           .max(50)
           .optional(),
         import_header_synonyms: ImportHeaderSynonymsSchema.optional(),
+        // DEC-21: 每日全系统 AI 调用费用熔断上限（分）与调用次数上限
+        ai_daily_budget_fen: z.coerce.number().int().min(0).max(1_000_000_000).optional(),
+        ai_daily_request_limit: z.coerce.number().int().min(0).max(1_000_000).optional(),
+        // DEC-20: 发往大模型的只读查询载荷是否默认掩码脱敏手机号
+        ai_mask_phone_for_llm: z.boolean().optional(),
       })
       .strict(),
   })

@@ -1,0 +1,1045 @@
+import {
+  CERTIFICATE_STATUS_LABELS,
+  COMM_METHOD_LABELS,
+  COMM_REPLY_TYPE_LABELS,
+  DUES_STATUS_LABELS,
+  INVOICE_STATUS_LABELS,
+  MEMBERSHIP_STATUS_LABELS,
+  QUALIFICATION_RESULT_LABELS,
+  QUALIFICATION_TYPE_LABELS,
+  type AiCitationDto,
+  type AiFactCardDto,
+  type DuesStatus,
+  type MembershipStatus,
+  type StandardTitleCode,
+} from '@chamber/contracts';
+import {
+  DUES_STATUSES,
+  MEMBERSHIP_STATUSES,
+  STANDARD_TITLE_CODES,
+  formatFenAsCny,
+  getShanghaiTodayDate,
+  isValidIsoDate,
+  maskPhone,
+  maskPhonesInText,
+  sanitizeSensitiveObject,
+} from '@chamber/domain';
+import { z } from 'zod';
+import { hasPermission, type ActorContext } from '../security/actor.js';
+import { isUuid } from '../security/errors.js';
+import type { DuesService } from '../services/dues.service.js';
+import type { MembersService } from '../services/members.service.js';
+import type { StatsService } from '../services/stats.service.js';
+import type { WorkbenchService } from '../services/workbench.service.js';
+import type { AiToolDefinition } from './provider.js';
+
+export const ALLOWED_AI_READONLY_TOOL_NAMES = [
+  'search_members',
+  'get_member_profile',
+  'query_dues_assessments',
+  'get_annual_stats',
+  'get_workbench_reminders',
+] as const;
+
+export type AiReadOnlyToolName = (typeof ALLOWED_AI_READONLY_TOOL_NAMES)[number];
+
+export interface AiToolExecutionOptions {
+  /** DEC-20: 发往大模型的只读工具载荷默认掩码手机号 */
+  maskPhoneForLlm: boolean;
+}
+
+export interface AiToolExecutionOutput {
+  llmPayload: Record<string, unknown>;
+  factCards: AiFactCardDto[];
+  citations: AiCitationDto[];
+  groundedNumbers: number[];
+  argsSummary: Record<string, unknown>;
+}
+
+export interface AiReadOnlyToolDeps {
+  membersService: MembersService;
+  duesService: DuesService;
+  statsService: StatsService;
+  workbenchService: WorkbenchService;
+}
+
+/**
+ * 强制派生 AI_ASSISTANT 通道身份（Spec 05 §1.2）：
+ * 全部只读工具均携带 channel: 'AI_ASSISTANT' 复用 M1 服务层，既严格遵守 M1 RBAC 与字段隔离，
+ * 又叠加 assertNonAiChannel 物理防线绝不执行任何写操作。
+ */
+export function createAiReadOnlyActor(webActor: ActorContext): ActorContext {
+  return {
+    ...webActor,
+    channel: 'AI_ASSISTANT',
+  };
+}
+
+const SearchMembersArgsSchema = z.object({
+  q: z.string().trim().max(120).optional(),
+  titleCode: z.enum([...STANDARD_TITLE_CODES, 'NONE'] as const).optional(),
+  industryCode: z.string().trim().max(64).optional(),
+  unitTypeCode: z.string().trim().max(64).optional(),
+  membershipStatus: z.enum(MEMBERSHIP_STATUSES).optional(),
+  hasMissingInfo: z.boolean().optional(),
+  limit: z.coerce.number().int().min(1).max(20).optional(),
+});
+
+const GetMemberProfileArgsSchema = z.object({
+  memberId: z.string().trim().optional(),
+  keyword: z.string().trim().max(120).optional(),
+});
+
+const QueryDuesAssessmentsArgsSchema = z.object({
+  year: z.coerce.number().int().min(2000).max(2100).optional(),
+  status: z.enum(DUES_STATUSES).optional(),
+  titleCode: z.enum([...STANDARD_TITLE_CODES, 'NONE'] as const).optional(),
+  q: z.string().trim().max(120).optional(),
+  limit: z.coerce.number().int().min(1).max(30).optional(),
+});
+
+const GetAnnualStatsArgsSchema = z.object({
+  year: z.coerce.number().int().min(2000).max(2100).optional(),
+});
+
+const GetWorkbenchRemindersArgsSchema = z.object({
+  year: z.union([z.literal('all'), z.coerce.number().int().min(2000).max(2100)]).optional(),
+  priorityLevel: z.coerce.number().int().min(1).max(4).optional(),
+  promisedDateFrom: z.string().trim().optional(),
+  promisedDateTo: z.string().trim().optional(),
+});
+
+const TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
+  {
+    name: 'search_members',
+    description:
+      '只读检索会员名单，支持按姓名/单位关键词、职务、行业、单位类型、会籍状态与信息待补状态筛选，最多返回 20 条。',
+    parameters: {
+      type: 'object',
+      properties: {
+        q: { type: 'string', description: '姓名或主单位关键词' },
+        titleCode: {
+          type: 'string',
+          enum: [...STANDARD_TITLE_CODES, 'NONE'],
+          description: '标准职务编码或 NONE（暂无在任职务）',
+        },
+        industryCode: { type: 'string', description: '标准行业编码或 MISSING' },
+        unitTypeCode: { type: 'string', description: '单位类型编码或 MISSING' },
+        membershipStatus: {
+          type: 'string',
+          enum: [...MEMBERSHIP_STATUSES],
+          description: '会籍状态',
+        },
+        hasMissingInfo: { type: 'boolean', description: '是否仅查存在信息待补的会员' },
+        limit: { type: 'integer', minimum: 1, maximum: 20, description: '返回条数上限（<=20）' },
+      },
+    },
+  },
+  {
+    name: 'get_member_profile',
+    description:
+      '只读查询单家会员完整档案，含主单位、全部关联单位、资格核验结果、历年会费应缴实收明细及最近 5 条沟通与时间线。',
+    parameters: {
+      type: 'object',
+      properties: {
+        memberId: { type: 'string', description: '会员 UUID（若已知）' },
+        keyword: { type: 'string', description: '会员姓名或主单位关键词（无 memberId 时使用）' },
+      },
+    },
+  },
+  {
+    name: 'query_dues_assessments',
+    description:
+      '只读查询指定年度的会费应缴台账，支持按会费状态、职务快照、关键词复合筛选，最多返回 30 条。',
+    parameters: {
+      type: 'object',
+      properties: {
+        year: { type: 'integer', minimum: 2000, maximum: 2100, description: '会费年度（如 2026）' },
+        status: { type: 'string', enum: [...DUES_STATUSES], description: '会费状态筛选' },
+        titleCode: {
+          type: 'string',
+          enum: [...STANDARD_TITLE_CODES, 'NONE'],
+          description: '职务快照筛选',
+        },
+        q: { type: 'string', description: '会员姓名或主单位名称关键词' },
+        limit: { type: 'integer', minimum: 1, maximum: 30, description: '返回条数上限（<=30）' },
+      },
+    },
+  },
+  {
+    name: 'get_annual_stats',
+    description:
+      '只读获取全商会指定年度会费收缴统计（应收、冲抵实收、未收、逾期、超额、待核实已收、总实收、收缴率）、正常会员分布与职务 1/3 比例提示。',
+    parameters: {
+      type: 'object',
+      properties: {
+        year: { type: 'integer', minimum: 2000, maximum: 2100, description: '统计年度（如 2026）' },
+      },
+    },
+  },
+  {
+    name: 'get_workbench_reminders',
+    description:
+      '只读查询理事长工作台待办提醒（P1 承诺日已过、P2 跟进日到期、P3 逾期未缴、P4 即将到期）、待核实与金额待定清单。',
+    parameters: {
+      type: 'object',
+      properties: {
+        year: {
+          oneOf: [
+            { type: 'integer', minimum: 2000, maximum: 2100 },
+            { type: 'string', enum: ['all'] },
+          ],
+          description: '年份或 "all"（全部年度）',
+        },
+        priorityLevel: { type: 'integer', minimum: 1, maximum: 4, description: '可选按 P1-P4 筛选' },
+        promisedDateFrom: { type: 'string', description: '可选承诺缴费日起（YYYY-MM-DD）' },
+        promisedDateTo: { type: 'string', description: '可选承诺缴费日止（YYYY-MM-DD）' },
+      },
+    },
+  },
+];
+
+function parseToolArgsJson(rawJson: string): Record<string, unknown> {
+  if (!rawJson || !rawJson.trim()) {
+    return {};
+  }
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function fenToYuanNumber(fen: number | null): number | null {
+  if (fen === null || !Number.isFinite(fen)) {
+    return null;
+  }
+  return fen / 100;
+}
+
+function maybeMaskPhone(phone: string | null | undefined, maskPhoneForLlm: boolean): string | null {
+  if (!phone) {
+    return null;
+  }
+  return maskPhoneForLlm ? maskPhone(phone) : phone;
+}
+
+function maybeMaskText(text: string | null | undefined, maskPhoneForLlm: boolean): string | null {
+  if (text === null || text === undefined) {
+    return null;
+  }
+  return maskPhoneForLlm ? maskPhonesInText(text) : text;
+}
+
+function pushFiniteNumbers(target: number[], values: Array<number | null | undefined>): void {
+  for (const v of values) {
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      target.push(v);
+    }
+  }
+}
+
+export class AiReadOnlyToolRegistry {
+  constructor(private readonly deps: AiReadOnlyToolDeps) {}
+
+  getToolDefinitions(): AiToolDefinition[] {
+    return [...TOOL_DEFINITIONS];
+  }
+
+  isRegisteredTool(name: string): name is AiReadOnlyToolName {
+    return (ALLOWED_AI_READONLY_TOOL_NAMES as readonly string[]).includes(name);
+  }
+
+  async execute(
+    toolName: string,
+    argumentsJson: string,
+    webActor: ActorContext,
+    options: AiToolExecutionOptions,
+  ): Promise<AiToolExecutionOutput> {
+    if (!this.isRegisteredTool(toolName)) {
+      return {
+        llmPayload: {
+          error: `工具 "${toolName}" 不在只读工具白名单内，已拒绝执行。`,
+        },
+        factCards: [],
+        citations: [],
+        groundedNumbers: [],
+        argsSummary: {},
+      };
+    }
+
+    const aiActor = createAiReadOnlyActor(webActor);
+    const rawArgs = parseToolArgsJson(argumentsJson);
+
+    switch (toolName) {
+      case 'search_members':
+        return this.executeSearchMembers(aiActor, rawArgs, options);
+      case 'get_member_profile':
+        return this.executeGetMemberProfile(aiActor, rawArgs, options);
+      case 'query_dues_assessments':
+        return this.executeQueryDuesAssessments(aiActor, rawArgs, options);
+      case 'get_annual_stats':
+        return this.executeGetAnnualStats(aiActor, rawArgs);
+      case 'get_workbench_reminders':
+        return this.executeGetWorkbenchReminders(aiActor, rawArgs, options);
+    }
+  }
+
+  private async executeSearchMembers(
+    aiActor: ActorContext,
+    rawArgs: Record<string, unknown>,
+    options: AiToolExecutionOptions,
+  ): Promise<AiToolExecutionOutput> {
+    const parsed = SearchMembersArgsSchema.safeParse(rawArgs);
+    const args = parsed.success ? parsed.data : {};
+    const limit = args.limit ?? 20;
+
+    const result = await this.deps.membersService.listMembers(aiActor, {
+      page: 1,
+      pageSize: limit,
+      q: args.q,
+      titleCode: args.titleCode as StandardTitleCode | 'NONE' | undefined,
+      industryCode: args.industryCode,
+      unitTypeCode: args.unitTypeCode,
+      membershipStatus: args.membershipStatus as MembershipStatus | undefined,
+      hasMissingInfo: args.hasMissingInfo,
+    });
+
+    const groundedNumbers: number[] = [];
+    pushFiniteNumbers(groundedNumbers, [result.total, result.items.length]);
+
+    const itemsForLlm = result.items.map((m) => {
+      pushFiniteNumbers(groundedNumbers, [m.missingInfoCount, m.affiliatedOrgCount]);
+      const rawPhone = 'phone' in m ? m.phone : null;
+      return {
+        memberId: m.id,
+        personName: m.personName,
+        primaryOrgName: m.primaryOrgName,
+        currentTitleCode: m.currentTitleCode,
+        currentTitleName: m.currentTitleName ?? '暂无在任职务',
+        membershipStatus: m.membershipStatus,
+        membershipStatusLabel: MEMBERSHIP_STATUS_LABELS[m.membershipStatus],
+        missingInfoCount: m.missingInfoCount,
+        affiliatedOrgCount: m.affiliatedOrgCount,
+        // DEC-20: 默认掩码脱敏，不传明文手机号给云端大模型
+        phoneMasked: maybeMaskPhone(rawPhone, options.maskPhoneForLlm),
+        linkPath: `/members/${m.id}`,
+      };
+    });
+
+    const citations: AiCitationDto[] = [
+      { label: '查看会员名册', path: '/members', entityType: 'MEMBER', entityId: null },
+      ...result.items.slice(0, 8).map((m) => ({
+        label: `${m.personName}（${m.primaryOrgName}）`,
+        path: `/members/${m.id}`,
+        entityType: 'MEMBER' as const,
+        entityId: m.id,
+      })),
+    ];
+
+    const factCards: AiFactCardDto[] = [
+      {
+        title: '会员名册检索结果',
+        subtitle: args.q ? `关键词：${args.q}` : '按筛选条件实时查询',
+        metrics: [
+          { label: '匹配总数', value: `${result.total} 人` },
+          { label: '本次展示', value: `${result.items.length} 条` },
+          ...result.items.slice(0, 5).map((m) => ({
+            label: m.personName,
+            value: `${m.primaryOrgName} · ${m.currentTitleName ?? '暂无在任职务'}`,
+          })),
+        ],
+        linkPath: '/members',
+      },
+    ];
+
+    return {
+      llmPayload: {
+        total: result.total,
+        returnedCount: result.items.length,
+        items: itemsForLlm,
+      },
+      factCards,
+      citations,
+      groundedNumbers,
+      argsSummary: sanitizeSensitiveObject(args),
+    };
+  }
+
+  private async executeGetMemberProfile(
+    aiActor: ActorContext,
+    rawArgs: Record<string, unknown>,
+    options: AiToolExecutionOptions,
+  ): Promise<AiToolExecutionOutput> {
+    const parsed = GetMemberProfileArgsSchema.safeParse(rawArgs);
+    const args = parsed.success ? parsed.data : {};
+
+    let targetMemberId = args.memberId && isUuid(args.memberId) ? args.memberId : null;
+
+    if (!targetMemberId && args.keyword) {
+      const searchRes = await this.deps.membersService.listMembers(aiActor, {
+        page: 1,
+        pageSize: 5,
+        q: args.keyword,
+      });
+
+      if (searchRes.items.length === 0) {
+        return {
+          llmPayload: {
+            found: false,
+            keyword: args.keyword,
+            matches: [],
+          },
+          factCards: [
+            {
+              title: '会员档案查询结果',
+              subtitle: `关键词：${args.keyword}`,
+              metrics: [{ label: '匹配结果', value: '0 条' }],
+              linkPath: '/members',
+            },
+          ],
+          citations: [{ label: '前往会员名册', path: '/members', entityType: 'MEMBER', entityId: null }],
+          groundedNumbers: [0],
+          argsSummary: sanitizeSensitiveObject(args),
+        };
+      }
+
+      const exactMatch = searchRes.items.find(
+        (item) =>
+          item.personName === args.keyword || item.primaryOrgName === args.keyword,
+      );
+      if (searchRes.items.length === 1) {
+        targetMemberId = searchRes.items[0]!.id;
+      } else if (exactMatch) {
+        targetMemberId = exactMatch.id;
+      } else {
+        const candidates = searchRes.items.map((item) => ({
+          memberId: item.id,
+          personName: item.personName,
+          primaryOrgName: item.primaryOrgName,
+          currentTitleName: item.currentTitleName ?? '暂无在任职务',
+          linkPath: `/members/${item.id}`,
+        }));
+        return {
+          llmPayload: {
+            found: true,
+            ambiguous: true,
+            candidates,
+          },
+          factCards: [
+            {
+              title: '检索到多位相近会员',
+              subtitle: `关键词：${args.keyword}`,
+              metrics: candidates.map((c) => ({
+                label: c.personName,
+                value: `${c.primaryOrgName} · ${c.currentTitleName}`,
+              })),
+              linkPath: '/members',
+            },
+          ],
+          citations: candidates.map((c) => ({
+            label: `${c.personName}（${c.primaryOrgName}）`,
+            path: c.linkPath,
+            entityType: 'MEMBER',
+            entityId: c.memberId,
+          })),
+          groundedNumbers: [candidates.length],
+          argsSummary: sanitizeSensitiveObject(args),
+        };
+      }
+    }
+
+    if (!targetMemberId) {
+      return {
+        llmPayload: { found: false, error: '请提供有效的会员姓名、单位关键词或会员 ID' },
+        factCards: [],
+        citations: [],
+        groundedNumbers: [],
+        argsSummary: sanitizeSensitiveObject(args),
+      };
+    }
+
+    const detail = await this.deps.membersService.getMemberDetail(aiActor, targetMemberId);
+
+    // 复用 DuesService.listCommunications 拉取最近 5 条沟通记录（仅当具备 dues:comm_read 权限）
+    const recentCommunications: Array<{
+      assessmentId: string;
+      year: number;
+      commDate: string;
+      methodLabel: string;
+      contactPerson: string | null;
+      replyTypeLabel: string;
+      promisedPayDate: string | null;
+      nextFollowUpDate: string | null;
+      content: string;
+    }> = [];
+
+    if (hasPermission(aiActor, 'dues:comm_read')) {
+      const topAssessments = detail.annualDuesSummaries.slice(0, 2);
+      for (const summary of topAssessments) {
+        try {
+          const commRes = await this.deps.duesService.listCommunications(
+            aiActor,
+            summary.assessmentId,
+          );
+          for (const comm of commRes.items) {
+            recentCommunications.push({
+              assessmentId: summary.assessmentId,
+              year: summary.year,
+              commDate: comm.commDate,
+              methodLabel: COMM_METHOD_LABELS[comm.method],
+              contactPerson: maybeMaskText(comm.contactPerson, options.maskPhoneForLlm),
+              replyTypeLabel: COMM_REPLY_TYPE_LABELS[comm.replyType],
+              promisedPayDate: comm.promisedPayDate,
+              nextFollowUpDate: comm.nextFollowUpDate,
+              content: maybeMaskText(comm.content, options.maskPhoneForLlm) ?? '',
+            });
+          }
+        } catch {
+          // 忽略单条权限或不存在异常，保守不中断档案查询
+        }
+      }
+      recentCommunications.sort((a, b) => b.commDate.localeCompare(a.commDate));
+    }
+
+    const topFiveComms = recentCommunications.slice(0, 5);
+    const groundedNumbers: number[] = [];
+    const totalOrgsCount = 1 + detail.affiliatedOrganizations.length;
+
+    pushFiniteNumbers(groundedNumbers, [
+      detail.affiliatedOrganizations.length,
+      totalOrgsCount,
+      detail.missingInfoCount,
+      detail.annualDuesSummaries.length,
+      topFiveComms.length,
+      detail.timeline.length,
+    ]);
+
+    const annualDuesForLlm = detail.annualDuesSummaries.map((a) => {
+      pushFiniteNumbers(groundedNumbers, [
+        fenToYuanNumber(a.expectedAmountFen),
+        fenToYuanNumber(a.paidAmountFen),
+        fenToYuanNumber(a.unpaidAmountFen),
+        fenToYuanNumber(a.overpaidAmountFen),
+      ]);
+      return {
+        assessmentId: a.assessmentId,
+        year: a.year,
+        titleName: a.titleNameSnapshot ?? '暂无在任职务',
+        status: a.status,
+        statusLabel: DUES_STATUS_LABELS[a.status],
+        expectedAmountFen: a.expectedAmountFen,
+        expectedYuan: a.expectedAmountFen === null ? null : formatFenAsCny(a.expectedAmountFen),
+        paidAmountFen: a.paidAmountFen,
+        paidYuan: formatFenAsCny(a.paidAmountFen),
+        unpaidAmountFen: a.unpaidAmountFen,
+        unpaidYuan: formatFenAsCny(a.unpaidAmountFen),
+        overpaidAmountFen: a.overpaidAmountFen,
+        overpaidYuan: formatFenAsCny(a.overpaidAmountFen),
+        dueDate: a.dueDateSnapshot,
+        deferredDueDate: a.deferredDueDate,
+        invoiceStatusLabel: INVOICE_STATUS_LABELS[a.invoiceStatus],
+        certificateStatusLabel: CERTIFICATE_STATUS_LABELS[a.certificateStatus],
+        linkPath: `/dues/assessments/${a.assessmentId}`,
+      };
+    });
+
+    const rawPhone = 'phone' in detail ? detail.phone : null;
+    const primaryContacts = detail.primaryOrganization.contacts.map((c) => ({
+      personName: c.personName,
+      relationRole: c.relationRole,
+      isPrimaryContact: c.isPrimaryContact,
+      phoneMasked: maybeMaskPhone('phone' in c ? c.phone : null, options.maskPhoneForLlm),
+    }));
+
+    const affiliatedOrgsForLlm = detail.affiliatedOrganizations.map((org) => ({
+      organizationId: org.organizationId,
+      name: org.name,
+      unitTypeLabel: org.unitTypeLabel,
+      industryLabel: org.industryLabel ?? org.rawIndustryText,
+      contacts: org.contacts.map((c) => ({
+        personName: c.personName,
+        relationRole: c.relationRole,
+        phoneMasked: maybeMaskPhone('phone' in c ? c.phone : null, options.maskPhoneForLlm),
+      })),
+    }));
+
+    const llmPayload = {
+      found: true,
+      memberId: detail.id,
+      personName: detail.personName,
+      membershipStatus: detail.membershipStatus,
+      membershipStatusLabel: MEMBERSHIP_STATUS_LABELS[detail.membershipStatus],
+      currentTitleCode: detail.currentTitleCode,
+      currentTitleName: detail.currentTitleName ?? '暂无在任职务',
+      archiveNo: detail.archiveNo,
+      joinedAt: detail.joinedAt,
+      missingInfoCount: detail.missingInfoCount,
+      // DEC-20: 脱敏手机号与备注
+      phoneMasked: maybeMaskPhone(rawPhone, options.maskPhoneForLlm),
+      remark: maybeMaskText(detail.remark, options.maskPhoneForLlm),
+      primaryOrgName: detail.primaryOrganization.name,
+      primaryOrganization: {
+        organizationId: detail.primaryOrganization.organizationId,
+        name: detail.primaryOrganization.name,
+        unitTypeLabel: detail.primaryOrganization.unitTypeLabel,
+        industryLabel:
+          detail.primaryOrganization.industryLabel ?? detail.primaryOrganization.rawIndustryText,
+        contacts: primaryContacts,
+      },
+      affiliatedOrganizations: affiliatedOrgsForLlm,
+      qualifications: detail.qualifications.map((q) => ({
+        typeLabel: QUALIFICATION_TYPE_LABELS[q.qualificationType],
+        resultLabel: QUALIFICATION_RESULT_LABELS[q.result],
+      })),
+      annualDues: annualDuesForLlm,
+      recentCommunications: topFiveComms,
+      recentTimeline: detail.timeline.slice(0, 5).map((t) => ({
+        occurredAt: t.occurredAt,
+        eventType: t.eventType,
+        summary: maybeMaskText(t.summary, options.maskPhoneForLlm),
+      })),
+      linkPath: `/members/${detail.id}`,
+    };
+
+    const factCards: AiFactCardDto[] = [
+      {
+        title: `${detail.personName} · 会员档案`,
+        subtitle: detail.primaryOrganization.name,
+        metrics: [
+          { label: '会籍状态', value: MEMBERSHIP_STATUS_LABELS[detail.membershipStatus] },
+          { label: '当前职务', value: detail.currentTitleName ?? '暂无在任职务' },
+          {
+            label: '关联单位',
+            value:
+              detail.affiliatedOrganizations.length > 0
+                ? `${detail.affiliatedOrganizations.length} 家（${detail.affiliatedOrganizations.map((o) => o.name).join('、')}）`
+                : '0 家',
+          },
+          { label: '信息待补', value: `${detail.missingInfoCount} 项` },
+        ],
+        linkPath: `/members/${detail.id}`,
+      },
+    ];
+
+    for (const a of annualDuesForLlm.slice(0, 3)) {
+      factCards.push({
+        title: `${a.year} 年度会费 · ${a.statusLabel}`,
+        subtitle: `${detail.personName}（${detail.primaryOrganization.name}）`,
+        metrics: [
+          { label: '应缴金额', value: a.expectedYuan ?? '待定' },
+          { label: '已收金额', value: a.paidYuan },
+          { label: '未收金额', value: a.unpaidYuan },
+          { label: '截止日期', value: a.deferredDueDate ?? a.dueDate },
+        ],
+        linkPath: a.linkPath,
+      });
+    }
+
+    const citations: AiCitationDto[] = [
+      {
+        label: `会员档案：${detail.personName}`,
+        path: `/members/${detail.id}`,
+        entityType: 'MEMBER',
+        entityId: detail.id,
+      },
+      ...annualDuesForLlm.slice(0, 5).map((a) => ({
+        label: `${a.year} 年度会费详情（${a.statusLabel}）`,
+        path: a.linkPath,
+        entityType: 'DUES_ASSESSMENT' as const,
+        entityId: a.assessmentId,
+      })),
+    ];
+
+    return {
+      llmPayload,
+      factCards,
+      citations,
+      groundedNumbers,
+      argsSummary: sanitizeSensitiveObject(args),
+    };
+  }
+
+  private async executeQueryDuesAssessments(
+    aiActor: ActorContext,
+    rawArgs: Record<string, unknown>,
+    options: AiToolExecutionOptions,
+  ): Promise<AiToolExecutionOutput> {
+    const parsed = QueryDuesAssessmentsArgsSchema.safeParse(rawArgs);
+    const args = parsed.success ? parsed.data : {};
+    const targetYear = args.year ?? Number(getShanghaiTodayDate().slice(0, 4));
+    const limit = args.limit ?? 30;
+
+    const result = await this.deps.duesService.listAssessments(aiActor, {
+      page: 1,
+      pageSize: limit,
+      year: targetYear,
+      status: args.status as DuesStatus | undefined,
+      titleCode: args.titleCode as StandardTitleCode | 'NONE' | undefined,
+      q: args.q,
+    });
+
+    const groundedNumbers: number[] = [];
+    pushFiniteNumbers(groundedNumbers, [result.total, result.items.length]);
+
+    let pageExpectedFen = 0;
+    let pagePaidFen = 0;
+    let pageUnpaidFen = 0;
+
+    const itemsForLlm = result.items.map((item) => {
+      if (item.expectedAmountFen !== null && !item.isPendingVerify) {
+        pageExpectedFen += item.expectedAmountFen;
+      }
+      pagePaidFen += item.paidAmountFen;
+      pageUnpaidFen += item.unpaidAmountFen;
+
+      pushFiniteNumbers(groundedNumbers, [
+        fenToYuanNumber(item.expectedAmountFen),
+        fenToYuanNumber(item.paidAmountFen),
+        fenToYuanNumber(item.unpaidAmountFen),
+        fenToYuanNumber(item.overpaidAmountFen),
+      ]);
+
+      const memberName = 'memberName' in item ? item.memberName : undefined;
+      return {
+        assessmentId: item.id,
+        year: item.year,
+        memberName: maybeMaskText(memberName, options.maskPhoneForLlm) ?? undefined,
+        primaryOrgName: item.primaryOrgNameSnapshot,
+        titleName: item.titleNameSnapshot ?? '暂无在任职务',
+        status: item.status,
+        statusLabel: DUES_STATUS_LABELS[item.status],
+        expectedYuan:
+          item.expectedAmountFen === null ? '待定' : formatFenAsCny(item.expectedAmountFen),
+        paidYuan: formatFenAsCny(item.paidAmountFen),
+        unpaidYuan: formatFenAsCny(item.unpaidAmountFen),
+        overpaidYuan: formatFenAsCny(item.overpaidAmountFen),
+        dueDate: item.dueDateSnapshot,
+        deferredDueDate: item.deferredDueDate,
+        invoiceStatusLabel: INVOICE_STATUS_LABELS[item.invoiceStatus],
+        certificateStatusLabel: CERTIFICATE_STATUS_LABELS[item.certificateStatus],
+        linkPath: `/dues/assessments/${item.id}`,
+      };
+    });
+
+    pushFiniteNumbers(groundedNumbers, [
+      fenToYuanNumber(pageExpectedFen),
+      fenToYuanNumber(pagePaidFen),
+      fenToYuanNumber(pageUnpaidFen),
+    ]);
+
+    const statusPart = args.status ? ` · ${DUES_STATUS_LABELS[args.status]}` : '';
+    const factCards: AiFactCardDto[] = [
+      {
+        title: `${targetYear} 年度会费应缴筛选结果${statusPart}`,
+        subtitle: `命中 ${result.total} 条，展示前 ${result.items.length} 条`,
+        metrics: [
+          { label: '命中条数', value: `${result.total} 条` },
+          { label: '本页未收合计', value: formatFenAsCny(pageUnpaidFen) },
+          ...itemsForLlm.slice(0, 5).map((i) => ({
+            label: i.memberName ? `${i.memberName}（${i.primaryOrgName}）` : i.primaryOrgName,
+            value: `${i.statusLabel} · 未收 ${i.unpaidYuan}`,
+          })),
+        ],
+        linkPath: `/dues?year=${targetYear}`,
+      },
+    ];
+
+    const citations: AiCitationDto[] = [
+      {
+        label: `前往 ${targetYear} 年会费台账`,
+        path: `/dues?year=${targetYear}`,
+        entityType: 'DUES_ASSESSMENT',
+        entityId: null,
+      },
+      ...itemsForLlm.slice(0, 8).map((i) => ({
+        label: `${i.memberName ?? i.primaryOrgName}（${i.year} · ${i.statusLabel}）`,
+        path: i.linkPath,
+        entityType: 'DUES_ASSESSMENT' as const,
+        entityId: i.assessmentId,
+      })),
+    ];
+
+    return {
+      llmPayload: {
+        year: targetYear,
+        total: result.total,
+        returnedCount: result.items.length,
+        items: itemsForLlm,
+      },
+      factCards,
+      citations,
+      groundedNumbers,
+      argsSummary: sanitizeSensitiveObject({ ...args, year: targetYear }),
+    };
+  }
+
+  private async executeGetAnnualStats(
+    aiActor: ActorContext,
+    rawArgs: Record<string, unknown>,
+  ): Promise<AiToolExecutionOutput> {
+    const parsed = GetAnnualStatsArgsSchema.safeParse(rawArgs);
+    const args = parsed.success ? parsed.data : {};
+    const targetYear = args.year ?? Number(getShanghaiTodayDate().slice(0, 4));
+
+    const overview = await this.deps.statsService.getOverview(aiActor, { year: targetYear });
+    const d = overview.duesSummary;
+    const tr = overview.titleRatio;
+    const ms = overview.memberStructure;
+
+    const groundedNumbers: number[] = [];
+    const rateNumeric =
+      d.collectionRateBasisPoints !== null ? d.collectionRateBasisPoints / 100 : null;
+
+    pushFiniteNumbers(groundedNumbers, [
+      fenToYuanNumber(d.receivableFen),
+      fenToYuanNumber(d.appliedPaidFen),
+      fenToYuanNumber(d.unpaidFen),
+      fenToYuanNumber(d.overdueFen),
+      fenToYuanNumber(d.overpaidFen),
+      fenToYuanNumber(d.pendingVerifyPaidFen),
+      fenToYuanNumber(d.totalPaidFen),
+      rateNumeric,
+      d.totalRecords,
+      d.countableRecords,
+      d.pendingVerifyCount,
+      d.tbdCount,
+      d.statusCounts.PAID,
+      d.statusCounts.UNPAID,
+      d.statusCounts.OVERDUE,
+      d.statusCounts.DEFERRED,
+      d.statusCounts.OVERPAID,
+      d.statusCounts.EXEMPT,
+      d.statusCounts.TBD,
+      d.statusCounts.PENDING_VERIFY,
+      ms.totalNormalMembers,
+      ms.missingUnitTypeCount,
+      ms.missingIndustryCount,
+      tr.ratioDivisor,
+      tr.viceLayerCount,
+      tr.viceLayerLimit,
+      tr.councilLayerCount,
+      tr.councilLayerLimit,
+    ]);
+
+    for (const item of [...ms.byTitle, ...ms.byUnitType, ...ms.byIndustry]) {
+      pushFiniteNumbers(groundedNumbers, [item.count]);
+    }
+    for (const g of d.byTitle) {
+      pushFiniteNumbers(groundedNumbers, [
+        g.summary.totalRecords,
+        g.summary.countableRecords,
+        fenToYuanNumber(g.summary.receivableFen),
+        fenToYuanNumber(g.summary.appliedPaidFen),
+        fenToYuanNumber(g.summary.unpaidFen),
+        fenToYuanNumber(g.summary.overdueFen),
+        fenToYuanNumber(g.summary.overpaidFen),
+        fenToYuanNumber(g.summary.totalPaidFen),
+        g.summary.collectionRateBasisPoints !== null
+          ? g.summary.collectionRateBasisPoints / 100
+          : null,
+      ]);
+    }
+
+    const statsPath = `/stats?year=${overview.year}`;
+
+    const llmPayload = {
+      year: overview.year,
+      today: overview.today,
+      totalNormalMembers: ms.totalNormalMembers,
+      duesSummary: {
+        receivableYuan: formatFenAsCny(d.receivableFen),
+        appliedPaidYuan: formatFenAsCny(d.appliedPaidFen),
+        unpaidYuan: formatFenAsCny(d.unpaidFen),
+        overdueUnpaidYuan: formatFenAsCny(d.overdueFen),
+        overpaidYuan: formatFenAsCny(d.overpaidFen),
+        pendingVerifyPaidYuan: formatFenAsCny(d.pendingVerifyPaidFen),
+        totalActualPaidYuan: formatFenAsCny(d.totalPaidFen),
+        collectionRatePercent: d.collectionRateDisplay,
+        statusCounts: d.statusCounts,
+      },
+      titleRatio: {
+        ratioDivisor: tr.ratioDivisor,
+        totalNormalMembers: tr.totalNormalMembers,
+        viceLayerCount: tr.viceLayerCount,
+        viceLayerLimit: tr.viceLayerLimit,
+        viceLayerExceeded: tr.viceLayerExceeded,
+        councilLayerCount: tr.councilLayerCount,
+        councilLayerLimit: tr.councilLayerLimit,
+        councilLayerExceeded: tr.councilLayerExceeded,
+      },
+      linkPath: statsPath,
+    };
+
+    const factCards: AiFactCardDto[] = [
+      {
+        title: `${overview.year} 年度会费收缴统计`,
+        subtitle: `统计口径截至 ${overview.today}（北京时间）`,
+        metrics: [
+          { label: '应收总额', value: formatFenAsCny(d.receivableFen) },
+          { label: '冲抵实收', value: formatFenAsCny(d.appliedPaidFen) },
+          { label: '未收总额', value: formatFenAsCny(d.unpaidFen) },
+          { label: '逾期未收', value: formatFenAsCny(d.overdueFen) },
+          { label: '总实收（含超额/待核实）', value: formatFenAsCny(d.totalPaidFen) },
+          { label: '收缴率', value: d.collectionRateDisplay },
+        ],
+        linkPath: statsPath,
+      },
+      {
+        title: `正常会员规模与职务 1/${tr.ratioDivisor} 比例`,
+        subtitle: '仅作治理提示，不拦截任何业务保存',
+        metrics: [
+          { label: '正常会员总数', value: `${ms.totalNormalMembers} 人` },
+          {
+            label: '理事层 / 上限',
+            value: `${tr.councilLayerCount} 人 / ${tr.councilLayerLimit} 人${tr.councilLayerExceeded ? '（已超限）' : ''}`,
+          },
+          {
+            label: '副会长层 / 上限',
+            value: `${tr.viceLayerCount} 人 / ${tr.viceLayerLimit} 人${tr.viceLayerExceeded ? '（已超限）' : ''}`,
+          },
+        ],
+        linkPath: statsPath,
+      },
+    ];
+
+    const citations: AiCitationDto[] = [
+      {
+        label: `查看 ${overview.year} 年统计概览页`,
+        path: statsPath,
+        entityType: 'STATS',
+        entityId: String(overview.year),
+      },
+    ];
+
+    return {
+      llmPayload,
+      factCards,
+      citations,
+      groundedNumbers,
+      argsSummary: { year: overview.year },
+    };
+  }
+
+  private async executeGetWorkbenchReminders(
+    aiActor: ActorContext,
+    rawArgs: Record<string, unknown>,
+    options: AiToolExecutionOptions,
+  ): Promise<AiToolExecutionOutput> {
+    const parsed = GetWorkbenchRemindersArgsSchema.safeParse(rawArgs);
+    const args = parsed.success ? parsed.data : {};
+    const yearArg = args.year ?? Number(getShanghaiTodayDate().slice(0, 4));
+
+    const wb = await this.deps.workbenchService.getReminders(aiActor, { year: yearArg });
+
+    let filteredActions = wb.actionReminders;
+    if (args.priorityLevel !== undefined) {
+      filteredActions = filteredActions.filter((r) => r.priorityLevel === args.priorityLevel);
+    }
+    if (args.promisedDateFrom && isValidIsoDate(args.promisedDateFrom)) {
+      const from = args.promisedDateFrom;
+      filteredActions = filteredActions.filter(
+        (r) =>
+          r.latestCommunication?.promisedPayDate !== null &&
+          r.latestCommunication?.promisedPayDate !== undefined &&
+          r.latestCommunication.promisedPayDate >= from,
+      );
+    }
+    if (args.promisedDateTo && isValidIsoDate(args.promisedDateTo)) {
+      const to = args.promisedDateTo;
+      filteredActions = filteredActions.filter(
+        (r) =>
+          r.latestCommunication?.promisedPayDate !== null &&
+          r.latestCommunication?.promisedPayDate !== undefined &&
+          r.latestCommunication.promisedPayDate <= to,
+      );
+    }
+
+    const groundedNumbers: number[] = [];
+    pushFiniteNumbers(groundedNumbers, [
+      wb.counts.actionTotal,
+      wb.counts.promiseOverdue,
+      wb.counts.followUpDue,
+      wb.counts.overdueUnpaid,
+      wb.counts.dueSoon,
+      wb.counts.pendingVerify,
+      wb.counts.tbdAmount,
+      wb.counts.totalItems,
+      filteredActions.length,
+    ]);
+
+    const actionsForLlm = filteredActions.slice(0, 20).map((item) => {
+      pushFiniteNumbers(groundedNumbers, [
+        fenToYuanNumber(item.expectedAmountFen),
+        fenToYuanNumber(item.paidAmountFen),
+        fenToYuanNumber(item.unpaidAmountFen),
+      ]);
+      return {
+        assessmentId: item.assessmentId,
+        memberId: item.memberId,
+        memberName: item.memberName,
+        primaryOrgName: item.primaryOrgName,
+        year: item.year,
+        priorityLevel: item.priorityLevel,
+        reasonCode: item.reasonCode,
+        reasonLabel: item.reasonLabel,
+        reminderDate: item.reminderDate,
+        unpaidYuan: formatFenAsCny(item.unpaidAmountFen),
+        latestCommunication: item.latestCommunication
+          ? {
+              commDate: item.latestCommunication.commDate,
+              replyTypeLabel: COMM_REPLY_TYPE_LABELS[item.latestCommunication.replyType],
+              promisedPayDate: item.latestCommunication.promisedPayDate,
+              nextFollowUpDate: item.latestCommunication.nextFollowUpDate,
+              content: maybeMaskText(item.latestCommunication.content, options.maskPhoneForLlm),
+            }
+          : null,
+        linkPath: `/dues/assessments/${item.assessmentId}`,
+      };
+    });
+
+    const factCards: AiFactCardDto[] = [
+      {
+        title: `理事长工作台待办提醒（${wb.selectedYear === 'all' ? '全部年度' : `${wb.selectedYear} 年度`}）`,
+        subtitle: `截至 ${wb.today}，仅统计正常会籍会员`,
+        metrics: [
+          { label: '待催缴行动', value: `${wb.counts.actionTotal} 条` },
+          { label: 'P1 承诺日已过', value: `${wb.counts.promiseOverdue} 条` },
+          { label: 'P2 跟进日到期', value: `${wb.counts.followUpDue} 条` },
+          { label: 'P3 逾期未缴', value: `${wb.counts.overdueUnpaid} 条` },
+          { label: '待核实 / 待定', value: `${wb.counts.pendingVerify} 条 / ${wb.counts.tbdAmount} 条` },
+        ],
+        linkPath: '/workbench',
+      },
+    ];
+
+    const citations: AiCitationDto[] = [
+      { label: '前往理事长工作台', path: '/workbench', entityType: 'WORKBENCH', entityId: null },
+      ...actionsForLlm.slice(0, 8).map((item) => ({
+        label: `P${item.priorityLevel} ${item.memberName}（${item.reasonLabel}）`,
+        path: item.linkPath,
+        entityType: 'DUES_ASSESSMENT' as const,
+        entityId: item.assessmentId,
+      })),
+    ];
+
+    return {
+      llmPayload: {
+        today: wb.today,
+        selectedYear: wb.selectedYear,
+        counts: wb.counts,
+        filteredActionCount: filteredActions.length,
+        actionReminders: actionsForLlm,
+        pendingVerifyCount: wb.pendingVerifyList.length,
+        tbdAmountCount: wb.tbdAmountList.length,
+      },
+      factCards,
+      citations,
+      groundedNumbers,
+      argsSummary: sanitizeSensitiveObject({ ...args, year: yearArg }),
+    };
+  }
+}

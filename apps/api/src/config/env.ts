@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AuthCaptchaMode } from '@chamber/contracts';
+import type { AiProviderMode, AuthCaptchaMode } from '@chamber/contracts';
 
 export type TrustProxyConfig = boolean | number | string | string[];
 export type FastifyTrustProxyOption =
@@ -196,6 +196,15 @@ export interface ApiEnvConfig {
   authIpRateBurstSeconds: number;
   authIpRateBurstMax: number;
   cookieSecure: boolean;
+  // M2 AI Assistant (DEC-19)
+  aiProvider: AiProviderMode;
+  aiBaseUrl: string;
+  aiApiKey: string;
+  aiTextModel: string;
+  aiVisionBaseUrl: string;
+  aiVisionApiKey: string;
+  aiVisionModel: string;
+  aiRequestTimeoutMs: number;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number, name: string): number {
@@ -229,6 +238,32 @@ function parseCaptchaMode(raw: string | undefined, appEnv: string): AuthCaptchaM
     throw new Error(`Invalid AUTH_CAPTCHA_MODE value: "${value}"`);
   }
   return value;
+}
+
+function parseAiProviderMode(raw: string | undefined, appEnv: string): AiProviderMode {
+  const fallback: AiProviderMode = appEnv === 'production' ? 'disabled' : 'mock';
+  const trimmed = raw?.trim().toLowerCase();
+  const value = trimmed && trimmed.length > 0 ? trimmed : fallback;
+  if (value !== 'openai_compatible' && value !== 'mock' && value !== 'disabled') {
+    throw new Error(`Invalid AI_PROVIDER value: "${value}"`);
+  }
+  return value;
+}
+
+function normalizeBaseUrl(raw: string, name: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    throw new Error(`Invalid ${name} value: cannot be empty`);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Unsupported protocol');
+    }
+  } catch {
+    throw new Error(`Invalid ${name} URL: "${raw}"`);
+  }
+  return trimmed;
 }
 
 /**
@@ -266,6 +301,12 @@ export function assertValidSecurityConfig(config: ApiEnvConfig): void {
       'Security policy violation (DEC-13): AUTH_PASSWORD_MIN_CLASSES must be between 1 and 4.',
     );
   }
+  // DEC-19: APP_ENV=production 严禁使用 mock 模式，防止生产误跑离线假模型
+  if (config.appEnv === 'production' && config.aiProvider === 'mock') {
+    throw new Error(
+      'Security policy violation (DEC-19): AI_PROVIDER cannot be "mock" when APP_ENV=production. Use "openai_compatible" or "disabled".',
+    );
+  }
 }
 
 export function getApiEnv(override: Partial<ApiEnvConfig> = {}): ApiEnvConfig {
@@ -297,6 +338,32 @@ export function getApiEnv(override: Partial<ApiEnvConfig> = {}): ApiEnvConfig {
 
   const authCaptchaMode =
     override.authCaptchaMode ?? parseCaptchaMode(process.env.AUTH_CAPTCHA_MODE, appEnv);
+
+  const aiProvider =
+    override.aiProvider ?? parseAiProviderMode(process.env.AI_PROVIDER, appEnv);
+  const aiBaseUrl = normalizeBaseUrl(
+    override.aiBaseUrl ?? process.env.AI_BASE_URL ?? 'https://api.deepseek.com/v1',
+    'AI_BASE_URL',
+  );
+  const aiApiKey = (override.aiApiKey ?? process.env.AI_API_KEY ?? '').trim();
+  const aiTextModel =
+    (override.aiTextModel ?? process.env.AI_TEXT_MODEL ?? 'deepseek-flash').trim() ||
+    'deepseek-flash';
+  const rawVisionBaseUrl = (
+    override.aiVisionBaseUrl ??
+    process.env.AI_VISION_BASE_URL ??
+    ''
+  ).trim();
+  const aiVisionBaseUrl = rawVisionBaseUrl
+    ? normalizeBaseUrl(rawVisionBaseUrl, 'AI_VISION_BASE_URL')
+    : aiBaseUrl;
+  const rawVisionApiKey = (override.aiVisionApiKey ?? process.env.AI_VISION_API_KEY ?? '').trim();
+  const aiVisionApiKey = rawVisionApiKey || aiApiKey;
+  const rawVisionModel = (override.aiVisionModel ?? process.env.AI_VISION_MODEL ?? '').trim();
+  const aiVisionModel = rawVisionModel || aiTextModel;
+  const aiRequestTimeoutMs =
+    override.aiRequestTimeoutMs ??
+    parsePositiveInt(process.env.AI_REQUEST_TIMEOUT_MS, 30_000, 'AI_REQUEST_TIMEOUT_MS');
 
   const config: ApiEnvConfig = {
     appEnv,
@@ -361,6 +428,14 @@ export function getApiEnv(override: Partial<ApiEnvConfig> = {}): ApiEnvConfig {
     cookieSecure:
       override.cookieSecure ??
       (appEnv === 'production' || process.env.AUTH_COOKIE_SECURE === 'true'),
+    aiProvider,
+    aiBaseUrl,
+    aiApiKey,
+    aiTextModel,
+    aiVisionBaseUrl,
+    aiVisionApiKey,
+    aiVisionModel,
+    aiRequestTimeoutMs,
   };
 
   assertValidSecurityConfig(config);

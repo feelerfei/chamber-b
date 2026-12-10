@@ -3,6 +3,8 @@ import multipart from '@fastify/multipart';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { z, ZodError } from 'zod';
+import { createAiProvider, type AiProvider } from './ai/provider.js';
+import { AiReadOnlyToolRegistry } from './ai/tools.js';
 import {
   getApiEnv,
   resolveFastifyTrustProxy,
@@ -11,6 +13,7 @@ import {
 } from './config/env.js';
 import { createDbPool } from './db/pool.js';
 import { registerAdminUserRoutes } from './routes/admin-users.routes.js';
+import { registerAiRoutes } from './routes/ai.routes.js';
 import { registerAuditLogRoutes } from './routes/audit-logs.routes.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
 import { registerConfigRoutes } from './routes/config.routes.js';
@@ -23,6 +26,8 @@ import { AppError } from './security/errors.js';
 import { MAX_ATTACHMENT_SIZE_BYTES } from './security/file-validation.js';
 import { createSecurityMiddleware } from './security/middleware.js';
 import { AdminUsersService } from './services/admin-users.service.js';
+import { AiChatService } from './services/ai-chat.service.js';
+import { AiUsageService } from './services/ai-usage.service.js';
 import { AuditService } from './services/audit.service.js';
 import { AuthService } from './services/auth.service.js';
 import { ConfigService } from './services/config.service.js';
@@ -44,6 +49,7 @@ export interface BuildAppOptions {
   logger?: boolean;
   trustProxy?: TrustProxyConfig;
   envOverride?: Partial<ApiEnvConfig>;
+  aiProvider?: AiProvider;
 }
 
 const PUBLIC_API_ROUTES = new Set([
@@ -88,6 +94,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
                 '*.token',
                 '*.csrfSecret',
                 '*.phone',
+                '*.apiKey',
+                '*.aiApiKey',
+                '*.aiVisionApiKey',
+                '*.AI_API_KEY',
+                '*.AI_VISION_API_KEY',
+                '*.authorization',
               ],
               censor: '[REDACTED]',
             },
@@ -113,6 +125,21 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const importsService = new ImportsService(pool, auditService);
   const workbenchService = new WorkbenchService(pool);
   const statsService = new StatsService(pool);
+  const aiProvider = options.aiProvider ?? createAiProvider(env);
+  const aiUsageService = new AiUsageService(pool, auditService, aiProvider);
+  const aiToolRegistry = new AiReadOnlyToolRegistry({
+    membersService,
+    duesService,
+    statsService,
+    workbenchService,
+  });
+  const aiChatService = new AiChatService(
+    pool,
+    aiProvider,
+    aiToolRegistry,
+    aiUsageService,
+    auditService,
+  );
   const security = createSecurityMiddleware(authService, env);
 
   // 基础响应安全头
@@ -229,7 +256,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   registerAuthRoutes(app, authService, env);
   registerAdminUserRoutes(app, adminUsersService, security);
   registerAuditLogRoutes(app, auditService, security);
-  registerConfigRoutes(app, configService, security);
+  registerConfigRoutes(app, configService, aiUsageService, security);
+  registerAiRoutes(app, aiUsageService, aiChatService, security);
   registerDuesRoutes(app, duesService, duesExportService, security);
   registerMemberRoutes(app, membersService, security);
   registerImportRoutes(app, importsService, security);

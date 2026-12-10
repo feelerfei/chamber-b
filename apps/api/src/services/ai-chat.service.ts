@@ -1,0 +1,632 @@
+import {
+  API_ERROR_CODES,
+  AiChatResponseDataSchema,
+  AiConversationSummaryDtoSchema,
+  AiMessageDtoSchema,
+  type AiChatRequest,
+  type AiChatResponseData,
+  type AiCitationDto,
+  type AiCitationEntityType,
+  type AiConversationSummaryDto,
+  type AiFactCardDto,
+  type AiForbiddenIntentCategory,
+  type AiMessageDto,
+  type AiNumericCheckDto,
+  type AiToolCallRecordDto,
+  type ListAiConversationsQuery,
+  type PaginatedData,
+} from '@chamber/contracts';
+import {
+  detectForbiddenAiIntent,
+  getShanghaiTodayDate,
+  maskPhonesInText,
+  verifyAiNumericConsistency,
+} from '@chamber/domain';
+import type { Pool, PoolClient } from 'pg';
+import {
+  addTokenUsage,
+  ZERO_TOKEN_USAGE,
+  type AiChatMessage,
+  type AiProvider,
+  type AiTokenUsage,
+} from '../ai/provider.js';
+import type { AiReadOnlyToolRegistry } from '../ai/tools.js';
+import { requirePermission, type ActorContext } from '../security/actor.js';
+import { AppError, isUuid } from '../security/errors.js';
+import type { AiUsageService } from './ai-usage.service.js';
+import type { AuditService } from './audit.service.js';
+
+const MAX_TOOL_ROUNDS = 5;
+const HISTORY_CONTEXT_LIMIT = 6;
+
+interface ConversationRow {
+  id: string;
+  user_id: string;
+  title: string;
+  created_at: Date;
+  updated_at: Date;
+}
+
+interface MessageRow {
+  id: string;
+  conversation_id: string;
+  role: 'USER' | 'ASSISTANT';
+  content: string;
+  tool_calls_json: unknown;
+  fact_cards_json: unknown;
+  citations_json: unknown;
+  numeric_check_json: unknown;
+  is_blocked_intent: boolean;
+  created_at: Date;
+}
+
+interface ForbiddenIntentGuide {
+  actionLabel: string;
+  pageLabel: string;
+  entityType: AiCitationEntityType;
+}
+
+const FORBIDDEN_INTENT_GUIDES: Readonly<Record<AiForbiddenIntentCategory, ForbiddenIntentGuide>> = {
+  RECORD_PAYMENT: {
+    actionLabel: '登记收款入账',
+    pageLabel: '前往会费台账登记收款',
+    entityType: 'DUES_ASSESSMENT',
+  },
+  VOID_PAYMENT: {
+    actionLabel: '作废收款记录',
+    pageLabel: '前往会费台账作废收款',
+    entityType: 'DUES_ASSESSMENT',
+  },
+  ADJUST_DUES_AMOUNT: {
+    actionLabel: '调整会费应缴金额',
+    pageLabel: '前往会费台账调整应缴',
+    entityType: 'DUES_ASSESSMENT',
+  },
+  MODIFY_DUES_RULE: {
+    actionLabel: '修改年度会费标准或系统规则',
+    pageLabel: '前往规则配置页面',
+    entityType: 'CONFIG',
+  },
+  CHANGE_MEMBERSHIP_STATUS: {
+    actionLabel: '变更会员会籍状态（退会/除名）',
+    pageLabel: '前往会员名册办理变更',
+    entityType: 'MEMBER',
+  },
+  MANAGE_USERS_OR_ROLES: {
+    actionLabel: '新建、停用或调整系统账号权限',
+    pageLabel: '前往账号与权限管理',
+    entityType: 'ADMIN_USERS',
+  },
+  DELETE_RECORDS: {
+    actionLabel: '删除档案或业务记录',
+    pageLabel: '前往正式管理页面核对',
+    entityType: 'MEMBER',
+  },
+  BULK_EXPORT: {
+    actionLabel: '批量导出 Excel 台账',
+    pageLabel: '前往会费台账页手动导出',
+    entityType: 'DUES_ASSESSMENT',
+  },
+};
+
+function mapConversationRow(row: ConversationRow): AiConversationSummaryDto {
+  return AiConversationSummaryDtoSchema.parse({
+    id: row.id,
+    title: row.title,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+  });
+}
+
+function mapMessageRow(row: MessageRow): AiMessageDto {
+  return AiMessageDtoSchema.parse({
+    id: row.id,
+    conversationId: row.conversation_id,
+    role: row.role,
+    content: row.content,
+    toolCalls: Array.isArray(row.tool_calls_json) ? row.tool_calls_json : null,
+    factCards: Array.isArray(row.fact_cards_json) ? row.fact_cards_json : null,
+    citations: Array.isArray(row.citations_json) ? row.citations_json : null,
+    numericCheck:
+      row.numeric_check_json && typeof row.numeric_check_json === 'object'
+        ? row.numeric_check_json
+        : null,
+    isBlockedIntent: row.is_blocked_intent,
+    createdAt: row.created_at.toISOString(),
+  });
+}
+
+function buildConversationTitle(message: string): string {
+  const safe = maskPhonesInText(message.replace(/\s+/g, ' ').trim());
+  if (safe.length === 0) {
+    return '新对话';
+  }
+  return safe.length > 48 ? `${safe.slice(0, 48)}...` : safe;
+}
+
+function dedupeCitations(citations: readonly AiCitationDto[]): AiCitationDto[] {
+  const seen = new Set<string>();
+  const out: AiCitationDto[] = [];
+  for (const c of citations) {
+    const key = `${c.entityType}:${c.path}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(c);
+    }
+  }
+  return out;
+}
+
+function buildSystemPrompt(today: string): string {
+  return [
+    `你是“天津市宁夏商会会员管理与服务系统”的内部只读 AI 助手。当前北京时间日期为 ${today}。`,
+    '严格工作纪律：',
+    '1. 你仅可执行只读查询，绝不可承诺、假装或尝试执行登记收款、作废、改应缴、改标准、改会籍状态、管账号、删除或导出等写操作；',
+    '2. 凡涉及会员档案、会费金额、统计汇总或工作台提醒的查询，必须先调用提供的只读工具获取系统实时数据，再基于工具返回结果用简洁准确的中文作答；',
+    '3. 严禁编造、猜测或自行推算工具返回数据中不存在的任何金额、人数、条数或百分比；',
+    '4. 保持回答客观清晰，方便理事长与秘书长快速核对并跳转原始记录。',
+  ].join('\n');
+}
+
+export class AiChatService {
+  constructor(
+    private readonly pool: Pool,
+    private readonly provider: AiProvider,
+    private readonly toolRegistry: AiReadOnlyToolRegistry,
+    private readonly aiUsageService: AiUsageService,
+    private readonly auditService: AuditService,
+  ) {}
+
+  async listConversations(
+    actor: ActorContext,
+    query: ListAiConversationsQuery,
+  ): Promise<PaginatedData<AiConversationSummaryDto>> {
+    requirePermission(actor, 'ai:use');
+
+    const offset = (query.page - 1) * query.pageSize;
+    const [countRes, listRes] = await Promise.all([
+      this.pool.query<{ total: string }>(
+        `SELECT COUNT(*)::text AS total
+         FROM ai_conversations
+         WHERE user_id = $1`,
+        [actor.userId],
+      ),
+      this.pool.query<ConversationRow>(
+        `SELECT id, user_id, title, created_at, updated_at
+         FROM ai_conversations
+         WHERE user_id = $1
+         ORDER BY updated_at DESC, id DESC
+         LIMIT $2 OFFSET $3`,
+        [actor.userId, query.pageSize, offset],
+      ),
+    ]);
+
+    return {
+      items: listRes.rows.map(mapConversationRow),
+      total: Number(countRes.rows[0]?.total ?? '0'),
+      page: query.page,
+      pageSize: query.pageSize,
+    };
+  }
+
+  async getConversationMessages(
+    actor: ActorContext,
+    conversationId: string,
+  ): Promise<{ conversation: AiConversationSummaryDto; items: AiMessageDto[] }> {
+    requirePermission(actor, 'ai:use');
+
+    if (!isUuid(conversationId)) {
+      throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的 AI 对话会话');
+    }
+
+    const convRes = await this.pool.query<ConversationRow>(
+      `SELECT id, user_id, title, created_at, updated_at
+       FROM ai_conversations
+       WHERE id = $1 AND user_id = $2`,
+      [conversationId, actor.userId],
+    );
+    const convRow = convRes.rows[0];
+    if (!convRow) {
+      throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的 AI 对话会话');
+    }
+
+    const msgRes = await this.pool.query<MessageRow>(
+      `SELECT
+         id, conversation_id, role, content,
+         tool_calls_json, fact_cards_json, citations_json,
+         numeric_check_json, is_blocked_intent, created_at
+       FROM ai_messages
+       WHERE conversation_id = $1
+       ORDER BY created_at ASC, CASE WHEN role = 'USER' THEN 0 ELSE 1 END ASC, id ASC`,
+      [conversationId],
+    );
+
+    return {
+      conversation: mapConversationRow(convRow),
+      items: msgRes.rows.map(mapMessageRow),
+    };
+  }
+
+  private async upsertConversationAndMessages(
+    client: PoolClient,
+    params: {
+      actor: ActorContext;
+      existingConversationId: string | null;
+      userMessageText: string;
+      assistantContent: string;
+      toolCalls: AiToolCallRecordDto[];
+      factCards: AiFactCardDto[];
+      citations: AiCitationDto[];
+      numericCheck: AiNumericCheckDto;
+      isBlockedIntent: boolean;
+    },
+  ): Promise<{
+    conversation: AiConversationSummaryDto;
+    userMessage: AiMessageDto;
+    assistantMessage: AiMessageDto;
+  }> {
+    let convRow: ConversationRow;
+    if (params.existingConversationId) {
+      const updated = await client.query<ConversationRow>(
+        `UPDATE ai_conversations
+         SET updated_at = now()
+         WHERE id = $1 AND user_id = $2
+         RETURNING id, user_id, title, created_at, updated_at`,
+        [params.existingConversationId, params.actor.userId],
+      );
+      if (!updated.rows[0]) {
+        throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的 AI 对话会话');
+      }
+      convRow = updated.rows[0];
+    } else {
+      const created = await client.query<ConversationRow>(
+        `INSERT INTO ai_conversations (user_id, title)
+         VALUES ($1, $2)
+         RETURNING id, user_id, title, created_at, updated_at`,
+        [params.actor.userId, buildConversationTitle(params.userMessageText)],
+      );
+      convRow = created.rows[0]!;
+    }
+
+    const userMsgRes = await client.query<MessageRow>(
+      `INSERT INTO ai_messages (conversation_id, role, content, is_blocked_intent, created_at)
+       VALUES ($1, 'USER', $2, FALSE, clock_timestamp())
+       RETURNING id, conversation_id, role, content, tool_calls_json, fact_cards_json,
+                 citations_json, numeric_check_json, is_blocked_intent, created_at`,
+      [convRow.id, params.userMessageText],
+    );
+
+    const assistantMsgRes = await client.query<MessageRow>(
+      `INSERT INTO ai_messages (
+         conversation_id, role, content,
+         tool_calls_json, fact_cards_json, citations_json,
+         numeric_check_json, is_blocked_intent, created_at
+       ) VALUES ($1, 'ASSISTANT', $2, $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb, $7, clock_timestamp() + INTERVAL '1 millisecond')
+       RETURNING id, conversation_id, role, content, tool_calls_json, fact_cards_json,
+                 citations_json, numeric_check_json, is_blocked_intent, created_at`,
+      [
+        convRow.id,
+        params.assistantContent,
+        JSON.stringify(params.toolCalls),
+        JSON.stringify(params.factCards),
+        JSON.stringify(params.citations),
+        JSON.stringify(params.numericCheck),
+        params.isBlockedIntent,
+      ],
+    );
+
+    return {
+      conversation: mapConversationRow(convRow),
+      userMessage: mapMessageRow(userMsgRes.rows[0]!),
+      assistantMessage: mapMessageRow(assistantMsgRes.rows[0]!),
+    };
+  }
+
+  /**
+   * POST /api/v1/ai/chat — 只读自然语言查询主编排（Spec 05 §三 F8）
+   */
+  async chat(actor: ActorContext, input: AiChatRequest): Promise<AiChatResponseData> {
+    requirePermission(actor, 'ai:use');
+
+    // 1. 校验会话归属（绝不跨用户泄露或写入他人会话）
+    let existingConversationId: string | null = null;
+    let recentHistoryRows: Array<{ role: 'USER' | 'ASSISTANT'; content: string }> = [];
+
+    if (input.conversationId) {
+      if (!isUuid(input.conversationId)) {
+        throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的 AI 对话会话');
+      }
+      const ownerRes = await this.pool.query<{ id: string }>(
+        `SELECT id FROM ai_conversations WHERE id = $1 AND user_id = $2`,
+        [input.conversationId, actor.userId],
+      );
+      if (!ownerRes.rows[0]) {
+        throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的 AI 对话会话');
+      }
+      existingConversationId = ownerRes.rows[0].id;
+
+      const histRes = await this.pool.query<{ role: 'USER' | 'ASSISTANT'; content: string }>(
+        `SELECT role, content
+         FROM (
+           SELECT role, content, created_at, id
+           FROM ai_messages
+           WHERE conversation_id = $1
+           ORDER BY created_at DESC, id DESC
+           LIMIT $2
+         ) recent
+         ORDER BY created_at ASC, id ASC`,
+        [existingConversationId, HISTORY_CONTEXT_LIMIT],
+      );
+      recentHistoryRows = histRes.rows;
+    }
+
+    // 2. 护栏 1：高危写意图前置拦截（不调用模型、不消耗每日配额）
+    const intentCheck = detectForbiddenAiIntent(input.message);
+    if (intentCheck.blocked && intentCheck.category && intentCheck.redirectPath) {
+      const guide = FORBIDDEN_INTENT_GUIDES[intentCheck.category];
+      const refusalContent = `依据系统安全规范，AI 助手严格仅限只读查询与草稿整理，不支持直接「${guide.actionLabel}」。请前往对应正式管理页面核对后手工完成操作。`;
+      const citations: AiCitationDto[] = [
+        {
+          label: guide.pageLabel,
+          path: intentCheck.redirectPath,
+          entityType: guide.entityType,
+          entityId: null,
+        },
+      ];
+      const numericCheck: AiNumericCheckDto = { passed: true, ungroundedValues: [] };
+
+      const client = await this.pool.connect();
+      try {
+        await client.query('BEGIN');
+        const persisted = await this.upsertConversationAndMessages(client, {
+          actor,
+          existingConversationId,
+          userMessageText: input.message,
+          assistantContent: refusalContent,
+          toolCalls: [],
+          factCards: [],
+          citations,
+          numericCheck,
+          isBlockedIntent: true,
+        });
+
+        await this.aiUsageService.recordUsage(
+          {
+            actor,
+            operationType: 'CHAT_QUERY',
+            provider: this.provider.mode,
+            model: this.provider.textModel,
+            usage: ZERO_TOKEN_USAGE,
+            latencyMs: 0,
+            status: 'BLOCKED_INTENT',
+            errorCode: intentCheck.category,
+          },
+          client,
+        );
+
+        await this.auditService.write(client, {
+          actorUserId: actor.userId,
+          actorUsername: actor.username,
+          actorRole: actor.roleCode,
+          action: 'AI_FORBIDDEN_INTENT_BLOCKED',
+          targetType: 'AI_ASSISTANT',
+          targetId: persisted.conversation.id,
+          targetLabel: `拦截高危写意图：${guide.actionLabel}`,
+          after: {
+            conversationId: persisted.conversation.id,
+            category: intentCheck.category,
+            redirectPath: intentCheck.redirectPath,
+            promptSummary: maskPhonesInText(input.message.slice(0, 200)),
+          },
+          requestId: actor.requestId,
+          ipAddress: actor.ipAddress,
+          userAgent: actor.userAgent,
+        });
+
+        await client.query('COMMIT');
+        return AiChatResponseDataSchema.parse({
+          conversation: persisted.conversation,
+          userMessage: persisted.userMessage,
+          assistantMessage: persisted.assistantMessage,
+          factCards: [],
+          citations,
+          numericCheck,
+          blockedIntent: {
+            category: intentCheck.category,
+            redirectPath: intentCheck.redirectPath,
+          },
+        });
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    }
+
+    // 3. 检查 AI 已配置 & 每日费用/次数双熔断（DEC-21）
+    if (this.provider.mode === 'disabled' || !this.provider.configured) {
+      throw new AppError(
+        503,
+        API_ERROR_CODES.AI_NOT_CONFIGURED,
+        'AI 助手当前未启用或未配置模型密钥，请继续使用正式管理页面',
+      );
+    }
+
+    const { configs } = await this.aiUsageService.assertBudgetAllowed(
+      actor,
+      'CHAT_QUERY',
+      this.provider,
+    );
+
+    // 4. 多轮只读工具调用编排（DEC-20 脱敏出库，最多 5 轮防死循环）
+    const today = getShanghaiTodayDate();
+    const maskForLlm = configs.maskPhoneForLlm;
+    const sanitizeForLlm = (text: string) => (maskForLlm ? maskPhonesInText(text) : text);
+
+    const llmMessages: AiChatMessage[] = [
+      { role: 'system', content: buildSystemPrompt(today) },
+      ...recentHistoryRows.map((h) => ({
+        role: (h.role === 'USER' ? 'user' : 'assistant') as 'user' | 'assistant',
+        content: sanitizeForLlm(h.content),
+      })),
+      { role: 'user', content: sanitizeForLlm(input.message) },
+    ];
+
+    const toolDefinitions = this.toolRegistry.getToolDefinitions();
+    const toolCallRecords: AiToolCallRecordDto[] = [];
+    const factCards: AiFactCardDto[] = [];
+    const rawCitations: AiCitationDto[] = [];
+    const groundedNumbers: number[] = [];
+
+    let totalUsage: AiTokenUsage = { ...ZERO_TOKEN_USAGE };
+    let usedModel = this.provider.textModel;
+    let rawAnswerText = '';
+    const startedAt = Date.now();
+
+    try {
+      for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+        const turnResult = await this.provider.chatWithTools({
+          messages: llmMessages,
+          tools: toolDefinitions,
+        });
+
+        totalUsage = addTokenUsage(totalUsage, turnResult.usage);
+        usedModel = turnResult.model || usedModel;
+
+        if (turnResult.toolCalls.length === 0) {
+          rawAnswerText =
+            turnResult.content?.trim() ||
+            '已为您完成查询，请查看下方系统实算事实卡片与原记录链接。';
+          break;
+        }
+
+        llmMessages.push({
+          role: 'assistant',
+          content: turnResult.content,
+          toolCalls: turnResult.toolCalls,
+        });
+
+        for (const tc of turnResult.toolCalls) {
+          const execOutput = await this.toolRegistry.execute(tc.name, tc.argumentsJson, actor, {
+            maskPhoneForLlm: maskForLlm,
+          });
+          toolCallRecords.push({
+            toolName: tc.name,
+            argsSummary: execOutput.argsSummary,
+          });
+          factCards.push(...execOutput.factCards);
+          rawCitations.push(...execOutput.citations);
+          groundedNumbers.push(...execOutput.groundedNumbers);
+
+          llmMessages.push({
+            role: 'tool',
+            toolCallId: tc.id,
+            name: tc.name,
+            content: JSON.stringify(execOutput.llmPayload),
+          });
+        }
+      }
+    } catch (err) {
+      const latencyMs = Date.now() - startedAt;
+      const errorCode = err instanceof AppError ? err.code : API_ERROR_CODES.AI_PROVIDER_ERROR;
+      await this.aiUsageService.recordUsage({
+        actor,
+        operationType: 'CHAT_QUERY',
+        provider: this.provider.mode,
+        model: usedModel,
+        usage: totalUsage,
+        latencyMs,
+        status: 'ERROR',
+        errorCode,
+      });
+      throw err;
+    }
+
+    if (!rawAnswerText) {
+      rawAnswerText = '已获取系统实算数据，请直接查看下方事实卡片与原始记录链接。';
+    }
+
+    const latencyMs = Date.now() - startedAt;
+    const citations = dedupeCitations(rawCitations);
+
+    // 5. 护栏 3：数字无幻觉一致性校核（Spec 05 §三 F8）
+    const numericCheck = verifyAiNumericConsistency(rawAnswerText, groundedNumbers);
+    const finalAnswerText = numericCheck.passed
+      ? rawAnswerText
+      : `${rawAnswerText}\n\n⚠️【数字核对提示】系统检测到回复文本存在未在实算结果中锚定的数字（${numericCheck.ungroundedValues.join('、')}），请以系统实算事实卡片及原始业务记录为准。`;
+
+    // 6. 持久化对话、用量与审计日志
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const persisted = await this.upsertConversationAndMessages(client, {
+        actor,
+        existingConversationId,
+        userMessageText: input.message,
+        assistantContent: finalAnswerText,
+        toolCalls: toolCallRecords,
+        factCards,
+        citations,
+        numericCheck,
+        isBlockedIntent: false,
+      });
+
+      const cost = await this.aiUsageService.recordUsage(
+        {
+          actor,
+          operationType: 'CHAT_QUERY',
+          provider: this.provider.mode,
+          model: usedModel,
+          usage: totalUsage,
+          latencyMs,
+          status: 'SUCCESS',
+        },
+        client,
+      );
+
+      await this.auditService.write(client, {
+        actorUserId: actor.userId,
+        actorUsername: actor.username,
+        actorRole: actor.roleCode,
+        action: 'AI_CHAT_QUERY',
+        targetType: 'AI_ASSISTANT',
+        targetId: persisted.conversation.id,
+        targetLabel: persisted.conversation.title,
+        after: {
+          conversationId: persisted.conversation.id,
+          promptSummary: maskPhonesInText(input.message.slice(0, 200)),
+          toolsCalled: toolCallRecords.map((t) => t.toolName),
+          numericCheckPassed: numericCheck.passed,
+          ungroundedValues: numericCheck.ungroundedValues,
+          provider: this.provider.mode,
+          model: usedModel,
+          promptTokens: totalUsage.promptTokens,
+          completionTokens: totalUsage.completionTokens,
+          estimatedCostFen: cost.estimatedCostFen,
+          latencyMs,
+        },
+        requestId: actor.requestId,
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+
+      await client.query('COMMIT');
+
+      return AiChatResponseDataSchema.parse({
+        conversation: persisted.conversation,
+        userMessage: persisted.userMessage,
+        assistantMessage: persisted.assistantMessage,
+        factCards,
+        citations,
+        numericCheck,
+        blockedIntent: null,
+      });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+}

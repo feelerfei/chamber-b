@@ -37,6 +37,9 @@ const SYSTEM_CONFIG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   import_allow_blank_title: 'DEC-01: Excel 导入时职务单元格完全空白是否允许导入为暂无在任职务',
   import_sensitive_header_keywords: 'Excel 名单导入时强制忽略并提醒脱敏的敏感表头关键词',
   import_header_synonyms: 'Excel 名单导入表头同义词映射配置',
+  ai_daily_budget_fen: 'DEC-21: 每日全系统 AI 调用费用熔断上限（单位：分，默认 2000 即 20.00 元）',
+  ai_daily_request_limit: 'DEC-21: 每日全系统 AI 最大调用次数熔断上限（默认 200 次）',
+  ai_mask_phone_for_llm: 'DEC-20: 只读查询工具返回给大模型的结构化载荷是否默认掩码脱敏手机号',
 };
 
 interface DictionaryItemRow {

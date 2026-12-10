@@ -437,6 +437,12 @@ export type DiscardAiDraftRequest = z.infer<typeof DiscardAiDraftRequestSchema>;
 // 4. AI 用量统计 DTO (GET /api/v1/config/ai-usage)
 // ============================================================================
 
+export const AiUsageQuerySchema = z.object({
+  days: z.coerce.number().int().min(1, '统计天数须在 1 至 90 之间').max(90, '统计天数须在 1 至 90 之间').default(30),
+});
+
+export type AiUsageQuery = z.infer<typeof AiUsageQuerySchema>;
+
 export const AiDailyUsageItemDtoSchema = z
   .object({
     usageDate: IsoDateSchema,
