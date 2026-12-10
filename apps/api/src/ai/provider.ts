@@ -863,9 +863,364 @@ function summarizeToolResults(
   return answer;
 }
 
+const MOCK_REL_DATE_ATOM =
+  '(?:\\d{4}-\\d{2}-\\d{2}|今天|今日|昨天|昨日|前天|明天|明日|后天|本周[一二三四五六日天]|这周[一二三四五六日天]|下周[一二三四五六日天]|本月底|下月底|\\d{1,2}月\\d{1,2}[日号]?)';
+
+const MOCK_ID_CARD_INDICATOR_RE =
+  /ID_CARD|id[-_]?card|居民身份证|公民身份号码|签发机关|有效期限/i;
+
+const MOCK_ORG_SUFFIX_RE =
+  /(?:有限责任公司|股份有限公司|有限公司|集团|研究院|事务所|中心|医院|学校|公司)$/;
+
+const MOCK_LEADING_VERB_RE =
+  /^(?:今天|今日|昨天|昨日|前天|明天|明日|电话|微信|面谈|当面|短信|联系了|联系|致电|打给|拜访了|拜访|走访了|走访|跟|给|和|向|找到|关于)+/;
+
+const MOCK_MEMBER_STOPWORDS_RE =
+  /^(?:今天|今日|昨天|昨日|前天|明天|明日|电话|微信|面谈|短信|会员|企业|公司|单位|对方|财务|会计|姓|一下|一个|他们)$/;
+
+function stripUtteranceWrapper(userPrompt: string): string {
+  const markerIdx = userPrompt.indexOf('口述原文：');
+  let body = markerIdx >= 0 ? userPrompt.slice(markerIdx + '口述原文：'.length) : userPrompt;
+  const refYearIdx = body.indexOf('\n指定参考年度：');
+  if (refYearIdx >= 0) {
+    body = body.slice(0, refYearIdx);
+  }
+  return body.trim();
+}
+
+function parseMockCommunicationUtterance(userPrompt: string): Record<string, unknown> {
+  const utterance = stripUtteranceWrapper(userPrompt);
+  const firstClause = utterance.split(/[，,。；;]/)[0] ?? utterance;
+
+  // 1. 提取口述显式年份（不从提示词包装文本读取）
+  const yearMatch = /(20\d{2})\s*年/.exec(utterance);
+  const year = yearMatch && yearMatch[1] ? Number(yearMatch[1]) : null;
+
+  // 2. 提取沟通日期相对词
+  let commDateExpr: string | null = null;
+  const leadingDateRe = new RegExp(`^\\s*(${MOCK_REL_DATE_ATOM})`);
+  const beforeVerbDateRe = new RegExp(
+    `(${MOCK_REL_DATE_ATOM})(?=\\s*(?:给|跟|和|向|电话|微信|面谈|当面|联系|致电|打给|拜访|走访|回访|沟通|短信))`,
+  );
+  const mLead = leadingDateRe.exec(firstClause) ?? beforeVerbDateRe.exec(firstClause);
+  if (mLead && mLead[1]) {
+    commDateExpr = mLead[1];
+  } else {
+    commDateExpr = '今天';
+  }
+
+  // 3. 提取承诺缴费日期相对词
+  let promisedPayDateExpr: string | null = null;
+  const promisedRe1 = new RegExp(
+    `(?:承诺|预计|说|计划|会在|将于|保证|确认|答应)?\\s*(${MOCK_REL_DATE_ATOM})\\s*(?:前|之前|左右|以内|内)?\\s*(?:转账|打款|汇款|缴费|付款|支付|交费|到账|结清)`,
+  );
+  const promisedRe2 = new RegExp(
+    `(?:承诺|预计)\\s*(?:缴费日?|付款日?|转账日?|汇款日?)?(?:为|在|到)?\\s*(${MOCK_REL_DATE_ATOM})`,
+  );
+  const promisedVagueRe =
+    /(?:承诺|预计|说)\s*(过阵子|下个月中旬|月底再看|择日|稍后)\s*(?:前|左右)?\s*(?:转账|打款|汇款|缴费|付款|交费)/;
+  const mp1 = promisedRe1.exec(utterance) ?? promisedRe2.exec(utterance);
+  if (mp1 && mp1[1]) {
+    promisedPayDateExpr = mp1[1];
+  } else {
+    const mpVague = promisedVagueRe.exec(utterance);
+    if (mpVague && mpVague[1]) {
+      promisedPayDateExpr = mpVague[1];
+    }
+  }
+
+  // 4. 提取下次跟进/提醒日期相对词
+  let nextFollowUpDateExpr: string | null = null;
+  const followUpRe1 = new RegExp(
+    `(?:让我|请|计划|安排|定于|准备|需要|可以)?\\s*(${MOCK_REL_DATE_ATOM})\\s*(?:前|之前|左右|再|继续)?\\s*(?:提醒|跟进|回访|联系|再问|复核|催一下|确认)`,
+  );
+  const followUpRe2 = new RegExp(`(?:下次跟进|跟进日|提醒日)(?:为|在|定在)?\\s*(${MOCK_REL_DATE_ATOM})`);
+  const followUpVagueRe =
+    /(?:让我|计划|安排)?\s*(过阵子|下个月中旬|择日|下月初)\s*(?:再)?\s*(?:提醒|跟进|回访)/;
+  // 排除句首沟通日期子句，优先在后续子句检索下次跟进日
+  const tailText = utterance.slice(firstClause.length) || utterance;
+  const mf1 = followUpRe1.exec(tailText) ?? followUpRe2.exec(utterance);
+  if (mf1 && mf1[1]) {
+    nextFollowUpDateExpr = mf1[1];
+  } else {
+    const mfVague = followUpVagueRe.exec(tailText);
+    if (mfVague && mfVague[1]) {
+      nextFollowUpDateExpr = mfVague[1];
+    }
+  }
+
+  // 5. 提取沟通方式
+  let method: 'PHONE' | 'WECHAT' | 'IN_PERSON' | 'OTHER' = 'PHONE';
+  if (/微信|群里|发消息/.test(utterance)) {
+    method = 'WECHAT';
+  } else if (/面谈|当面|拜访|走访|上门|见面|座谈/.test(utterance)) {
+    method = 'IN_PERSON';
+  } else if (/短信|邮件|函件/.test(utterance)) {
+    method = 'OTHER';
+  } else if (/电话|致电|打给|通话|拨打|回电/.test(utterance)) {
+    method = 'PHONE';
+  }
+
+  // 6. 提取答复类型
+  let replyType: 'PROMISED_PAY' | 'REQUEST_DEFER' | 'NO_REPLY' | 'REFUSED' | 'OTHER' = 'OTHER';
+  if (/拒绝|不缴|不交|明确拒|拒缴/.test(utterance)) {
+    replyType = 'REFUSED';
+  } else if (/延期|缓缴|缓交|推迟缴费|申请延/.test(utterance)) {
+    replyType = 'REQUEST_DEFER';
+  } else if (/暂未联系上|未接|没接|无人接听|失联|联系不上|没回复|未回复|关机/.test(utterance)) {
+    replyType = 'NO_REPLY';
+  } else if (
+    promisedPayDateExpr !== null ||
+    /承诺|转账|打款|汇款|安排缴|安排付|会缴|会交|准备缴|答应缴|本月缴|月底缴/.test(utterance)
+  ) {
+    replyType = 'PROMISED_PAY';
+  }
+
+  // 7. 提取单位线索与会员姓名线索
+  let orgNameHint: string | null = null;
+  let memberNameHint: string | null = null;
+
+  const sampleOrgMatch =
+    /([\u4e00-\u9fa5A-Za-z0-9]{2,30}(?:有限责任公司|股份有限公司|有限公司|集团|研究院|事务所|中心|医院|学校)（示例）)/.exec(
+      utterance,
+    );
+  if (sampleOrgMatch && sampleOrgMatch[1]) {
+    orgNameHint = sampleOrgMatch[1].replace(MOCK_LEADING_VERB_RE, '').trim() || null;
+  } else {
+    const plainOrgMatch =
+      /([\u4e00-\u9fa5A-Za-z0-9]{2,30}(?:有限责任公司|股份有限公司|有限公司|集团|研究院|事务所|中心|公司))/.exec(
+        utterance,
+      );
+    if (plainOrgMatch && plainOrgMatch[1]) {
+      orgNameHint = plainOrgMatch[1].replace(MOCK_LEADING_VERB_RE, '').trim() || null;
+    }
+  }
+
+  const samplePersonAfterVerb =
+    /(?:联系了?|致电|打给|拜访了?|走访了?|跟|给|和|向|找到)\s*([\u4e00-\u9fa5]{2,6}（示例）)/.exec(
+      utterance,
+    );
+  const samplePersonMatch = samplePersonAfterVerb ?? /([\u4e00-\u9fa5]{2,24}（示例）)/.exec(utterance);
+  if (samplePersonMatch && samplePersonMatch[1]) {
+    const cleaned = samplePersonMatch[1].replace(MOCK_LEADING_VERB_RE, '').trim();
+    const coreWithoutSample = cleaned.replace(/（示例）$/, '');
+    if (cleaned && !MOCK_ORG_SUFFIX_RE.test(coreWithoutSample)) {
+      memberNameHint = cleaned;
+    }
+  }
+
+  if (!memberNameHint) {
+    const surnameMatch = /姓([\u4e00-\u9fa5])/.exec(utterance);
+    if (surnameMatch && surnameMatch[1]) {
+      memberNameHint = surnameMatch[1];
+    } else {
+      const honorificMatch =
+        /(?:联系了?|致电|拜访|跟|给|和)\s*([\u4e00-\u9fa5])(?:总|先生|女士|会长|理事)/.exec(
+          utterance,
+        );
+      if (honorificMatch && honorificMatch[1]) {
+        memberNameHint = honorificMatch[1];
+      } else {
+        const verbPersonMatch = /(?:联系了?|致电|拜访|走访|跟|给|和)\s*([\u4e00-\u9fa5]{2,4})/.exec(
+          firstClause,
+        );
+        if (verbPersonMatch && verbPersonMatch[1]) {
+          const candidate = verbPersonMatch[1].trim();
+          if (
+            candidate &&
+            !MOCK_MEMBER_STOPWORDS_RE.test(candidate) &&
+            !MOCK_ORG_SUFFIX_RE.test(candidate)
+          ) {
+            memberNameHint = candidate;
+          }
+        }
+      }
+    }
+  }
+
+  // 8. 提取联系人
+  let contactPerson: string | null = null;
+  const contactRoleMatch = /(?:的财务|的会计|的助理|的秘书|联系人)\s*([\u4e00-\u9fa5]{2,4}(?:（示例）)?)/.exec(
+    utterance,
+  );
+  if (contactRoleMatch && contactRoleMatch[1]) {
+    contactPerson = contactRoleMatch[1].trim();
+  } else if (memberNameHint && memberNameHint.length >= 2) {
+    contactPerson = memberNameHint;
+  }
+
+  return {
+    memberNameHint,
+    orgNameHint,
+    year,
+    commDateExpr,
+    method,
+    contactPerson,
+    replyType,
+    promisedPayDateExpr,
+    nextFollowUpDateExpr,
+    content: utterance.slice(0, 500),
+  };
+}
+
+interface ExtractedImageTextChunk {
+  keyword: string;
+  text: string;
+}
+
+function extractImageEmbeddedTexts(buffer: Buffer): ExtractedImageTextChunk[] {
+  const chunks: ExtractedImageTextChunk[] = [];
+  const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  // PNG tEXt / iTXt chunks
+  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(PNG_SIG)) {
+    let offset = 8;
+    while (offset + 12 <= buffer.length) {
+      const length = buffer.readUInt32BE(offset);
+      const type = buffer.subarray(offset + 4, offset + 8).toString('ascii');
+      const dataStart = offset + 8;
+      const dataEnd = dataStart + length;
+      if (dataEnd + 4 > buffer.length) {
+        break;
+      }
+      if (type === 'tEXt') {
+        const data = buffer.subarray(dataStart, dataEnd);
+        const nulIdx = data.indexOf(0x00);
+        if (nulIdx >= 0) {
+          const keyword = data.subarray(0, nulIdx).toString('latin1');
+          const text = data.subarray(nulIdx + 1).toString('utf8');
+          chunks.push({ keyword, text });
+        }
+      } else if (type === 'iTXt') {
+        const data = buffer.subarray(dataStart, dataEnd);
+        const nul1 = data.indexOf(0x00);
+        if (nul1 >= 0 && nul1 + 3 <= data.length) {
+          const keyword = data.subarray(0, nul1).toString('latin1');
+          const compressionFlag = data[nul1 + 1]!;
+          if (compressionFlag === 0) {
+            const nul2 = data.indexOf(0x00, nul1 + 3);
+            const nul3 = nul2 >= 0 ? data.indexOf(0x00, nul2 + 1) : -1;
+            if (nul3 >= 0) {
+              const text = data.subarray(nul3 + 1).toString('utf8');
+              chunks.push({ keyword, text });
+            }
+          }
+        }
+      }
+      offset = dataEnd + 4;
+      if (type === 'IEND') {
+        break;
+      }
+    }
+    return chunks;
+  }
+
+  // JPEG COM (0xFF 0xFE) comment segments
+  if (buffer.length >= 4 && buffer[0] === 0xff && buffer[1] === 0xd8) {
+    let offset = 2;
+    while (offset + 4 <= buffer.length) {
+      if (buffer[offset] !== 0xff) {
+        break;
+      }
+      const marker = buffer[offset + 1]!;
+      if (marker === 0xd9 || marker === 0xda) {
+        break;
+      }
+      const segLen = buffer.readUInt16BE(offset + 2);
+      if (segLen < 2 || offset + 2 + segLen > buffer.length) {
+        break;
+      }
+      if (marker === 0xfe) {
+        const text = buffer.subarray(offset + 4, offset + 2 + segLen).toString('utf8');
+        chunks.push({ keyword: 'COM', text });
+      }
+      offset += 2 + segLen;
+    }
+  }
+
+  return chunks;
+}
+
+function parseMockImageExtraction(
+  imageBase64: string,
+  userPrompt: string,
+): Record<string, unknown> {
+  const buffer = Buffer.from(imageBase64, 'base64');
+  const textChunks = extractImageEmbeddedTexts(buffer);
+
+  // 1. 若图片文本块包含结构化 JSON 载荷（供 B08 / B09 / T14 夹具精准驱动）
+  for (const chunk of textChunks) {
+    const trimmed = chunk.text.trim();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+          const rec = parsed as Record<string, unknown>;
+          const docType = rec.documentType ?? rec.documentCategory ?? 'APPLICATION_FORM';
+          if (docType === 'ID_CARD') {
+            return {
+              documentType: 'ID_CARD',
+              rejectionReason:
+                typeof rec.rejectionReason === 'string'
+                  ? rec.rejectionReason
+                  : '检测到居民身份证件影像特征',
+              rawExtractedText:
+                typeof rec.rawExtractedText === 'string'
+                  ? rec.rawExtractedText
+                  : '中华人民共和国居民身份证 公民身份号码',
+            };
+          }
+          return {
+            documentType: 'APPLICATION_FORM',
+            rejectionReason: null,
+            ...rec,
+          };
+        }
+      } catch {
+        // 非合法 JSON，继续做关键字检测
+      }
+    }
+  }
+
+  // 2. 身份证特征检测（检查文本块、原始字节 UTF-8 扫描与文件名/提示词线索）
+  const chunkTextJoined = textChunks.map((c) => `${c.keyword}:${c.text}`).join('\n');
+  const rawUtf8Sample = buffer.subarray(0, Math.min(buffer.length, 65536)).toString('utf8');
+  if (
+    MOCK_ID_CARD_INDICATOR_RE.test(chunkTextJoined) ||
+    MOCK_ID_CARD_INDICATOR_RE.test(rawUtf8Sample) ||
+    MOCK_ID_CARD_INDICATOR_RE.test(userPrompt)
+  ) {
+    return {
+      documentType: 'ID_CARD',
+      rejectionReason: '检测到疑似居民身份证件影像特征',
+      rawExtractedText: '中华人民共和国居民身份证 公民身份号码',
+    };
+  }
+
+  // 3. 普通合法申请表照片：返回完整带“（示例）”后缀的虚构申请表结构化结果
+  return {
+    documentType: 'APPLICATION_FORM',
+    rejectionReason: null,
+    rawExtractedText: '天津市宁夏商会获批入会申请表（示例）',
+    personName: '周明德（示例）',
+    gender: 'MALE',
+    phone: null,
+    archiveNo: null,
+    joinedAt: null,
+    approvedAt: null,
+    remark: '申请表拍照离线模拟识别（示例）',
+    rawTitleText: '理事',
+    primaryOrgName: '津宁明德商贸有限公司（示例）',
+    rawUnitTypeText: '工商企业',
+    rawIndustryText: '批发零售',
+    primaryOrgAddress: '天津市南开区示例大道 101 号',
+    primaryOrgRemark: null,
+  };
+}
+
 /**
  * 确定性离线适配器（开发/CI/离线验收，生产环境严禁启用，DEC-19）：
- * 驱动真实的 5 个只读工具完成多轮调用与精准回复，零外网依赖。
+ * 驱动真实的 5 个只读工具完成多轮调用与精准回复，并支持 F9 口述草稿与 F10 申请表拍照提取离线闭环。
  */
 export class MockDeterministicAiProvider implements AiProvider {
   readonly mode: AiProviderMode = 'mock';
@@ -995,11 +1350,11 @@ export class MockDeterministicAiProvider implements AiProvider {
   async extractStructuredJson<T>(
     input: AiExtractStructuredJsonInput<T>,
   ): Promise<AiStructuredJsonResult<T>> {
-    // 预留给 T12 口述草稿测试扩展；尝试解析 userPrompt 中的 JSON 提示或校验空对象
-    const checked = parseAndValidateJson(input.userPrompt, input.schema);
-    if (checked.ok) {
+    // 1. 优先支持测试中直接传入 JSON 字符串
+    const directChecked = parseAndValidateJson(input.userPrompt, input.schema);
+    if (directChecked.ok) {
       return {
-        data: checked.data,
+        data: directChecked.data,
         rawText: input.userPrompt,
         usage: { promptTokens: 100, completionTokens: 50, cacheHitTokens: 0 },
         model: this.textModel,
@@ -1007,20 +1362,49 @@ export class MockDeterministicAiProvider implements AiProvider {
         retried: false,
       };
     }
+
+    // 2. 确定性中文口述沟通文本结构化解析（F9 离线闭环）
+    const extracted = parseMockCommunicationUtterance(input.userPrompt);
+    const parsed = input.schema.safeParse(extracted);
+    if (parsed.success) {
+      return {
+        data: parsed.data,
+        rawText: JSON.stringify(extracted),
+        usage: { promptTokens: 140, completionTokens: 80, cacheHitTokens: 0 },
+        model: this.textModel,
+        provider: this.mode,
+        retried: false,
+      };
+    }
+
     throw new AppError(
       502,
       API_ERROR_CODES.AI_OUTPUT_INVALID,
-      '离线模拟适配器无法将当前文本直接解析为目标结构',
+      '离线模拟适配器无法将当前文本解析为目标结构',
     );
   }
 
   async extractFromImage<T>(
-    _input: AiExtractFromImageInput<T>,
+    input: AiExtractFromImageInput<T>,
   ): Promise<AiStructuredJsonResult<T>> {
+    // 确定性视觉提取：支持身份证特征拦截（B09）、PNG/JPEG 内嵌 JSON 夹具解析与默认虚构申请表（B08）
+    const extracted = parseMockImageExtraction(input.imageBase64, input.userPrompt);
+    const parsed = input.schema.safeParse(extracted);
+    if (parsed.success) {
+      return {
+        data: parsed.data,
+        rawText: JSON.stringify(extracted),
+        usage: { promptTokens: 320, completionTokens: 140, cacheHitTokens: 0 },
+        model: this.visionModel,
+        provider: this.mode,
+        retried: false,
+      };
+    }
+
     throw new AppError(
       502,
       API_ERROR_CODES.AI_OUTPUT_INVALID,
-      '离线模拟适配器视觉提取将在 T12 拍照建档草稿服务中接入',
+      '离线模拟适配器无法将当前图片解析为目标结构',
     );
   }
 }

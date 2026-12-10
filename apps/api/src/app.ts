@@ -27,6 +27,7 @@ import { MAX_ATTACHMENT_SIZE_BYTES } from './security/file-validation.js';
 import { createSecurityMiddleware } from './security/middleware.js';
 import { AdminUsersService } from './services/admin-users.service.js';
 import { AiChatService } from './services/ai-chat.service.js';
+import { AiDraftsService } from './services/ai-drafts.service.js';
 import { AiUsageService } from './services/ai-usage.service.js';
 import { AuditService } from './services/audit.service.js';
 import { AuthService } from './services/auth.service.js';
@@ -138,6 +139,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     aiProvider,
     aiToolRegistry,
     aiUsageService,
+    auditService,
+  );
+  const aiDraftsService = new AiDraftsService(
+    pool,
+    storage,
+    aiProvider,
+    aiUsageService,
+    duesService,
+    membersService,
     auditService,
   );
   const security = createSecurityMiddleware(authService, env);
@@ -257,7 +267,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   registerAdminUserRoutes(app, adminUsersService, security);
   registerAuditLogRoutes(app, auditService, security);
   registerConfigRoutes(app, configService, aiUsageService, security);
-  registerAiRoutes(app, aiUsageService, aiChatService, security);
+  registerAiRoutes(app, aiUsageService, aiChatService, aiDraftsService, security);
   registerDuesRoutes(app, duesService, duesExportService, security);
   registerMemberRoutes(app, membersService, security);
   registerImportRoutes(app, importsService, security);

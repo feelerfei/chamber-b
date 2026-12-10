@@ -1,0 +1,1576 @@
+import { randomUUID } from 'node:crypto';
+import {
+  API_ERROR_CODES,
+  AiCommunicationDraftPayloadSchema,
+  AiDraftDtoSchema,
+  AiMemberFromPhotoDraftPayloadSchema,
+  CN_MOBILE_PHONE_RE,
+  CommMethodSchema,
+  CommReplyTypeSchema,
+  STANDARD_TITLE_LABELS,
+  StandardTitleCodeSchema,
+  type AiCandidateAssessmentDto,
+  type AiConfirmedTargetType,
+  type AiDraftDto,
+  type AiDraftStatus,
+  type AiDraftType,
+  type AiDuplicateWarningDto,
+  type CommMethod,
+  type CommReplyType,
+  type ConfirmAiDraftRequest,
+  type CreateCommunicationDraftRequest,
+  type DiscardAiDraftRequest,
+  type Gender,
+  type ListAiDraftsQuery,
+  type PaginatedData,
+  type StandardTitleCode,
+} from '@chamber/contracts';
+import {
+  compareUnitNames,
+  getShanghaiTodayDate,
+  isValidIsoDate,
+  maskPhonesInText,
+  normalizeUnitName,
+  parseMemberTitle,
+  resolveChineseRelativeDate,
+} from '@chamber/domain';
+import type { Pool } from 'pg';
+import { z } from 'zod';
+import { ZERO_TOKEN_USAGE, type AiProvider } from '../ai/provider.js';
+import { requirePermission, type ActorContext } from '../security/actor.js';
+import { AppError, isUuid } from '../security/errors.js';
+import { validatePhotoUpload } from '../security/file-validation.js';
+import type { StorageAdapter } from '../storage/storage-adapter.js';
+import type { AiUsageService } from './ai-usage.service.js';
+import type { AuditService, QueryExecutor } from './audit.service.js';
+import { computeDerivedAssessmentFields, type DuesService } from './dues.service.js';
+import type { DownloadedAttachment, MembersService } from './members.service.js';
+
+const DEFERRAL_NOTICE_TEXT =
+  '保存沟通记录不会自动生效正式延期，批准延期请前往会费详情页操作「登记延期」';
+
+const FORBIDDEN_PHOTO_KEYS = [
+  'idCard',
+  'id_card',
+  'idNumber',
+  'id_number',
+  'citizenId',
+  'citizen_id',
+  'identityCard',
+  'politicalStatus',
+  'political_status',
+  'education',
+  'educationLevel',
+  'education_level',
+  'degree',
+  '身份证号',
+  '身份证',
+  '公民身份号码',
+  '政治面貌',
+  '学历',
+  '学位',
+] as const;
+
+const ID_CARD_TEXT_STRONG_RE = /居民身份证|公民身份号码|签发机关/;
+const APPLICATION_FORM_HINT_RE = /入会申请表|商会会员|申请入会|天津市宁夏商会/;
+
+const RawCommunicationExtractionSchema = z
+  .object({
+    memberNameHint: z.string().trim().nullable().optional(),
+    orgNameHint: z.string().trim().nullable().optional(),
+    year: z.number().int().min(2000).max(2100).nullable().optional(),
+    commDateExpr: z.string().trim().nullable().optional(),
+    method: z.string().trim().nullable().optional(),
+    contactPerson: z.string().trim().nullable().optional(),
+    replyType: z.string().trim().nullable().optional(),
+    promisedPayDateExpr: z.string().trim().nullable().optional(),
+    nextFollowUpDateExpr: z.string().trim().nullable().optional(),
+    content: z.string().trim().nullable().optional(),
+  })
+  .passthrough();
+
+const RawPhotoExtractionSchema = z
+  .object({
+    documentType: z.enum(['APPLICATION_FORM', 'ID_CARD', 'OTHER']).optional(),
+    documentCategory: z.enum(['APPLICATION_FORM', 'ID_CARD', 'OTHER']).optional(),
+    rejectionReason: z.string().nullable().optional(),
+    rawExtractedText: z.string().nullable().optional(),
+    personName: z.string().nullable().optional(),
+    gender: z.string().nullable().optional(),
+    phone: z.string().nullable().optional(),
+    archiveNo: z.string().nullable().optional(),
+    joinedAt: z.string().nullable().optional(),
+    approvedAt: z.string().nullable().optional(),
+    remark: z.string().nullable().optional(),
+    titleCode: z.string().nullable().optional(),
+    rawTitleText: z.string().nullable().optional(),
+    primaryOrgName: z.string().nullable().optional(),
+    primaryOrgUnitTypeCode: z.string().nullable().optional(),
+    rawUnitTypeText: z.string().nullable().optional(),
+    primaryOrgIndustryCode: z.string().nullable().optional(),
+    rawIndustryText: z.string().nullable().optional(),
+    primaryOrgRawIndustryText: z.string().nullable().optional(),
+    primaryOrgAddress: z.string().nullable().optional(),
+    primaryOrgRemark: z.string().nullable().optional(),
+  })
+  .passthrough();
+
+interface AiDraftRow {
+  id: string;
+  user_id: string;
+  draft_type: AiDraftType;
+  status: AiDraftStatus;
+  source_text: string | null;
+  source_attachment_id: string | null;
+  draft_payload_json: unknown;
+  warnings_json: unknown;
+  confirmed_target_type: AiConfirmedTargetType | null;
+  confirmed_target_id: string | null;
+  confirmed_by: string | null;
+  confirmed_at: Date | null;
+  expires_at: Date;
+  created_at: Date;
+  updated_at: Date;
+}
+
+interface CandidateAssessmentRow {
+  assessment_id: string;
+  member_id: string;
+  member_name: string;
+  primary_org_name_snapshot: string;
+  primary_org_normalized_name: string | null;
+  year: number;
+  due_date_snapshot: string;
+  deferred_due_date: string | null;
+  expected_amount_fen: string | null;
+  paid_amount_fen: string;
+  is_pending_verify: boolean;
+}
+
+interface DictionaryLookupItem {
+  code: string;
+  label: string;
+}
+
+export interface ConfirmDraftResult {
+  draft: AiDraftDto;
+  confirmedTargetType: AiConfirmedTargetType;
+  confirmedTargetId: string;
+  redirectPath: string;
+}
+
+function normalizeNonEmpty(value: string | null | undefined, maxLen = 500): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  return trimmed.slice(0, maxLen);
+}
+
+function normalizeDictKey(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+function toStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+}
+
+function parseGender(raw: string | null | undefined): Gender | null {
+  const v = normalizeNonEmpty(raw, 16);
+  if (!v) return null;
+  const upper = v.toUpperCase();
+  if (upper === 'MALE' || v === '男') return 'MALE';
+  if (upper === 'FEMALE' || v === '女') return 'FEMALE';
+  if (upper === 'UNKNOWN' || v === '未知') return 'UNKNOWN';
+  return null;
+}
+
+function parseCommMethod(raw: string | null | undefined): CommMethod {
+  const v = normalizeNonEmpty(raw, 32);
+  if (!v) return 'PHONE';
+  const parsed = CommMethodSchema.safeParse(v.toUpperCase());
+  if (parsed.success) return parsed.data;
+  if (/微信/.test(v)) return 'WECHAT';
+  if (/面谈|拜访|当面/.test(v)) return 'IN_PERSON';
+  if (/电话|致电/.test(v)) return 'PHONE';
+  return 'OTHER';
+}
+
+function parseCommReplyType(raw: string | null | undefined): CommReplyType {
+  const v = normalizeNonEmpty(raw, 32);
+  if (!v) return 'OTHER';
+  const parsed = CommReplyTypeSchema.safeParse(v.toUpperCase());
+  if (parsed.success) return parsed.data;
+  if (/承诺|转账|缴费/.test(v)) return 'PROMISED_PAY';
+  if (/延期|缓缴/.test(v)) return 'REQUEST_DEFER';
+  if (/未联系|未接|失联/.test(v)) return 'NO_REPLY';
+  if (/拒绝|拒缴/.test(v)) return 'REFUSED';
+  return 'OTHER';
+}
+
+function mapDraftRow(row: AiDraftRow): AiDraftDto {
+  const payload =
+    row.draft_type === 'COMMUNICATION'
+      ? AiCommunicationDraftPayloadSchema.parse(row.draft_payload_json)
+      : AiMemberFromPhotoDraftPayloadSchema.parse(row.draft_payload_json);
+
+  const warnings = Array.isArray(row.warnings_json)
+    ? row.warnings_json.filter((w): w is string => typeof w === 'string')
+    : [];
+
+  return AiDraftDtoSchema.parse({
+    id: row.id,
+    userId: row.user_id,
+    draftType: row.draft_type,
+    status: row.status,
+    sourceText: row.source_text,
+    sourceAttachmentId: row.source_attachment_id,
+    sourceAttachmentUrl: row.source_attachment_id
+      ? `/api/v1/ai/drafts/${row.id}/source-photo`
+      : null,
+    payload,
+    warnings,
+    confirmedTargetType: row.confirmed_target_type,
+    confirmedTargetId: row.confirmed_target_id,
+    confirmedBy: row.confirmed_by,
+    confirmedAt: row.confirmed_at ? row.confirmed_at.toISOString() : null,
+    expiresAt: row.expires_at.toISOString(),
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+  });
+}
+
+function buildCommunicationSystemPrompt(today: string): string {
+  return [
+    `你是“天津市宁夏商会会员管理与服务系统”的缴费催缴沟通整理助手。当前北京时间日期为 ${today}。`,
+    '请从用户的口述文本中提取结构化 JSON 字段，严禁编造原文未提及的信息，严格仅返回一个合法 JSON 对象：',
+    '{',
+    '  "memberNameHint": string | null,',
+    '  "orgNameHint": string | null,',
+    '  "year": number | null,',
+    '  "commDateExpr": string | null,',
+    '  "method": "PHONE" | "WECHAT" | "IN_PERSON" | "OTHER",',
+    '  "contactPerson": string | null,',
+    '  "replyType": "PROMISED_PAY" | "REQUEST_DEFER" | "NO_REPLY" | "REFUSED" | "OTHER",',
+    '  "promisedPayDateExpr": string | null,',
+    '  "nextFollowUpDateExpr": string | null,',
+    '  "content": string',
+    '}',
+    '注意：commDateExpr、promisedPayDateExpr、nextFollowUpDateExpr 请保留原文中的相对日期或明确日期短语（如“今天/昨天/下周五/本月底/YYYY-MM-DD”），由服务端统一确定性换算。',
+  ].join('\n');
+}
+
+function buildPhotoSystemPrompt(): string {
+  return [
+    '你是“天津市宁夏商会会员管理与服务系统”的入会申请表视觉识别助手。',
+    '重要合规红线：',
+    '1. 先判断图片文档类型 documentType：若图片为居民身份证正反面或身份证复印件，必须立即返回 {"documentType":"ID_CARD","rejectionReason":"检测到居民身份证照片","rawExtractedText":"居民身份证"}；',
+    '2. 若为获批入会申请表照片，返回 {"documentType":"APPLICATION_FORM", ...}，严禁提取或输出身份证号、政治面貌、学历等个人敏感不采集信息；',
+    '3. 严格仅返回一个合法 JSON 对象，字段包括：documentType, rawExtractedText, personName, gender("MALE"|"FEMALE"|null), phone, archiveNo, joinedAt(YYYY-MM-DD|null), approvedAt(YYYY-MM-DD|null), remark, rawTitleText, primaryOrgName, rawUnitTypeText, rawIndustryText, primaryOrgAddress, primaryOrgRemark。',
+  ].join('\n');
+}
+
+function isIdCardExtraction(raw: z.infer<typeof RawPhotoExtractionSchema>): boolean {
+  if (raw.documentType === 'ID_CARD' || raw.documentCategory === 'ID_CARD') {
+    return true;
+  }
+  const combinedText = [raw.rawExtractedText, raw.rejectionReason, raw.remark]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .join(' ');
+  if (
+    combinedText.length > 0 &&
+    ID_CARD_TEXT_STRONG_RE.test(combinedText) &&
+    !APPLICATION_FORM_HINT_RE.test(combinedText)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function hasForbiddenPhotoFields(raw: Record<string, unknown>): boolean {
+  for (const key of FORBIDDEN_PHOTO_KEYS) {
+    const val = raw[key];
+    if (val !== undefined && val !== null && String(val).trim().length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export class AiDraftsService {
+  constructor(
+    private readonly pool: Pool,
+    private readonly storage: StorageAdapter,
+    private readonly provider: AiProvider,
+    private readonly aiUsageService: AiUsageService,
+    private readonly duesService: DuesService,
+    private readonly membersService: MembersService,
+    private readonly auditService: AuditService,
+  ) {}
+
+  private assertAiConfigured(): void {
+    if (this.provider.mode === 'disabled' || !this.provider.configured) {
+      throw new AppError(
+        503,
+        API_ERROR_CODES.AI_NOT_CONFIGURED,
+        'AI 助手当前未启用或未配置模型密钥，请继续使用正式管理页面',
+      );
+    }
+  }
+
+  private async loadDictionaryLookups(executor: QueryExecutor): Promise<{
+    industryLookup: Map<string, DictionaryLookupItem>;
+    unitTypeLookup: Map<string, DictionaryLookupItem>;
+  }> {
+    const dictRes = await executor.query<{
+      dict_type: 'UNIT_TYPE' | 'INDUSTRY';
+      code: string;
+      label: string;
+      synonyms_json: unknown;
+    }>(
+      `SELECT dict_type, code, label, synonyms_json
+       FROM dictionary_items
+       WHERE is_active = TRUE
+       ORDER BY sort_order ASC, code ASC`,
+    );
+
+    const industryLookup = new Map<string, DictionaryLookupItem>();
+    const unitTypeLookup = new Map<string, DictionaryLookupItem>();
+
+    for (const row of dictRes.rows) {
+      const targetMap = row.dict_type === 'INDUSTRY' ? industryLookup : unitTypeLookup;
+      const item: DictionaryLookupItem = { code: row.code, label: row.label };
+      const keys = [row.code, row.label, ...toStringArray(row.synonyms_json)];
+      for (const k of keys) {
+        const nk = normalizeDictKey(k);
+        if (nk.length > 0 && !targetMap.has(nk)) {
+          targetMap.set(nk, item);
+        }
+      }
+    }
+
+    return { industryLookup, unitTypeLookup };
+  }
+
+  private async findCandidateAssessments(
+    targetYear: number,
+    memberNameHint: string | null,
+    orgNameHint: string | null,
+    today: string,
+  ): Promise<AiCandidateAssessmentDto[]> {
+    if (!memberNameHint && !orgNameHint) {
+      return [];
+    }
+
+    const clauses: string[] = [];
+    const values: unknown[] = [targetYear];
+
+    if (memberNameHint) {
+      values.push(`%${memberNameHint}%`);
+      clauses.push(`p.name ILIKE $${values.length}`);
+    }
+    if (orgNameHint) {
+      const normHint = normalizeUnitName(orgNameHint);
+      values.push(`%${orgNameHint}%`);
+      const rawParamIdx = values.length;
+      if (normHint.length > 0) {
+        values.push(`%${normHint}%`);
+        clauses.push(
+          `(da.primary_org_name_snapshot ILIKE $${rawParamIdx} OR COALESCE(o.normalized_name, '') ILIKE $${values.length})`,
+        );
+      } else {
+        clauses.push(`da.primary_org_name_snapshot ILIKE $${rawParamIdx}`);
+      }
+    }
+
+    const res = await this.pool.query<CandidateAssessmentRow>(
+      `SELECT
+         da.id AS assessment_id,
+         da.member_id,
+         p.name AS member_name,
+         da.primary_org_name_snapshot,
+         o.normalized_name AS primary_org_normalized_name,
+         da.year,
+         to_char(da.due_date_snapshot, 'YYYY-MM-DD') AS due_date_snapshot,
+         to_char(da.deferred_due_date, 'YYYY-MM-DD') AS deferred_due_date,
+         da.expected_amount_fen::text AS expected_amount_fen,
+         COALESCE(dp.paid_amount_fen, 0)::bigint::text AS paid_amount_fen,
+         da.is_pending_verify
+       FROM dues_assessments da
+       JOIN members m ON m.id = da.member_id
+       JOIN persons p ON p.id = m.person_id
+       LEFT JOIN organizations o ON o.id = da.primary_org_id_snapshot
+       LEFT JOIN (
+         SELECT assessment_id, COALESCE(SUM(amount_fen), 0) AS paid_amount_fen
+         FROM dues_payments
+         WHERE status = 'ACTIVE'
+         GROUP BY assessment_id
+       ) dp ON dp.assessment_id = da.id
+       WHERE da.year = $1
+         AND (${clauses.join(' OR ')})
+       ORDER BY p.name ASC, da.primary_org_name_snapshot ASC
+       LIMIT 20`,
+      values,
+    );
+
+    const buildDto = (row: CandidateAssessmentRow, matchReason: string): AiCandidateAssessmentDto => {
+      const derived = computeDerivedAssessmentFields(row, today);
+      return {
+        assessmentId: row.assessment_id,
+        memberId: row.member_id,
+        memberName: row.member_name,
+        primaryOrgName: row.primary_org_name_snapshot,
+        year: row.year,
+        status: derived.status,
+        unpaidAmountFen: derived.unpaidAmountFen,
+        matchReason,
+      };
+    };
+
+    const rows = res.rows;
+    if (rows.length <= 1) {
+      return rows.map((row) =>
+        buildDto(
+          row,
+          memberNameHint && orgNameHint
+            ? '命中姓名与主单位线索'
+            : memberNameHint
+              ? '命中会员姓名线索'
+              : '命中主单位名称线索',
+        ),
+      );
+    }
+
+    // 若同时给出姓名与单位线索，优先收窄至同时命中两者的高置信子集
+    if (memberNameHint && orgNameHint) {
+      const lowerName = memberNameHint.toLowerCase();
+      const lowerOrg = orgNameHint.toLowerCase();
+      const normOrg = normalizeUnitName(orgNameHint);
+      const bothMatched = rows.filter(
+        (r) =>
+          r.member_name.toLowerCase().includes(lowerName) &&
+          (r.primary_org_name_snapshot.toLowerCase().includes(lowerOrg) ||
+            (normOrg.length > 0 && (r.primary_org_normalized_name ?? '').includes(normOrg))),
+      );
+      if (bothMatched.length === 1) {
+        return [buildDto(bothMatched[0]!, '精确同时命中会员姓名与主单位')];
+      }
+    }
+
+    // 若存在唯一完全同名记录（例如口述了完整姓名），仅在严格唯一时收窄
+    if (memberNameHint) {
+      const exactNameRows = rows.filter((r) => r.member_name.trim() === memberNameHint.trim());
+      if (exactNameRows.length === 1) {
+        return [buildDto(exactNameRows[0]!, '精确命中会员姓名')];
+      }
+    }
+
+    return rows.map((row) =>
+      buildDto(
+        row,
+        memberNameHint && row.member_name.toLowerCase().includes(memberNameHint.toLowerCase())
+          ? `姓名包含「${memberNameHint}」`
+          : `主单位包含「${orgNameHint ?? ''}」`,
+      ),
+    );
+  }
+
+  private async detectMemberDuplicates(
+    personName: string | null,
+    primaryOrgName: string | null,
+  ): Promise<AiDuplicateWarningDto[]> {
+    const warnings: AiDuplicateWarningDto[] = [];
+
+    if (personName) {
+      const sameNameRes = await this.pool.query<{
+        member_id: string;
+        person_name: string;
+        org_id: string;
+        org_name: string;
+      }>(
+        `SELECT
+           m.id AS member_id,
+           p.name AS person_name,
+           o.id AS org_id,
+           o.name AS org_name
+         FROM members m
+         JOIN persons p ON p.id = m.person_id
+         JOIN member_organizations mo
+           ON mo.member_id = m.id AND mo.relation_type = 'PRIMARY'
+         JOIN organizations o ON o.id = mo.organization_id
+         WHERE btrim(p.name) = $1
+         ORDER BY m.created_at ASC
+         LIMIT 10`,
+        [personName.trim()],
+      );
+
+      for (const row of sameNameRes.rows) {
+        warnings.push({
+          kind: 'SAME_PERSON_NAME',
+          message: `系统已存在同名会员「${row.person_name}」（主单位：${row.org_name}），请核对是否为同一人避免重复建档`,
+          existingMemberId: row.member_id,
+          existingOrgId: row.org_id,
+          existingName: row.person_name,
+        });
+      }
+    }
+
+    if (primaryOrgName) {
+      const orgsRes = await this.pool.query<{ id: string; name: string }>(
+        `SELECT id, name FROM organizations ORDER BY updated_at DESC LIMIT 2000`,
+      );
+      for (const org of orgsRes.rows) {
+        const cmp = compareUnitNames(primaryOrgName, org.name);
+        if (cmp.relation === 'EXACT_MATCH') {
+          warnings.push({
+            kind: 'EXACT_ORG_MATCH',
+            message: `系统中已存在名称完全一致的单位「${org.name}」，确认建档时将自动复用该单位`,
+            existingMemberId: null,
+            existingOrgId: org.id,
+            existingName: org.name,
+          });
+        } else if (cmp.relation === 'SUSPECTED_DUPLICATE') {
+          warnings.push({
+            kind: 'SUSPECTED_DUPLICATE_ORG',
+            message: `识别的主单位与已有单位「${org.name}」高度相似，请核对是否复用已有单位避免重复`,
+            existingMemberId: null,
+            existingOrgId: org.id,
+            existingName: org.name,
+          });
+        }
+      }
+    }
+
+    return warnings;
+  }
+
+  // ============================================================================
+  // F9: 口述整理缴费沟通草稿（POST /api/v1/ai/drafts/communication）
+  // ============================================================================
+
+  async createCommunicationDraft(
+    actor: ActorContext,
+    input: CreateCommunicationDraftRequest,
+  ): Promise<AiDraftDto> {
+    requirePermission(actor, 'ai:use');
+    this.assertAiConfigured();
+
+    const { configs } = await this.aiUsageService.assertBudgetAllowed(
+      actor,
+      'DRAFT_COMM',
+      this.provider,
+    );
+
+    const today = getShanghaiTodayDate();
+    // DEC-20: 若开启手机号脱敏出库开关，口述文本发往大模型前先掩码脱敏
+    const utteranceForLlm = configs.maskPhoneForLlm
+      ? maskPhonesInText(input.utterance)
+      : input.utterance;
+
+    const userPrompt = input.preferredYear
+      ? `口述原文：\n${utteranceForLlm}\n指定参考年度：${input.preferredYear}`
+      : `口述原文：\n${utteranceForLlm}`;
+
+    const startedAt = Date.now();
+    let extractionResult;
+    try {
+      extractionResult = await this.provider.extractStructuredJson({
+        systemPrompt: buildCommunicationSystemPrompt(today),
+        userPrompt,
+        schema: RawCommunicationExtractionSchema,
+        temperature: 0,
+      });
+    } catch (err) {
+      const latencyMs = Date.now() - startedAt;
+      const errorCode = err instanceof AppError ? err.code : API_ERROR_CODES.AI_PROVIDER_ERROR;
+      await this.aiUsageService.recordUsage({
+        actor,
+        operationType: 'DRAFT_COMM',
+        provider: this.provider.mode,
+        model: this.provider.textModel,
+        usage: ZERO_TOKEN_USAGE,
+        latencyMs,
+        status: 'ERROR',
+        errorCode,
+      });
+      throw err;
+    }
+
+    const latencyMs = Date.now() - startedAt;
+    const raw = extractionResult.data;
+    const warnings: string[] = [];
+
+    // 1. 相对日期确定性换算（packages/domain resolveChineseRelativeDate）
+    let commDate = today;
+    const commDateExpr = normalizeNonEmpty(raw.commDateExpr, 64);
+    if (commDateExpr) {
+      const commResolved = resolveChineseRelativeDate(commDateExpr, today, 'COMM_DATE');
+      if (commResolved.isFutureForCommDate) {
+        commDate = today;
+        warnings.push(
+          `口述中的沟通日期「${commDateExpr}」解析为未来日期（${commResolved.resolvedDate}），已保守调整为今天（${today}），请核对`,
+        );
+      } else if (commResolved.resolvedDate === null) {
+        commDate = today;
+        warnings.push(`未能确定性识别沟通日期「${commDateExpr}」，已默认填写今天（${today}），请人工核对`);
+      } else {
+        commDate = commResolved.resolvedDate;
+      }
+    }
+
+    let promisedPayDate: string | null = null;
+    const promisedExpr = normalizeNonEmpty(raw.promisedPayDateExpr, 64);
+    if (promisedExpr) {
+      const promisedResolved = resolveChineseRelativeDate(promisedExpr, today, 'PROMISED_PAY_DATE');
+      if (promisedResolved.resolvedDate) {
+        promisedPayDate = promisedResolved.resolvedDate;
+      } else {
+        warnings.push(`未能确定性识别承诺缴费日期「${promisedExpr}」，已保守留空，请人工核对填写`);
+      }
+    }
+
+    let nextFollowUpDate: string | null = null;
+    const followUpExpr = normalizeNonEmpty(raw.nextFollowUpDateExpr, 64);
+    if (followUpExpr) {
+      const followUpResolved = resolveChineseRelativeDate(followUpExpr, today, 'FOLLOW_UP_DATE');
+      if (followUpResolved.resolvedDate) {
+        nextFollowUpDate = followUpResolved.resolvedDate;
+      } else {
+        warnings.push(`未能确定性识别下次跟进日期「${followUpExpr}」，已保守留空，请人工核对填写`);
+      }
+    }
+
+    const method = parseCommMethod(raw.method);
+    const replyType = parseCommReplyType(raw.replyType);
+    if (replyType === 'PROMISED_PAY' && !promisedPayDate) {
+      warnings.push('答复类型为“承诺缴费”，但未解析到明确承诺缴费日期，确认保存前请补填');
+    }
+    const deferralNotice = replyType === 'REQUEST_DEFER' ? DEFERRAL_NOTICE_TEXT : null;
+
+    // 2. 在真实库中保守匹配候选会员与目标年度应缴（绝不擅自替用户猜）
+    const targetYear = raw.year ?? input.preferredYear ?? Number(today.slice(0, 4));
+    const memberNameHint = normalizeNonEmpty(raw.memberNameHint, 64);
+    const orgNameHint = normalizeNonEmpty(raw.orgNameHint, 128);
+
+    const candidateAssessments = await this.findCandidateAssessments(
+      targetYear,
+      memberNameHint,
+      orgNameHint,
+      today,
+    );
+
+    let assessmentId: string | null = null;
+    let resolvedMemberNameHint = memberNameHint;
+    let resolvedOrgNameHint = orgNameHint;
+    let resolvedYear: number | null = targetYear;
+
+    if (candidateAssessments.length === 1) {
+      const only = candidateAssessments[0]!;
+      assessmentId = only.assessmentId;
+      resolvedMemberNameHint = only.memberName;
+      resolvedOrgNameHint = only.primaryOrgName;
+      resolvedYear = only.year;
+    } else if (candidateAssessments.length > 1) {
+      assessmentId = null;
+      warnings.push(
+        `在 ${targetYear} 年度共匹配到 ${candidateAssessments.length} 条疑似会费应缴记录，系统未自动选定，请人工从候选列表中点选确认`,
+      );
+    } else {
+      assessmentId = null;
+      warnings.push(
+        `未在 ${targetYear} 年度会费台账中匹配到唯一对应的应缴记录，请人工选择目标会员应缴或确认该年度已生成应缴`,
+      );
+    }
+
+    const contentText = normalizeNonEmpty(raw.content, 2000) ?? input.utterance.trim();
+    const contactPerson = normalizeNonEmpty(raw.contactPerson, 64);
+
+    const payload = AiCommunicationDraftPayloadSchema.parse({
+      assessmentId,
+      memberNameHint: resolvedMemberNameHint,
+      orgNameHint: resolvedOrgNameHint,
+      year: resolvedYear,
+      commDate,
+      method,
+      contactPerson,
+      replyType,
+      promisedPayDate,
+      nextFollowUpDate,
+      content: contentText,
+      candidateAssessments,
+      deferralNotice,
+    });
+
+    // 3. 落库 ai_drafts + ai_usage_logs + 脱敏审计（绝不写入 dues_communications）
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const draftRes = await client.query<AiDraftRow>(
+        `INSERT INTO ai_drafts (
+           user_id,
+           draft_type,
+           status,
+           source_text,
+           source_attachment_id,
+           draft_payload_json,
+           warnings_json
+         ) VALUES ($1, 'COMMUNICATION', 'DRAFT', $2, NULL, $3::jsonb, $4::jsonb)
+         RETURNING
+           id, user_id, draft_type, status, source_text, source_attachment_id,
+           draft_payload_json, warnings_json, confirmed_target_type, confirmed_target_id,
+           confirmed_by, confirmed_at, expires_at, created_at, updated_at`,
+        [actor.userId, input.utterance.trim(), JSON.stringify(payload), JSON.stringify(warnings)],
+      );
+      const draftRow = draftRes.rows[0]!;
+      const dto = mapDraftRow(draftRow);
+
+      const cost = await this.aiUsageService.recordUsage(
+        {
+          actor,
+          operationType: 'DRAFT_COMM',
+          provider: extractionResult.provider,
+          model: extractionResult.model,
+          usage: extractionResult.usage,
+          latencyMs,
+          status: 'SUCCESS',
+        },
+        client,
+      );
+
+      await this.auditService.write(client, {
+        actorUserId: actor.userId,
+        actorUsername: actor.username,
+        actorRole: actor.roleCode,
+        action: 'AI_DRAFT_CREATED',
+        targetType: 'AI_DRAFT',
+        targetId: dto.id,
+        targetLabel: '生成口述缴费沟通草稿',
+        after: {
+          draftId: dto.id,
+          draftType: dto.draftType,
+          assessmentId: payload.assessmentId,
+          candidateCount: payload.candidateAssessments.length,
+          year: payload.year,
+          commDate: payload.commDate,
+          replyType: payload.replyType,
+          warningsCount: warnings.length,
+          sourceSummary: maskPhonesInText(input.utterance.slice(0, 200)),
+          estimatedCostFen: cost.estimatedCostFen,
+          latencyMs,
+        },
+        requestId: actor.requestId,
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+
+      await client.query('COMMIT');
+      return dto;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  // ============================================================================
+  // F10: 获批申请表拍照提取建档草稿（POST /api/v1/ai/drafts/member-from-photo）
+  // ============================================================================
+
+  async createMemberFromPhotoDraft(
+    actor: ActorContext,
+    params: { buffer: Buffer; originalFilename: string },
+  ): Promise<AiDraftDto> {
+    requirePermission(actor, 'ai:use');
+
+    // 1. 严格魔数校验：仅允许真实 JPEG / PNG 且 ≤ 10MB（先校验再调模型/熔断，避免浪费配额）
+    const validated = validatePhotoUpload(params.buffer, params.originalFilename);
+
+    // 2. AI 已配置 & 每日费用/次数熔断检查（此时尚未写磁盘！）
+    this.assertAiConfigured();
+    await this.aiUsageService.assertBudgetAllowed(actor, 'DRAFT_MEMBER_PHOTO', this.provider);
+
+    // 3. 在内存中转 Base64 调用视觉模型（DEC-22：确认非身份证前绝不落盘）
+    const imageBase64 = params.buffer.toString('base64');
+    const startedAt = Date.now();
+    let extractionResult;
+    try {
+      extractionResult = await this.provider.extractFromImage({
+        systemPrompt: buildPhotoSystemPrompt(),
+        userPrompt: `请识别上传的申请表照片并按 JSON 格式提取字段（文件名参考：${validated.safeFilename}）。`,
+        imageBase64,
+        mimeType: validated.mimeType,
+        schema: RawPhotoExtractionSchema,
+        temperature: 0,
+      });
+    } catch (err) {
+      const latencyMs = Date.now() - startedAt;
+      const errorCode = err instanceof AppError ? err.code : API_ERROR_CODES.AI_PROVIDER_ERROR;
+      await this.aiUsageService.recordUsage({
+        actor,
+        operationType: 'DRAFT_MEMBER_PHOTO',
+        provider: this.provider.mode,
+        model: this.provider.visionModel,
+        usage: ZERO_TOKEN_USAGE,
+        latencyMs,
+        status: 'ERROR',
+        errorCode,
+      });
+      throw err;
+    }
+
+    const latencyMs = Date.now() - startedAt;
+    const raw = extractionResult.data;
+
+    // 4. 身份证照片硬拦截（DEC-22 / B09）：零磁盘残留、零附件、零草稿，写用量与审计，立即 422
+    if (isIdCardExtraction(raw)) {
+      await this.aiUsageService.recordUsage({
+        actor,
+        operationType: 'DRAFT_MEMBER_PHOTO',
+        provider: extractionResult.provider,
+        model: extractionResult.model,
+        usage: extractionResult.usage,
+        latencyMs,
+        status: 'REJECTED_ID_CARD',
+        errorCode: API_ERROR_CODES.AI_ID_CARD_REJECTED,
+      });
+
+      await this.auditService.write(this.pool, {
+        actorUserId: actor.userId,
+        actorUsername: actor.username,
+        actorRole: actor.roleCode,
+        action: 'AI_ID_CARD_PHOTO_REJECTED',
+        targetType: 'AI_ASSISTANT',
+        targetId: actor.requestId,
+        targetLabel: '拦截疑似身份证件照片上传',
+        after: {
+          originalFilename: validated.safeFilename,
+          mimeType: validated.mimeType,
+          sizeBytes: params.buffer.byteLength,
+          rejectionReason: raw.rejectionReason ?? '检测到疑似身份证件特征',
+          latencyMs,
+        },
+        reason: '依据个人信息最小化原则（DEC-22）拒收身份证照片，原图未落盘',
+        requestId: actor.requestId,
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+
+      throw new AppError(
+        422,
+        API_ERROR_CODES.AI_ID_CARD_REJECTED,
+        '检测到疑似居民身份证件照片，依据个人信息最小化原则严禁识别或上传身份证复印件，请上传获批入会申请表照片',
+      );
+    }
+
+    // 5. 服务端确定性清洗、物理剥离禁收字段、白名单职务、字典匹配与重名/相似单位查重（DEC-11 / DEC-22 / B08）
+    const warnings: string[] = [];
+
+    if (hasForbiddenPhotoFields(raw as Record<string, unknown>)) {
+      warnings.push(
+        '原申请表包含身份证号、政治面貌或学历等不采集项，系统已依据个人信息最小化原则自动过滤，未做存储',
+      );
+    }
+
+    const personName = normalizeNonEmpty(raw.personName, 64);
+    if (!personName) {
+      warnings.push('未能清晰识别会员姓名，请在核对表单中手工补充');
+    }
+
+    const gender = parseGender(raw.gender);
+
+    let phone: string | null = null;
+    const rawPhone = normalizeNonEmpty(raw.phone, 32);
+    if (rawPhone) {
+      const normalizedPhone = rawPhone.replace(/[\s-]/g, '');
+      if (CN_MOBILE_PHONE_RE.test(normalizedPhone)) {
+        phone = normalizedPhone;
+      } else {
+        warnings.push('识别到的手机号格式不符合 11 位中国大陆手机号规范，已清空请人工核对');
+      }
+    }
+
+    const archiveNo = normalizeNonEmpty(raw.archiveNo, 64);
+
+    let joinedAt: string | null = null;
+    const rawJoinedAt = normalizeNonEmpty(raw.joinedAt, 32);
+    if (rawJoinedAt) {
+      if (isValidIsoDate(rawJoinedAt)) {
+        joinedAt = rawJoinedAt;
+      } else {
+        warnings.push(`识别到的入会日期「${rawJoinedAt}」格式无效，已留空请人工核对`);
+      }
+    }
+
+    let approvedAt: string | null = null;
+    const rawApprovedAt = normalizeNonEmpty(raw.approvedAt, 32);
+    if (rawApprovedAt) {
+      if (isValidIsoDate(rawApprovedAt)) {
+        approvedAt = rawApprovedAt;
+      } else {
+        warnings.push(`识别到的审批日期「${rawApprovedAt}」格式无效，已留空请人工核对`);
+      }
+    }
+
+    // 职务严格过 M1 6 档白名单 parseMemberTitle（DEC-01）
+    const rawTitleText = normalizeNonEmpty(raw.rawTitleText, 64);
+    let titleCode: StandardTitleCode | null = null;
+    if (rawTitleText) {
+      const parsedTitle = parseMemberTitle(rawTitleText, true);
+      if (parsedTitle.valid && parsedTitle.titleCode) {
+        titleCode = parsedTitle.titleCode;
+      } else {
+        warnings.push(
+          `识别到非标准职务「${rawTitleText}」，未命中 6 档标准职务白名单，已置空请人工选择`,
+        );
+      }
+    } else if (raw.titleCode) {
+      const directCode = StandardTitleCodeSchema.safeParse(raw.titleCode.trim().toUpperCase());
+      if (directCode.success) {
+        titleCode = directCode.data;
+      }
+    }
+
+    const primaryOrgName = normalizeNonEmpty(raw.primaryOrgName, 255);
+    if (!primaryOrgName) {
+      warnings.push('未能清晰识别主单位名称，请在核对表单中手工补充');
+    }
+
+    // 行业与单位类型匹配 dictionary_items 同义词（DEC-14）
+    const { industryLookup, unitTypeLookup } = await this.loadDictionaryLookups(this.pool);
+
+    const rawUnitTypeText = normalizeNonEmpty(raw.rawUnitTypeText, 64);
+    const rawUnitTypeCode = normalizeNonEmpty(raw.primaryOrgUnitTypeCode, 64);
+    let primaryOrgUnitTypeCode: string | null = null;
+    const unitTypeHit =
+      (rawUnitTypeCode ? unitTypeLookup.get(normalizeDictKey(rawUnitTypeCode)) : undefined) ??
+      (rawUnitTypeText ? unitTypeLookup.get(normalizeDictKey(rawUnitTypeText)) : undefined);
+    if (unitTypeHit) {
+      primaryOrgUnitTypeCode = unitTypeHit.code;
+    } else if (rawUnitTypeText) {
+      warnings.push(`单位类型「${rawUnitTypeText}」未命中系统字典，已留空请人工选择`);
+    }
+
+    const rawIndustryText = normalizeNonEmpty(
+      raw.rawIndustryText ?? raw.primaryOrgRawIndustryText,
+      128,
+    );
+    const rawIndustryCode = normalizeNonEmpty(raw.primaryOrgIndustryCode, 64);
+    let primaryOrgIndustryCode: string | null = null;
+    const industryHit =
+      (rawIndustryCode ? industryLookup.get(normalizeDictKey(rawIndustryCode)) : undefined) ??
+      (rawIndustryText ? industryLookup.get(normalizeDictKey(rawIndustryText)) : undefined);
+    if (industryHit) {
+      primaryOrgIndustryCode = industryHit.code;
+    } else if (rawIndustryText) {
+      warnings.push(`行业「${rawIndustryText}」未命中系统标准行业字典，已保留原文供人工核对`);
+    }
+
+    const duplicateWarnings = await this.detectMemberDuplicates(personName, primaryOrgName);
+    if (duplicateWarnings.length > 0) {
+      warnings.push(
+        `检测到 ${duplicateWarnings.length} 条同名或相似单位提醒，请在确认建档前仔细核对`,
+      );
+    }
+
+    // .strip() 物理确保草稿载荷绝不含 idCard / politicalStatus / education
+    const payload = AiMemberFromPhotoDraftPayloadSchema.parse({
+      personName,
+      gender,
+      phone,
+      archiveNo,
+      joinedAt,
+      approvedAt,
+      remark: normalizeNonEmpty(raw.remark, 1000),
+      titleCode,
+      rawTitleText: rawTitleText ?? (titleCode ? STANDARD_TITLE_LABELS[titleCode] : null),
+      primaryOrgName,
+      primaryOrgUnitTypeCode,
+      primaryOrgIndustryCode,
+      primaryOrgRawIndustryText: rawIndustryText,
+      primaryOrgAddress: normalizeNonEmpty(raw.primaryOrgAddress, 500),
+      primaryOrgRemark: normalizeNonEmpty(raw.primaryOrgRemark, 1000),
+      // DEC-22: 默认勾选同时将原申请表照片归档为首份获批签批文件
+      attachApprovalFileByDefault: true,
+      duplicateWarnings,
+    });
+
+    // 6. 全部非身份证校验通过后，原图落盘 LocalDiskStorage 并入库 attachments + ai_drafts
+    const storageKey = `ai-drafts/${randomUUID()}${validated.ext}`;
+    const stored = await this.storage.put(storageKey, params.buffer);
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const attRes = await client.query<{ id: string }>(
+        `INSERT INTO attachments (
+           storage_key,
+           original_filename,
+           mime_type,
+           size_bytes,
+           sha256,
+           uploaded_by
+         ) VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id`,
+        [
+          stored.storageKey,
+          validated.safeFilename,
+          validated.mimeType,
+          stored.sizeBytes,
+          stored.sha256,
+          actor.userId,
+        ],
+      );
+      const sourceAttachmentId = attRes.rows[0]!.id;
+
+      const draftRes = await client.query<AiDraftRow>(
+        `INSERT INTO ai_drafts (
+           user_id,
+           draft_type,
+           status,
+           source_text,
+           source_attachment_id,
+           draft_payload_json,
+           warnings_json
+         ) VALUES ($1, 'MEMBER_FROM_PHOTO', 'DRAFT', NULL, $2, $3::jsonb, $4::jsonb)
+         RETURNING
+           id, user_id, draft_type, status, source_text, source_attachment_id,
+           draft_payload_json, warnings_json, confirmed_target_type, confirmed_target_id,
+           confirmed_by, confirmed_at, expires_at, created_at, updated_at`,
+        [actor.userId, sourceAttachmentId, JSON.stringify(payload), JSON.stringify(warnings)],
+      );
+      const draftRow = draftRes.rows[0]!;
+      const dto = mapDraftRow(draftRow);
+
+      const cost = await this.aiUsageService.recordUsage(
+        {
+          actor,
+          operationType: 'DRAFT_MEMBER_PHOTO',
+          provider: extractionResult.provider,
+          model: extractionResult.model,
+          usage: extractionResult.usage,
+          latencyMs,
+          status: 'SUCCESS',
+        },
+        client,
+      );
+
+      await this.auditService.write(client, {
+        actorUserId: actor.userId,
+        actorUsername: actor.username,
+        actorRole: actor.roleCode,
+        action: 'AI_DRAFT_CREATED',
+        targetType: 'AI_DRAFT',
+        targetId: dto.id,
+        targetLabel: '生成申请表拍照建档草稿',
+        after: {
+          draftId: dto.id,
+          draftType: dto.draftType,
+          sourceAttachmentId,
+          originalFilename: validated.safeFilename,
+          personName: payload.personName,
+          primaryOrgName: payload.primaryOrgName,
+          titleCode: payload.titleCode,
+          duplicateWarningsCount: duplicateWarnings.length,
+          warningsCount: warnings.length,
+          estimatedCostFen: cost.estimatedCostFen,
+          latencyMs,
+        },
+        requestId: actor.requestId,
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+
+      await client.query('COMMIT');
+      return dto;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      await this.storage.delete(storageKey).catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  // ============================================================================
+  // 草稿箱查询、原图预览、放弃与 WEB 通道原子确认落库
+  // ============================================================================
+
+  async listDrafts(
+    actor: ActorContext,
+    query: ListAiDraftsQuery,
+  ): Promise<PaginatedData<AiDraftDto>> {
+    requirePermission(actor, 'ai:use');
+
+    const conditions = ['user_id = $1'];
+    const values: unknown[] = [actor.userId];
+
+    if (query.status) {
+      values.push(query.status);
+      conditions.push(`status = $${values.length}`);
+    }
+    if (query.draftType) {
+      values.push(query.draftType);
+      conditions.push(`draft_type = $${values.length}`);
+    }
+
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
+    const offset = (query.page - 1) * query.pageSize;
+
+    const [countRes, listRes] = await Promise.all([
+      this.pool.query<{ total: string }>(
+        `SELECT COUNT(*)::text AS total FROM ai_drafts ${whereClause}`,
+        values,
+      ),
+      this.pool.query<AiDraftRow>(
+        `SELECT
+           id, user_id, draft_type, status, source_text, source_attachment_id,
+           draft_payload_json, warnings_json, confirmed_target_type, confirmed_target_id,
+           confirmed_by, confirmed_at, expires_at, created_at, updated_at
+         FROM ai_drafts
+         ${whereClause}
+         ORDER BY created_at DESC, id DESC
+         LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+        [...values, query.pageSize, offset],
+      ),
+    ]);
+
+    return {
+      items: listRes.rows.map(mapDraftRow),
+      total: Number(countRes.rows[0]?.total ?? '0'),
+      page: query.page,
+      pageSize: query.pageSize,
+    };
+  }
+
+  async getDraft(actor: ActorContext, draftId: string): Promise<AiDraftDto> {
+    requirePermission(actor, 'ai:use');
+    if (!isUuid(draftId)) {
+      throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的草稿记录');
+    }
+
+    const res = await this.pool.query<AiDraftRow>(
+      `SELECT
+         id, user_id, draft_type, status, source_text, source_attachment_id,
+         draft_payload_json, warnings_json, confirmed_target_type, confirmed_target_id,
+         confirmed_by, confirmed_at, expires_at, created_at, updated_at
+       FROM ai_drafts
+       WHERE id = $1 AND user_id = $2`,
+      [draftId, actor.userId],
+    );
+    const row = res.rows[0];
+    if (!row) {
+      throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的草稿记录');
+    }
+    return mapDraftRow(row);
+  }
+
+  async getDraftSourcePhoto(actor: ActorContext, draftId: string): Promise<DownloadedAttachment> {
+    requirePermission(actor, 'ai:use');
+    if (!isUuid(draftId)) {
+      throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的草稿原图');
+    }
+
+    const res = await this.pool.query<{
+      storage_key: string;
+      original_filename: string;
+      mime_type: string;
+      size_bytes: string;
+    }>(
+      `SELECT
+         a.storage_key,
+         a.original_filename,
+         a.mime_type,
+         a.size_bytes::text AS size_bytes
+       FROM ai_drafts d
+       JOIN attachments a ON a.id = d.source_attachment_id
+       WHERE d.id = $1 AND d.user_id = $2`,
+      [draftId, actor.userId],
+    );
+    const row = res.rows[0];
+    if (!row) {
+      throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的草稿原图');
+    }
+
+    try {
+      const buffer = await this.storage.get(row.storage_key);
+      return {
+        buffer,
+        mimeType: row.mime_type,
+        originalFilename: row.original_filename,
+        sizeBytes: Number(row.size_bytes),
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '草稿原图文件已不存在于存储目录');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * POST /api/v1/ai/drafts/:id/discard
+   * 注意：绝不校验 AI 每日预算熔断（DEC-21），熔断后已有草稿仍可放弃。
+   */
+  async discardDraft(
+    actor: ActorContext,
+    draftId: string,
+    input: DiscardAiDraftRequest,
+  ): Promise<AiDraftDto> {
+    requirePermission(actor, 'ai:use');
+    if (!isUuid(draftId)) {
+      throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的草稿记录');
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const lockRes = await client.query<AiDraftRow>(
+        `SELECT
+           id, user_id, draft_type, status, source_text, source_attachment_id,
+           draft_payload_json, warnings_json, confirmed_target_type, confirmed_target_id,
+           confirmed_by, confirmed_at, expires_at, created_at, updated_at
+         FROM ai_drafts
+         WHERE id = $1 AND user_id = $2
+         FOR UPDATE`,
+        [draftId, actor.userId],
+      );
+      const row = lockRes.rows[0];
+      if (!row) {
+        throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的草稿记录');
+      }
+
+      if (row.status !== 'DRAFT') {
+        throw new AppError(
+          409,
+          API_ERROR_CODES.AI_DRAFT_ALREADY_PROCESSED,
+          '该草稿已处理，无法重复放弃',
+        );
+      }
+
+      const updatedRes = await client.query<AiDraftRow>(
+        `UPDATE ai_drafts
+         SET status = 'DISCARDED', updated_at = now()
+         WHERE id = $1
+         RETURNING
+           id, user_id, draft_type, status, source_text, source_attachment_id,
+           draft_payload_json, warnings_json, confirmed_target_type, confirmed_target_id,
+           confirmed_by, confirmed_at, expires_at, created_at, updated_at`,
+        [draftId],
+      );
+      const updated = mapDraftRow(updatedRes.rows[0]!);
+
+      await this.auditService.write(client, {
+        actorUserId: actor.userId,
+        actorUsername: actor.username,
+        actorRole: actor.roleCode,
+        action: 'AI_DRAFT_DISCARDED',
+        targetType: 'AI_DRAFT',
+        targetId: updated.id,
+        targetLabel: updated.draftType === 'COMMUNICATION' ? '放弃口述沟通草稿' : '放弃拍照建档草稿',
+        before: { status: row.status },
+        after: { status: updated.status, draftType: updated.draftType },
+        reason: input.reason ?? null,
+        requestId: actor.requestId,
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+
+      await client.query('COMMIT');
+      return updated;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * POST /api/v1/ai/drafts/:id/confirm
+   * - 绝不校验 AI 每日预算熔断（DEC-21），熔断后已有草稿仍可正常人工确认落库；
+   * - 事务内 FOR UPDATE 原子行锁防并发重复确认；
+   * - 构造当前用户常规 WEB 通道身份，同事务调用正式 DuesService.createCommunication / MembersService.createMember。
+   */
+  async confirmDraft(
+    actor: ActorContext,
+    draftId: string,
+    input: ConfirmAiDraftRequest,
+  ): Promise<ConfirmDraftResult> {
+    requirePermission(actor, 'ai:use');
+    if (input.draftType === 'COMMUNICATION') {
+      requirePermission(actor, 'dues:comm_write');
+    } else {
+      requirePermission(actor, 'members:write');
+    }
+
+    if (!isUuid(draftId)) {
+      throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的草稿记录');
+    }
+
+    const client = await this.pool.connect();
+    let expiredCommitted = false;
+    try {
+      await client.query('BEGIN');
+
+      const lockRes = await client.query<AiDraftRow>(
+        `SELECT
+           id, user_id, draft_type, status, source_text, source_attachment_id,
+           draft_payload_json, warnings_json, confirmed_target_type, confirmed_target_id,
+           confirmed_by, confirmed_at, expires_at, created_at, updated_at
+         FROM ai_drafts
+         WHERE id = $1 AND user_id = $2
+         FOR UPDATE`,
+        [draftId, actor.userId],
+      );
+      const row = lockRes.rows[0];
+      if (!row) {
+        throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的草稿记录');
+      }
+
+      if (row.draft_type !== input.draftType) {
+        throw new AppError(
+          400,
+          API_ERROR_CODES.VALIDATION_ERROR,
+          '提交的确认表单类型与草稿类型不匹配',
+        );
+      }
+
+      if (row.status === 'EXPIRED') {
+        throw new AppError(
+          409,
+          API_ERROR_CODES.AI_DRAFT_EXPIRED,
+          '该草稿已过期，请重新整理后再确认保存',
+        );
+      }
+
+      if (row.status !== 'DRAFT') {
+        throw new AppError(
+          409,
+          API_ERROR_CODES.AI_DRAFT_ALREADY_PROCESSED,
+          '该草稿已处理，请勿重复确认提交',
+        );
+      }
+
+      if (row.expires_at.getTime() <= Date.now()) {
+        await client.query(
+          `UPDATE ai_drafts SET status = 'EXPIRED', updated_at = now() WHERE id = $1`,
+          [row.id],
+        );
+        await client.query('COMMIT');
+        expiredCommitted = true;
+        throw new AppError(
+          409,
+          API_ERROR_CODES.AI_DRAFT_EXPIRED,
+          '该草稿已超过 7 天有效期，状态已置为过期，请重新整理',
+        );
+      }
+
+      // 走常规 WEB 通道调用正式业务服务（同一事务内原子提交，防止并发双确认）
+      const webActor: ActorContext = {
+        ...actor,
+        channel: 'WEB',
+      };
+
+      let confirmedTargetType: AiConfirmedTargetType;
+      let confirmedTargetId: string;
+      let redirectPath: string;
+      let archivedApprovalFileId: string | null = null;
+
+      if (input.draftType === 'COMMUNICATION') {
+        const createdComm = await this.duesService.createCommunication(
+          webActor,
+          input.assessmentId,
+          {
+            commDate: input.commDate,
+            method: input.method,
+            contactPerson: input.contactPerson ?? null,
+            replyType: input.replyType,
+            promisedPayDate: input.promisedPayDate ?? null,
+            nextFollowUpDate: input.nextFollowUpDate ?? null,
+            content: input.content,
+          },
+          client,
+        );
+        confirmedTargetType = 'DUES_COMMUNICATION';
+        confirmedTargetId = createdComm.id;
+        redirectPath = `/dues/assessments/${input.assessmentId}`;
+      } else {
+        const createdMember = await this.membersService.createMember(
+          webActor,
+          {
+            personName: input.personName,
+            gender: input.gender ?? null,
+            phone: input.phone ?? null,
+            archiveNo: input.archiveNo ?? null,
+            joinedAt: input.joinedAt ?? null,
+            approvedAt: input.approvedAt ?? null,
+            remark: input.remark ?? null,
+            titleCode: input.titleCode ?? null,
+            titleStartedAt: input.titleStartedAt ?? null,
+            primaryOrgId: input.primaryOrgId ?? null,
+            primaryOrgName: input.primaryOrgName,
+            primaryOrgUnitTypeCode: input.primaryOrgUnitTypeCode ?? null,
+            primaryOrgIndustryCode: input.primaryOrgIndustryCode ?? null,
+            primaryOrgRawIndustryText: input.primaryOrgRawIndustryText ?? null,
+            primaryOrgAddress: input.primaryOrgAddress ?? null,
+            primaryOrgRemark: input.primaryOrgRemark ?? null,
+          },
+          client,
+        );
+
+        // DEC-22: 默认勾选同时将原申请表照片归档为该会员的首份获批签批文件
+        if (input.attachApprovalFile && row.source_attachment_id) {
+          const attRes = await client.query<{
+            id: string;
+            original_filename: string;
+            mime_type: string;
+            size_bytes: string;
+            sha256: string;
+          }>(
+            `SELECT id, original_filename, mime_type, size_bytes::text AS size_bytes, sha256
+             FROM attachments
+             WHERE id = $1`,
+            [row.source_attachment_id],
+          );
+          const att = attRes.rows[0];
+          if (att) {
+            const noteText =
+              input.approvalFileNote ?? 'AI 拍照建档原获批入会申请表照片归档';
+            const approvalRes = await client.query<{ id: string }>(
+              `INSERT INTO member_approval_files (
+                 member_id,
+                 attachment_id,
+                 is_current,
+                 note,
+                 uploaded_by
+               ) VALUES ($1, $2, TRUE, $3, $4)
+               RETURNING id`,
+              [createdMember.id, att.id, noteText, webActor.userId],
+            );
+            archivedApprovalFileId = approvalRes.rows[0]!.id;
+
+            await client.query(
+              `INSERT INTO member_timeline_events (
+                 member_id,
+                 event_type,
+                 summary,
+                 payload_json,
+                 visibility_scope,
+                 actor_user_id,
+                 actor_display_name
+               ) VALUES ($1, 'MEMBER_APPROVAL_FILE_UPLOADED', $2, $3::jsonb, 'MEMBER_VIEW', $4, $5)`,
+              [
+                createdMember.id,
+                maskPhonesInText(`归档获批入会申请表签批文件：${att.original_filename}`),
+                JSON.stringify({
+                  approvalFileId: archivedApprovalFileId,
+                  attachmentId: att.id,
+                  originalFilename: att.original_filename,
+                  mimeType: att.mime_type,
+                  sizeBytes: Number(att.size_bytes),
+                  sourceDraftId: row.id,
+                }),
+                webActor.userId,
+                webActor.displayName,
+              ],
+            );
+
+            await this.auditService.write(client, {
+              actorUserId: webActor.userId,
+              actorUsername: webActor.username,
+              actorRole: webActor.roleCode,
+              action: 'MEMBER_APPROVAL_FILE_UPLOADED',
+              targetType: 'MEMBER',
+              targetId: createdMember.id,
+              targetLabel: createdMember.personName,
+              after: {
+                approvalFileId: archivedApprovalFileId,
+                attachmentId: att.id,
+                originalFilename: att.original_filename,
+                mimeType: att.mime_type,
+                sizeBytes: Number(att.size_bytes),
+                sha256: att.sha256,
+                sourceDraftId: row.id,
+              },
+              reason: noteText,
+              requestId: webActor.requestId,
+              ipAddress: webActor.ipAddress,
+              userAgent: webActor.userAgent,
+            });
+          }
+        }
+
+        confirmedTargetType = 'MEMBER';
+        confirmedTargetId = createdMember.id;
+        redirectPath = `/members/${createdMember.id}`;
+      }
+
+      const updatedDraftRes = await client.query<AiDraftRow>(
+        `UPDATE ai_drafts
+         SET status = 'CONFIRMED',
+             confirmed_target_type = $2,
+             confirmed_target_id = $3,
+             confirmed_by = $4,
+             confirmed_at = now(),
+             updated_at = now()
+         WHERE id = $1
+         RETURNING
+           id, user_id, draft_type, status, source_text, source_attachment_id,
+           draft_payload_json, warnings_json, confirmed_target_type, confirmed_target_id,
+           confirmed_by, confirmed_at, expires_at, created_at, updated_at`,
+        [row.id, confirmedTargetType, confirmedTargetId, webActor.userId],
+      );
+      const updatedDraft = mapDraftRow(updatedDraftRes.rows[0]!);
+
+      await this.auditService.write(client, {
+        actorUserId: webActor.userId,
+        actorUsername: webActor.username,
+        actorRole: webActor.roleCode,
+        action: 'AI_DRAFT_CONFIRMED',
+        targetType: 'AI_DRAFT',
+        targetId: row.id,
+        targetLabel:
+          row.draft_type === 'COMMUNICATION' ? '确认保存口述沟通草稿' : '确认保存拍照建档草稿',
+        before: { status: 'DRAFT' },
+        after: {
+          draftId: row.id,
+          draftType: row.draft_type,
+          status: 'CONFIRMED',
+          channel: webActor.channel,
+          confirmedTargetType,
+          confirmedTargetId,
+          archivedApprovalFileId,
+          redirectPath,
+        },
+        requestId: webActor.requestId,
+        ipAddress: webActor.ipAddress,
+        userAgent: webActor.userAgent,
+      });
+
+      await client.query('COMMIT');
+      return {
+        draft: updatedDraft,
+        confirmedTargetType,
+        confirmedTargetId,
+        redirectPath,
+      };
+    } catch (err) {
+      if (!expiredCommitted) {
+        await client.query('ROLLBACK');
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+}

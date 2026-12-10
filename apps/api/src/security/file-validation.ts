@@ -15,6 +15,12 @@ export interface ValidatedApprovalAttachment {
   safeFilename: string;
 }
 
+export interface ValidatedPhotoUpload {
+  mimeType: 'image/jpeg' | 'image/png';
+  ext: '.jpg' | '.png';
+  safeFilename: string;
+}
+
 export interface ValidatedXlsxUpload {
   mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   ext: '.xlsx';
@@ -89,6 +95,48 @@ export function validateApprovalAttachment(
   return {
     mimeType: detected.mimeType,
     ext: detected.ext,
+    safeFilename,
+  };
+}
+
+/**
+ * 校验 AI 拍照建档上传照片（Spec 05 §三 F10、DEC-22）：
+ * 严格仅允许真实 JPEG / PNG 且大小 ≤ 10MB，拒绝 PDF、伪造扩展名、纯文本或超大文件。
+ */
+export function validatePhotoUpload(
+  buffer: Buffer,
+  originalFilename: string,
+): ValidatedPhotoUpload {
+  if (!Buffer.isBuffer(buffer) || buffer.byteLength === 0) {
+    throw new AppError(400, API_ERROR_CODES.INVALID_FILE_TYPE, '上传图片内容不能为空');
+  }
+
+  if (buffer.byteLength > MAX_ATTACHMENT_SIZE_BYTES) {
+    throw new AppError(413, API_ERROR_CODES.FILE_TOO_LARGE, '单张申请表照片大小不能超过 10MB');
+  }
+
+  const detected = detectFileSignature(buffer);
+  if (!detected || (detected.mimeType !== 'image/jpeg' && detected.mimeType !== 'image/png')) {
+    throw new AppError(
+      400,
+      API_ERROR_CODES.INVALID_FILE_TYPE,
+      '拍照建档仅支持真实 JPG 或 PNG 格式图片，不支持 PDF 或其他文件类型',
+    );
+  }
+
+  const safeFilename = sanitizeOriginalFilename(originalFilename);
+  const extLower = path.extname(safeFilename).toLowerCase();
+  if (!extLower || !detected.allowedExts.includes(extLower)) {
+    throw new AppError(
+      400,
+      API_ERROR_CODES.INVALID_FILE_TYPE,
+      '图片扩展名与真实文件头格式不一致，仅支持 .jpg、.jpeg、.png',
+    );
+  }
+
+  return {
+    mimeType: detected.mimeType,
+    ext: detected.ext === '.png' ? '.png' : '.jpg',
     safeFilename,
   };
 }

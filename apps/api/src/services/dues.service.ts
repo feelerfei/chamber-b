@@ -58,7 +58,7 @@ import {
   getShanghaiTodayDate,
   maskPhonesInText,
 } from '@chamber/domain';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import {
   assertNonAiChannel,
   hasPermission,
@@ -2524,6 +2524,7 @@ export class DuesService {
     actor: ActorContext,
     assessmentId: string,
     input: CreateDuesCommunicationRequest,
+    txClient?: PoolClient,
   ): Promise<DuesCommunicationDto> {
     requirePermission(actor, 'dues:comm_write');
     assertNonAiChannel(actor);
@@ -2544,9 +2545,12 @@ export class DuesService {
       );
     }
 
-    const client = await this.pool.connect();
+    const ownTransaction = !txClient;
+    const client = txClient ?? (await this.pool.connect());
     try {
-      await client.query('BEGIN');
+      if (ownTransaction) {
+        await client.query('BEGIN');
+      }
 
       const assessRes = await client.query<{
         id: string;
@@ -2700,13 +2704,19 @@ export class DuesService {
         userAgent: actor.userAgent,
       });
 
-      await client.query('COMMIT');
+      if (ownTransaction) {
+        await client.query('COMMIT');
+      }
       return createdDto;
     } catch (error) {
-      await client.query('ROLLBACK');
+      if (ownTransaction) {
+        await client.query('ROLLBACK');
+      }
       throw error;
     } finally {
-      client.release();
+      if (ownTransaction) {
+        client.release();
+      }
     }
   }
 }

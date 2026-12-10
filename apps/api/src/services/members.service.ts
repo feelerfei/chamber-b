@@ -39,7 +39,7 @@ import {
   maskPhonesInText,
   normalizeUnitName,
 } from '@chamber/domain';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import {
   assertNonAiChannel,
   hasPermission,
@@ -1082,14 +1082,22 @@ export class MembersService {
    * 手工新建会员（Spec 02 F2.1 / DEC-09 / DEC-11）：
    * 仅姓名与主单位名称必填，自动按规范化名称复用或新建主单位、初始化两项 PENDING 资格、写入时间线与脱敏审计。
    */
-  async createMember(actor: ActorContext, input: CreateMemberRequest): Promise<MemberDetailDto> {
+  async createMember(
+    actor: ActorContext,
+    input: CreateMemberRequest,
+    txClient?: PoolClient,
+  ): Promise<MemberDetailDto> {
     requirePermission(actor, 'members:write');
+    assertNonAiChannel(actor);
     const canWritePhone = hasPermission(actor, 'members:read_phone');
     const phoneValue = canWritePhone ? (input.phone ?? null) : null;
 
-    const client = await this.pool.connect();
+    const ownTransaction = !txClient;
+    const client = txClient ?? (await this.pool.connect());
     try {
-      await client.query('BEGIN');
+      if (ownTransaction) {
+        await client.query('BEGIN');
+      }
 
       const { org: primaryOrg } = await this.resolveOrCreateOrganization(client, {
         organizationId: input.primaryOrgId,
@@ -1207,10 +1215,14 @@ export class MembersService {
       });
 
       const detail = await this.loadMemberDetail(client, actor, memberId);
-      await client.query('COMMIT');
+      if (ownTransaction) {
+        await client.query('COMMIT');
+      }
       return detail;
     } catch (error) {
-      await client.query('ROLLBACK');
+      if (ownTransaction) {
+        await client.query('ROLLBACK');
+      }
       const pgErr = getPgError(error);
       if (pgErr.code === '23505' && pgErr.constraint === 'uq_members_archive_no') {
         throw new AppError(
@@ -1221,7 +1233,9 @@ export class MembersService {
       }
       throw error;
     } finally {
-      client.release();
+      if (ownTransaction) {
+        client.release();
+      }
     }
   }
 
