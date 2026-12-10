@@ -1,0 +1,115 @@
+{
+  "suite": "ai-date-resolver",
+  "version": "1.0.0",
+  "description": "M2 口述沟通相对日期确定性换算标准答案（ISO 周一为每周第 1 天，以 Asia/Shanghai today 为基准）",
+  "cases": [
+    {
+      "id": "DATE-01",
+      "desc": "今天 -> today",
+      "input": { "expression": "今天", "today": "2026-12-10", "purpose": "COMM_DATE" },
+      "expected": { "resolvedDate": "2026-12-10", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-02",
+      "desc": "今日 -> today",
+      "input": { "expression": "今日", "today": "2026-12-10", "purpose": "COMM_DATE" },
+      "expected": { "resolvedDate": "2026-12-10", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-03",
+      "desc": "昨天 -> today - 1",
+      "input": { "expression": "昨天", "today": "2026-12-10", "purpose": "COMM_DATE" },
+      "expected": { "resolvedDate": "2026-12-09", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-04",
+      "desc": "前天跨月边界（月初回退上月）",
+      "input": { "expression": "前天", "today": "2026-03-01", "purpose": "COMM_DATE" },
+      "expected": { "resolvedDate": "2026-02-27", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-05",
+      "desc": "明天用于承诺缴费日（允许未来日期）",
+      "input": { "expression": "明天", "today": "2026-12-10", "purpose": "PROMISED_PAY_DATE" },
+      "expected": { "resolvedDate": "2026-12-11", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-06",
+      "desc": "后天误用于沟通日期（触发未来沟通日拦截标记）",
+      "input": { "expression": "后天", "today": "2026-12-10", "purpose": "COMM_DATE" },
+      "expected": { "resolvedDate": "2026-12-12", "isFutureForCommDate": true }
+    },
+    {
+      "id": "DATE-07",
+      "desc": "2026-12-10（周四）-> 本周五 = 2026-12-11",
+      "input": { "expression": "本周五", "today": "2026-12-10", "purpose": "PROMISED_PAY_DATE" },
+      "expected": { "resolvedDate": "2026-12-11", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-08",
+      "desc": "2026-12-10（周四）-> 这周日 = 2026-12-13",
+      "input": { "expression": "这周日", "today": "2026-12-10", "purpose": "PROMISED_PAY_DATE" },
+      "expected": { "resolvedDate": "2026-12-13", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-09",
+      "desc": "2026-12-10（周四）-> 下周一 = 2026-12-14",
+      "input": { "expression": "下周一", "today": "2026-12-10", "purpose": "FOLLOW_UP_DATE" },
+      "expected": { "resolvedDate": "2026-12-14", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-10",
+      "desc": "2026-12-10（周四）-> 下周五 = 2026-12-18",
+      "input": { "expression": "下周五", "today": "2026-12-10", "purpose": "PROMISED_PAY_DATE" },
+      "expected": { "resolvedDate": "2026-12-18", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-11",
+      "desc": "2026-12-13（周日）ISO 周边界 -> 下周三 = 2026-12-16",
+      "input": { "expression": "下周三", "today": "2026-12-13", "purpose": "FOLLOW_UP_DATE" },
+      "expected": { "resolvedDate": "2026-12-16", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-12",
+      "desc": "本月底（12月31日）",
+      "input": { "expression": "本月底", "today": "2026-12-10", "purpose": "PROMISED_PAY_DATE" },
+      "expected": { "resolvedDate": "2026-12-31", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-13",
+      "desc": "下月底跨年（2026-12 -> 2027-01-31）",
+      "input": { "expression": "下月底", "today": "2026-12-10", "purpose": "PROMISED_PAY_DATE" },
+      "expected": { "resolvedDate": "2027-01-31", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-14",
+      "desc": "本月底闰年二月（2024-02-29）",
+      "input": { "expression": "本月底", "today": "2024-02-15", "purpose": "PROMISED_PAY_DATE" },
+      "expected": { "resolvedDate": "2024-02-29", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-15",
+      "desc": "下月底平年二月（2026-01 -> 2026-02-28）",
+      "input": { "expression": "下月底", "today": "2026-01-20", "purpose": "PROMISED_PAY_DATE" },
+      "expected": { "resolvedDate": "2026-02-28", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-16",
+      "desc": "M月D日用于承诺日跨年推断（12月说1月15日 -> 次年1月15日）",
+      "input": { "expression": "1月15日", "today": "2026-12-10", "purpose": "PROMISED_PAY_DATE" },
+      "expected": { "resolvedDate": "2027-01-15", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-17",
+      "desc": "显式标准 ISO 日期原样解析",
+      "input": { "expression": "2026-12-20", "today": "2026-12-10", "purpose": "PROMISED_PAY_DATE" },
+      "expected": { "resolvedDate": "2026-12-20", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-18",
+      "desc": "无法识别的模糊短语返回 null（保守不乱猜）",
+      "input": { "expression": "过阵子再看", "today": "2026-12-10", "purpose": "PROMISED_PAY_DATE" },
+      "expected": { "resolvedDate": null, "isFutureForCommDate": false }
+    }
+  ]
+}

@@ -14,6 +14,8 @@
 | [title-whitelist.golden.json](title-whitelist.golden.json) | 6 种标准职务严格白名单（排除副秘书长）与空白职务口径 | PRD 4.2.3 / `DEC-01` | 14 |
 | [missing-info.golden.json](missing-info.golden.json) | 会员“信息待补” 7 项计数规则（含不符合不计待补） | PRD 4.1.7 | 10 |
 | [excel-sanitize.golden.json](excel-sanitize.golden.json) | Excel 导出公式注入转义与导入敏感列表头屏蔽匹配 | PRD 4.2.2 / 4.6.3 / 6.3 | 16（10 公式 + 6 敏感列） |
+| [ai-date-resolver.golden.json](ai-date-resolver.golden.json) | M2 口述沟通中文相对日期换算（ISO 周边界、闰年/平年月底、跨年、未来沟通日标记） | PRD 5.1 / Spec 05 F9 | 18 |
+| [ai-guardrails.golden.json](ai-guardrails.golden.json) | M2 高危写意图 8 类拦截、数字无幻觉一致性校核与 DeepSeek 峰谷费用/日熔断 | PRD 5.1 / Spec 05 / `DEC-21` | 26（12 意图 + 8 数字 + 6 熔断） |
 
 ## 铁律（反作弊规范）
 

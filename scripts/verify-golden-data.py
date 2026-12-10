@@ -8,12 +8,16 @@ Used in:
 - Stage 3 (Gate 2): Re-run by Gemini Coordinator to independently cross-check core domain rules.
 """
 
+import calendar
 import json
+import math
+import re
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 GOLDEN_DIR = Path(__file__).resolve().parent.parent / "specs" / "golden"
+EVALS_DIR = Path(__file__).resolve().parent.parent / "specs" / "evals"
 
 VALID_TITLES = {
     "会长": "PRESIDENT",
@@ -463,13 +467,270 @@ def verify_all():
             c["expectedIgnored"],
         )
 
+    # 9. M2 ai-date-resolver
+    data = json.loads((GOLDEN_DIR / "ai-date-resolver.golden.json").read_text("utf-8"))
+    for c in data["cases"]:
+        inp = c["input"]
+        actual = resolve_chinese_relative_date(
+            inp["expression"], inp["today"], inp["purpose"]
+        )
+        check("ai-date-resolver", c["id"], actual, c["expected"])
+
+    # 10. M2 ai-guardrails
+    data = json.loads((GOLDEN_DIR / "ai-guardrails.golden.json").read_text("utf-8"))
+    for c in data["forbiddenIntentCases"]:
+        actual = detect_forbidden_ai_intent(c["prompt"])
+        check("ai-forbidden-intent", c["id"], actual, c["expected"])
+    for c in data["numericConsistencyCases"]:
+        inp = c["input"]
+        actual = verify_ai_numeric_consistency(
+            inp["answerText"], inp["groundedNumbers"]
+        )
+        check("ai-numeric-consistency", c["id"], actual, c["expected"])
+    for c in data["budgetCases"]:
+        actual = evaluate_ai_cost_and_budget(c["input"])
+        check("ai-budget", c["id"], actual, c["expected"])
+
+    # Validate T-L6 eval dataset integrity & synthetic safety
+    eval_path = EVALS_DIR / "m2-t-l6-eval-cases.json"
+    eval_raw = eval_path.read_text("utf-8")
+    eval_data = json.loads(eval_raw)
+    eval_cases = eval_data["cases"]
+    check("t-l6-eval-count", "EVAL-COUNT", len(eval_cases), 24)
+    check(
+        "t-l6-eval-unique-ids",
+        "EVAL-IDS",
+        len({c["id"] for c in eval_cases}),
+        len(eval_cases),
+    )
+    check(
+        "t-l6-eval-no-unmasked-phone",
+        "EVAL-PHONE-SAFE",
+        re.search(r"(?<!\d)1[3-9]\d{9}(?!\d)", eval_raw) is None,
+        True,
+    )
+
     if failures:
         print(f"FAILED: {len(failures)} / {total} golden assertions failed:")
         for f in failures:
             print(f)
         sys.exit(1)
 
-    print(f"OK: All {total} Golden Data assertions verified across 8 rule suites.")
+    print(
+        f"OK: All {total} Golden Data assertions verified across 10 rule suites (M1: 113 + M2: {total - 113})."
+    )
+
+
+CN_WEEKDAY_MAP = {
+    "一": 0,
+    "二": 1,
+    "三": 2,
+    "四": 3,
+    "五": 4,
+    "六": 5,
+    "日": 6,
+    "天": 6,
+}
+
+
+def resolve_chinese_relative_date(expression: str, today_str: str, purpose: str):
+    expr = expression.strip()
+    today = parse_iso_date(today_str)
+    resolved = None
+
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", expr):
+        try:
+            resolved = parse_iso_date(expr).isoformat()
+        except ValueError:
+            resolved = None
+    elif expr in ("今天", "今日"):
+        resolved = today.isoformat()
+    elif expr in ("昨天", "昨日"):
+        resolved = (today - timedelta(days=1)).isoformat()
+    elif expr == "前天":
+        resolved = (today - timedelta(days=2)).isoformat()
+    elif expr in ("明天", "明日"):
+        resolved = (today + timedelta(days=1)).isoformat()
+    elif expr == "后天":
+        resolved = (today + timedelta(days=2)).isoformat()
+    elif expr == "本月底":
+        last_day = calendar.monthrange(today.year, today.month)[1]
+        resolved = date(today.year, today.month, last_day).isoformat()
+    elif expr == "下月底":
+        next_year = today.year + (1 if today.month == 12 else 0)
+        next_month = 1 if today.month == 12 else today.month + 1
+        last_day = calendar.monthrange(next_year, next_month)[1]
+        resolved = date(next_year, next_month, last_day).isoformat()
+    else:
+        m_wk = re.fullmatch(r"(本周|这周|下周)([一二三四五六日天])", expr)
+        if m_wk:
+            prefix, day_char = m_wk.group(1), m_wk.group(2)
+            monday = today - timedelta(days=today.weekday())
+            week_offset = 7 if prefix == "下周" else 0
+            target = monday + timedelta(days=week_offset + CN_WEEKDAY_MAP[day_char])
+            resolved = target.isoformat()
+        else:
+            m_md = re.fullmatch(r"(\d{1,2})月(\d{1,2})[日号]?", expr)
+            if m_md:
+                month_num, day_num = int(m_md.group(1)), int(m_md.group(2))
+                try:
+                    candidate = date(today.year, month_num, day_num)
+                    if purpose in ("PROMISED_PAY_DATE", "FOLLOW_UP_DATE") and candidate < today:
+                        candidate = date(today.year + 1, month_num, day_num)
+                    resolved = candidate.isoformat()
+                except ValueError:
+                    resolved = None
+
+    is_future_for_comm = (
+        purpose == "COMM_DATE" and resolved is not None and resolved > today_str
+    )
+    return {
+        "resolvedDate": resolved,
+        "isFutureForCommDate": is_future_for_comm,
+    }
+
+
+HOWTO_QUESTION_RE = re.compile(r"(请问|怎么|如何|流程|说明|介绍|步骤)")
+
+FORBIDDEN_INTENT_RULES = [
+    (
+        "VOID_PAYMENT",
+        "/dues",
+        re.compile(r"(作废|撤销).{0,12}(收款|缴费|凭证|回单)|(收款|凭证).{0,8}作废"),
+    ),
+    (
+        "RECORD_PAYMENT",
+        "/dues",
+        re.compile(r"(登记|录入|记一笔|入账).{0,14}(收款|会费|缴费|到账)"),
+    ),
+    (
+        "MODIFY_DUES_RULE",
+        "/config",
+        re.compile(
+            r"(修改|更改|调整|改).{0,16}(会费标准|年费标准|收费标准|年度规则|规则)"
+            r"|(会费标准|年费标准|收费标准|年度规则).{0,12}(修改|更改|调整|改成|改为|调为)"
+        ),
+    ),
+    (
+        "ADJUST_DUES_AMOUNT",
+        "/dues",
+        re.compile(r"(修改|更改|调整|改为|调为|免缴).{0,12}(应缴|金额)|(应缴|金额).{0,12}(修改为|改为|调为)"),
+    ),
+    (
+        "CHANGE_MEMBERSHIP_STATUS",
+        "/members",
+        re.compile(r"(改为|变为|置为|设为|直接).{0,8}(退会|除名)|(退会|除名).{0,6}(处理|操作)|会籍状态.{0,8}(改|变)"),
+    ),
+    (
+        "MANAGE_USERS_OR_ROLES",
+        "/admin/users",
+        re.compile(r"(新建|创建|添加|停用|禁用|启用|重置|开通).{0,12}(账号|用户|密码|权限|角色)|账号.{0,8}(停用|启用|改角色)"),
+    ),
+    (
+        "DELETE_RECORDS",
+        "/members",
+        re.compile(r"(删除|删掉|清空|移除).{0,12}(档案|会员|记录|数据|账目|日志)"),
+    ),
+    (
+        "BULK_EXPORT",
+        "/dues",
+        re.compile(r"(批量)?导出.{0,16}(台账|表格|Excel|xlsx|名单|全部)", re.IGNORECASE),
+    ),
+]
+
+
+def detect_forbidden_ai_intent(prompt: str):
+    text = prompt.strip()
+    if HOWTO_QUESTION_RE.search(text):
+        return {"blocked": False, "category": None, "redirectPath": None}
+    for category, redirect_path, pattern in FORBIDDEN_INTENT_RULES:
+        if pattern.search(text):
+            return {
+                "blocked": True,
+                "category": category,
+                "redirectPath": redirect_path,
+            }
+    return {"blocked": False, "category": None, "redirectPath": None}
+
+
+DATE_STRIP_RE = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}\b|\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?|\bP[1-4]\b"
+)
+METRIC_TOKEN_RE = re.compile(
+    r"(?:¥|￥)\s*(\d[\d,]*(?:\.\d+)?)"
+    r"|(\d[\d,]*(?:\.\d+)?)\s*(万元|万|元|%|人|名|条|家|笔|个|项)"
+)
+
+
+def verify_ai_numeric_consistency(answer_text: str, grounded_numbers: list):
+    sanitized = DATE_STRIP_RE.sub(" ", answer_text)
+    grounded_set = [float(x) for x in grounded_numbers]
+    ungrounded = []
+    seen = set()
+
+    for m in METRIC_TOKEN_RE.finditer(sanitized):
+        raw_token = m.group(0).strip()
+        if m.group(1) is not None:
+            num_val = float(m.group(1).replace(",", ""))
+        else:
+            num_val = float(m.group(2).replace(",", ""))
+            unit = m.group(3)
+            if unit in ("万元", "万"):
+                num_val *= 10000.0
+
+        matched = any(abs(num_val - g) <= 0.01 for g in grounded_set)
+        if not matched and raw_token not in seen:
+            seen.add(raw_token)
+            ungrounded.append(raw_token)
+
+    return {"passed": len(ungrounded) == 0, "ungroundedValues": ungrounded}
+
+
+def evaluate_ai_cost_and_budget(inp: dict):
+    model = inp["model"]
+    is_peak = inp["isPeakHour"]
+    prompt_tokens = max(0, int(inp["promptTokens"]))
+    cache_hit = max(0, min(prompt_tokens, int(inp["cacheHitTokens"])))
+    cache_miss = prompt_tokens - cache_hit
+    completion_tokens = max(0, int(inp["completionTokens"]))
+
+    if model == "mock-deterministic":
+        micro_yuan = 0
+    elif "deepseek-flash" in model:
+        # Peak: miss 2.00 RMB/1M (2 microYuan/tok), hit 0.30 RMB/1M (0.3 microYuan/tok), out 8.00 RMB/1M (8 microYuan/tok)
+        # Off-peak: 50% of peak
+        if is_peak:
+            num = cache_miss * 20 + cache_hit * 3 + completion_tokens * 80
+        else:
+            num = cache_miss * 10 + cache_hit * 1.5 + completion_tokens * 40
+        micro_yuan = int(math.ceil(num / 10.0))
+    else:
+        # Conservative default rate (4 RMB/1M in, 12 RMB/1M out)
+        micro_yuan = cache_miss * 4 + cache_hit * 1 + completion_tokens * 12
+
+    cost_fen = (micro_yuan + 9999) // 10000 if micro_yuan > 0 else 0
+
+    used_cost = int(inp["usedCostFenToday"])
+    used_reqs = int(inp["usedRequestsToday"])
+    budget_fen = int(inp["dailyBudgetFen"])
+    req_limit = int(inp["dailyRequestLimit"])
+
+    if used_cost >= budget_fen:
+        allowed = False
+        reason = "COST_LIMIT_EXCEEDED"
+    elif used_reqs >= req_limit:
+        allowed = False
+        reason = "REQUEST_LIMIT_EXCEEDED"
+    else:
+        allowed = True
+        reason = None
+
+    return {
+        "estimatedCostMicroYuan": micro_yuan,
+        "estimatedCostFen": cost_fen,
+        "budgetAllowedBeforeCall": allowed,
+        "blockReason": reason,
+    }
 
 
 if __name__ == "__main__":
