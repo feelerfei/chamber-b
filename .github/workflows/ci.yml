@@ -1,0 +1,77 @@
+name: CI Gate (T-L1 / T-L2 / T-L4)
+
+on:
+  push:
+    branches:
+      - main
+      - 'dev/**'
+  pull_request:
+    branches:
+      - main
+      - 'dev/**'
+
+jobs:
+  verify:
+    name: Lint, Typecheck, Build, Compliance & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres-test:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: chamber_test
+          POSTGRES_USER: chamber_test
+          POSTGRES_PASSWORD: replace_with_local_test_password
+          TZ: Asia/Shanghai
+        ports:
+          - 54331:5432
+        options: >-
+          --health-cmd="pg_isready -U chamber_test -d chamber_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      TZ: Asia/Shanghai
+      APP_ENV: test
+      TEST_DATABASE_URL: postgresql://chamber_test:replace_with_local_test_password@127.0.0.1:54331/chamber_test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: T-L4 Lint
+        run: pnpm lint
+
+      - name: T-L4 Typecheck
+        run: pnpm typecheck
+
+      - name: T-L4 Build
+        run: pnpm build
+
+      - name: T-L4 License Compliance Scan
+        run: pnpm check:licenses
+
+      - name: T-L4 Secrets & PII Static Scan
+        run: pnpm check:secrets
+
+      - name: T-L1 Unit Tests
+        run: pnpm test:unit
+
+      - name: T-L2 Real PostgreSQL Integration Tests
+        run: pnpm test:integration

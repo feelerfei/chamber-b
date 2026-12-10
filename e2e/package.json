@@ -1,0 +1,15 @@
+{
+  "name": "@chamber/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "node -e \"console.log('@chamber/e2e has no build artifact')\"",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "exceljs": "^4.4.0"
+  }
+}

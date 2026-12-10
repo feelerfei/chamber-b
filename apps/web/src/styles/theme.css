@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+/* ============================================================================
+ * 天津市宁夏商会 · 沉稳商会视觉色板与系统字体基线（Spec 01 §6.2）
+ * 零外网字体 CDN 依赖，适配中国大陆内网与 390px 移动视口
+ * ============================================================================ */
+@theme {
+  /* 商会品牌主色（墨绿） */
+  --color-pine: #163A2B;
+  --color-pine-deep: #0F291E;
+  --color-pine-hover: #1F4F3B;
+
+  /* 页面与卡片暖白基色 */
+  --color-warm-paper: #F7F5F0;
+  --color-warm-card: #FFFFFF;
+  --color-warm-border: #E5E0D5;
+
+  /* 铜金点缀色 */
+  --color-bronze: #B08938;
+  --color-bronze-soft: #FBF6EA;
+
+  /* 文本层级 */
+  --color-ink: #1C2520;
+  --color-ink-muted: #526158;
+
+  /* 会费与业务语义色 */
+  --color-status-overdue: #B91C1C;
+  --color-status-deferred: #B45309;
+  --color-status-pending: #475569;
+  --color-status-paid: #15803D;
+
+  /* 系统原生中文字体栈 */
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  --font-serif: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+}
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--color-warm-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+}

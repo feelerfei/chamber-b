@@ -1,0 +1,31 @@
+{
+  "name": "@chamber/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/server.js",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "db:provision-app-role": "tsx src/db/provision-app-role.ts",
+    "db:bootstrap-admin": "tsx src/db/bootstrap-admin.ts",
+    "db:seed-dev": "tsx src/db/seed-dev-admin.ts",
+    "db:seed-acceptance": "tsx src/db/seed-acceptance.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@chamber/contracts": "workspace:*",
+    "@chamber/domain": "workspace:*",
+    "@fastify/multipart": "^10.1.9",
+    "exceljs": "^4.4.0",
+    "fastify": "^5.2.2",
+    "pg": "^8.14.1",
+    "pino": "^9.6.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.11.11"
+  }
+}

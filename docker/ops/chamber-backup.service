@@ -1,0 +1,16 @@
+[Unit]
+Description=Tianjin Ningxia Chamber System Daily Encrypted Backup
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/chamber-b
+Environment=TZ=Asia/Shanghai
+EnvironmentFile=/opt/chamber-b/.env.prod
+ExecStart=/bin/bash -c 'set -euo pipefail; PG_CONTAINER=chamber-b-postgres-prod PGUSER="$${POSTGRES_USER}" PGDATABASE="$${POSTGRES_DB}" UPLOADS_DIR="$${CHAMBER_UPLOADS_DIR:-/var/lib/chamber/uploads}" /opt/chamber-b/scripts/backup-prod.sh'
+StandardOutput=journal
+StandardError=journal
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
