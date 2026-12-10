@@ -10,6 +10,7 @@ import {
   ReceiptText,
   ScrollText,
   Settings,
+  Sparkles,
   UserCog,
   Users,
   X,
@@ -33,6 +34,12 @@ const NAV_MENU_ITEMS: readonly NavMenuItem[] = [
     label: '理事长工作台',
     icon: Briefcase,
     anyPermissions: ['workbench:read'],
+  },
+  {
+    to: '/ai',
+    label: 'AI 助手',
+    icon: Sparkles,
+    anyPermissions: ['ai:use'],
   },
   {
     to: '/members',

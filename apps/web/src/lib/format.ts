@@ -56,6 +56,14 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   DUES_PAYMENT_VOIDED: '作废会费收款',
   DUES_LEDGER_EXPORTED: '导出会费台账',
   DUES_COMMUNICATION_RECORDED: '登记催缴沟通记录',
+  AI_CHAT_QUERY: 'AI 只读查询',
+  AI_CHAT_QUERIED: 'AI 只读查询',
+  AI_FORBIDDEN_INTENT_BLOCKED: 'AI 高危写意图拦截',
+  AI_BUDGET_TRIPPED: 'AI 每日预算/次数熔断',
+  AI_DRAFT_CREATED: '生成 AI 待确认草稿',
+  AI_DRAFT_CONFIRMED: '人工确认 AI 草稿入库',
+  AI_DRAFT_DISCARDED: '放弃 AI 草稿',
+  AI_ID_CARD_PHOTO_REJECTED: '拒收疑似身份证照片',
 };
 
 const AUDIT_TARGET_LABELS: Record<string, string> = {
@@ -69,6 +77,8 @@ const AUDIT_TARGET_LABELS: Record<string, string> = {
   DUES_PAYMENT: '会费收款',
   DUES_COMMUNICATION: '催缴沟通',
   SYSTEM: '系统配置',
+  AI_ASSISTANT: 'AI 助手',
+  AI_DRAFT: 'AI 草稿',
 };
 
 export function formatAuditAction(action: string): string {

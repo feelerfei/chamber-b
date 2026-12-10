@@ -3,6 +3,7 @@ import {
   formatAuditSnapshotForDisplay,
   sanitizeAuditSnapshotForDisplay,
 } from '../src/lib/audit-display.js';
+import { formatAuditAction, formatAuditTargetType } from '../src/lib/format.js';
 
 const RAW_UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
 
@@ -54,5 +55,36 @@ describe('T9 m-06 audit snapshot display sanitizer', () => {
         memberId: '9d4dd5e5-23be-4499-b0fa-c5cbc06fb506',
       }),
     ).toBe('无业务字段变更');
+  });
+});
+
+describe('T13 M2 AI audit action and targetType Chinese display labels', () => {
+  it('maps all M2 AI audit actions to Chinese labels without returning raw action codes', () => {
+    const m2Actions = [
+      'AI_CHAT_QUERY',
+      'AI_CHAT_QUERIED',
+      'AI_FORBIDDEN_INTENT_BLOCKED',
+      'AI_BUDGET_TRIPPED',
+      'AI_DRAFT_CREATED',
+      'AI_DRAFT_CONFIRMED',
+      'AI_DRAFT_DISCARDED',
+      'AI_ID_CARD_PHOTO_REJECTED',
+    ] as const;
+
+    for (const action of m2Actions) {
+      const label = formatAuditAction(action);
+      expect(label).not.toBe(action);
+      expect(/[\u4e00-\u9fa5]/.test(label)).toBe(true);
+    }
+
+    expect(formatAuditAction('AI_CHAT_QUERY')).toBe(formatAuditAction('AI_CHAT_QUERIED'));
+    expect(formatAuditAction('AI_ID_CARD_PHOTO_REJECTED')).toContain('身份证');
+    expect(formatAuditAction('AI_FORBIDDEN_INTENT_BLOCKED')).toContain('拦截');
+    expect(formatAuditAction('AI_BUDGET_TRIPPED')).toContain('熔断');
+  });
+
+  it('maps AI_ASSISTANT and AI_DRAFT target types to Chinese labels', () => {
+    expect(formatAuditTargetType('AI_ASSISTANT')).toBe('AI 助手');
+    expect(formatAuditTargetType('AI_DRAFT')).toBe('AI 草稿');
   });
 });

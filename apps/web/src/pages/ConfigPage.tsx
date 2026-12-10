@@ -1,12 +1,21 @@
 import type { DictionaryItemDto, DictionaryType } from '@chamber/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookMarked, Layers, Plus, ReceiptText, Save, SlidersHorizontal } from 'lucide-react';
+import {
+  BookMarked,
+  Layers,
+  Plus,
+  ReceiptText,
+  Save,
+  SlidersHorizontal,
+  Sparkles,
+} from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { AiConfigPanel } from '../components/AiConfigPanel';
 import { AppShell } from '../components/AppShell';
 import { DuesRulesPanel } from '../components/DuesRulesPanel';
 import { ApiClientError, configApi } from '../lib/api-client';
 
-type ConfigTab = 'UNIT_TYPE' | 'INDUSTRY' | 'SYSTEM_CONFIG' | 'DUES_RULES';
+type ConfigTab = 'UNIT_TYPE' | 'INDUSTRY' | 'SYSTEM_CONFIG' | 'DUES_RULES' | 'AI_BUDGET';
 
 interface EditableDictRow {
   code: string;
@@ -398,6 +407,20 @@ export function ConfigPage() {
             <ReceiptText className="w-3.5 h-3.5" aria-hidden="true" />
             年度会费规则
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'AI_BUDGET'}
+            onClick={() => setActiveTab('AI_BUDGET')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+              activeTab === 'AI_BUDGET'
+                ? 'bg-pine text-white'
+                : 'text-ink hover:bg-warm-paper'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            AI 预算与监控
+          </button>
         </div>
 
         {/* 内容区 */}
@@ -493,8 +516,20 @@ export function ConfigPage() {
                 </button>
               </div>
             </form>
-          ) : (
+          ) : activeTab === 'DUES_RULES' ? (
             <DuesRulesPanel
+              onSuccess={(msg) => {
+                setBannerError(null);
+                setBannerSuccess(msg);
+              }}
+              onError={(msg) => {
+                setBannerSuccess(null);
+                setBannerError(msg);
+              }}
+            />
+          ) : (
+            <AiConfigPanel
+              systemConfigs={data?.systemConfigs ?? []}
               onSuccess={(msg) => {
                 setBannerError(null);
                 setBannerSuccess(msg);

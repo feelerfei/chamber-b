@@ -1,5 +1,5 @@
 import type { PermissionCode } from '@chamber/contracts';
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './lib/AuthProvider';
 import { useAuth } from './lib/auth-context';
@@ -15,6 +15,10 @@ import { MembersListPage } from './pages/MembersListPage';
 import { NoAccessPage } from './pages/NoAccessPage';
 import { StatsPage } from './pages/StatsPage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
+
+const AiAssistantPage = lazy(() =>
+  import('./pages/AiAssistantPage').then((mod) => ({ default: mod.AiAssistantPage })),
+);
 
 function LoadingScreen() {
   return (
@@ -85,6 +89,16 @@ export function App() {
             element={
               <RequirePermission anyOf={['workbench:read']}>
                 <WorkbenchPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/ai"
+            element={
+              <RequirePermission anyOf={['ai:use']}>
+                <Suspense fallback={<LoadingScreen />}>
+                  <AiAssistantPage />
+                </Suspense>
               </RequirePermission>
             }
           />

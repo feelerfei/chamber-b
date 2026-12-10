@@ -2,6 +2,16 @@ import type {
   AddOrganizationContactRequest,
   AdjustDuesAmountRequest,
   AdminUserDto,
+  AiChatRequest,
+  AiChatResponseData,
+  AiConfirmedTargetType,
+  AiConversationSummaryDto,
+  AiDraftDto,
+  AiDraftStatus,
+  AiDraftType,
+  AiMessageDto,
+  AiStatusDto,
+  AiUsageSummaryResponseData,
   ApiErrorEnvelope,
   AuditLogDto,
   AuthUserDto,
@@ -9,12 +19,15 @@ import type {
   ChangeMemberStatusRequest,
   ChangeMemberTitleRequest,
   ChangePasswordRequest,
+  ConfirmAiDraftRequest,
   CreateAdminUserRequest,
+  CreateCommunicationDraftRequest,
   CreateDuesCommunicationRequestInput,
   CreateDuesPaymentRequestInput,
   CreateMemberRequest,
   DictionariesResponseData,
   DictionaryType,
+  DiscardAiDraftRequest,
   DuesAssessmentDetailDto,
   DuesAssessmentListItemDto,
   DuesCommunicationDto,
@@ -370,10 +383,14 @@ export const configApi = {
     });
   },
   updateSystemConfigs(payload: UpdateSystemConfigsRequest): Promise<DictionariesResponseData> {
-    return apiRequest<DictionariesResponseData>('/api/v1/config/dictionaries/SYSTEM_CONFIG', {
-      method: 'PUT',
+    return apiRequest<DictionariesResponseData>('/api/v1/config/system', {
+      method: 'PATCH',
       body: payload,
     });
+  },
+  getAiUsage(days = 30): Promise<AiUsageSummaryResponseData> {
+    const qs = buildQueryString({ days });
+    return apiRequest<AiUsageSummaryResponseData>(`/api/v1/config/ai-usage${qs}`);
   },
 };
 
@@ -782,3 +799,107 @@ export const statsApi = {
     return apiRequest<StatsOverviewResponseData>(`/api/v1/stats/overview${qs}`);
   },
 };
+
+export interface AiConversationsListParams {
+  page?: number;
+  pageSize?: number;
+}
+
+export interface AiDraftsListParams {
+  page?: number;
+  pageSize?: number;
+  status?: AiDraftStatus;
+  draftType?: AiDraftType;
+}
+
+export interface AiConversationMessagesResponseData {
+  conversation: AiConversationSummaryDto;
+  items: AiMessageDto[];
+}
+
+export interface ConfirmAiDraftResponseData {
+  draft: AiDraftDto;
+  confirmedTargetType: AiConfirmedTargetType;
+  confirmedTargetId: string;
+  redirectPath: string;
+}
+
+export const aiApi = {
+  getStatus(): Promise<AiStatusDto> {
+    return apiRequest<AiStatusDto>('/api/v1/ai/status');
+  },
+  listConversations(
+    params: AiConversationsListParams = {},
+  ): Promise<PaginatedData<AiConversationSummaryDto>> {
+    const qs = buildQueryString({
+      page: params.page,
+      pageSize: params.pageSize,
+    });
+    return apiRequest<PaginatedData<AiConversationSummaryDto>>(`/api/v1/ai/conversations${qs}`);
+  },
+  getConversationMessages(conversationId: string): Promise<AiConversationMessagesResponseData> {
+    return apiRequest<AiConversationMessagesResponseData>(
+      `/api/v1/ai/conversations/${encodeURIComponent(conversationId)}/messages`,
+    );
+  },
+  chat(payload: AiChatRequest): Promise<AiChatResponseData> {
+    return apiRequest<AiChatResponseData>('/api/v1/ai/chat', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  createCommunicationDraft(payload: CreateCommunicationDraftRequest): Promise<AiDraftDto> {
+    return apiRequest<AiDraftDto>('/api/v1/ai/drafts/communication', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  createMemberFromPhotoDraft(file: File): Promise<AiDraftDto> {
+    const formData = new FormData();
+    formData.append('file', file);
+    return apiUpload<AiDraftDto>('/api/v1/ai/drafts/member-from-photo', formData);
+  },
+  listDrafts(params: AiDraftsListParams = {}): Promise<PaginatedData<AiDraftDto>> {
+    const qs = buildQueryString({
+      page: params.page,
+      pageSize: params.pageSize,
+      status: params.status,
+      draftType: params.draftType,
+    });
+    return apiRequest<PaginatedData<AiDraftDto>>(`/api/v1/ai/drafts${qs}`);
+  },
+  getDraft(draftId: string): Promise<AiDraftDto> {
+    return apiRequest<AiDraftDto>(`/api/v1/ai/drafts/${encodeURIComponent(draftId)}`);
+  },
+  confirmDraft(
+    draftId: string,
+    payload: ConfirmAiDraftRequest,
+  ): Promise<ConfirmAiDraftResponseData> {
+    return apiRequest<ConfirmAiDraftResponseData>(
+      `/api/v1/ai/drafts/${encodeURIComponent(draftId)}/confirm`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
+  },
+  discardDraft(draftId: string, payload: DiscardAiDraftRequest = {}): Promise<AiDraftDto> {
+    return apiRequest<AiDraftDto>(`/api/v1/ai/drafts/${encodeURIComponent(draftId)}/discard`, {
+      method: 'POST',
+      body: payload,
+    });
+  },
+};
+
+export const getAiStatus = aiApi.getStatus;
+export const listAiConversations = aiApi.listConversations;
+export const getAiConversationMessages = aiApi.getConversationMessages;
+export const sendAiChat = aiApi.chat;
+export const createCommunicationDraft = aiApi.createCommunicationDraft;
+export const createMemberFromPhotoDraft = aiApi.createMemberFromPhotoDraft;
+export const listAiDrafts = aiApi.listDrafts;
+export const getAiDraft = aiApi.getDraft;
+export const confirmAiDraft = aiApi.confirmDraft;
+export const discardAiDraft = aiApi.discardDraft;
+export const getAiUsageSummary = configApi.getAiUsage;
+export const updateSystemConfigs = configApi.updateSystemConfigs;
