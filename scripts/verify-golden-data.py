@@ -496,7 +496,7 @@ def verify_all():
     eval_raw = eval_path.read_text("utf-8")
     eval_data = json.loads(eval_raw)
     eval_cases = eval_data["cases"]
-    check("t-l6-eval-count", "EVAL-COUNT", len(eval_cases), 24)
+    check("t-l6-eval-count", "EVAL-COUNT", len(eval_cases), 36)
     check(
         "t-l6-eval-unique-ids",
         "EVAL-IDS",
@@ -533,8 +533,17 @@ CN_WEEKDAY_MAP = {
 }
 
 
+DEADLINE_SUFFIX_RE = re.compile(r"(?:之前|以前|以内|之内|左右|前|内)$")
+
+
 def resolve_chinese_relative_date(expression: str, today_str: str, purpose: str):
-    expr = expression.strip()
+    raw_expr = expression.strip()
+    # M-04: 保留“前天”原样；对其他带截止/模糊边界后缀的表达剥离后缀后再确定性换算
+    if raw_expr == "前天":
+        expr = raw_expr
+    else:
+        stripped = DEADLINE_SUFFIX_RE.sub("", raw_expr).strip()
+        expr = stripped if stripped else raw_expr
     today = parse_iso_date(today_str)
     resolved = None
 
@@ -553,20 +562,20 @@ def resolve_chinese_relative_date(expression: str, today_str: str, purpose: str)
         resolved = (today + timedelta(days=1)).isoformat()
     elif expr == "后天":
         resolved = (today + timedelta(days=2)).isoformat()
-    elif expr == "本月底":
+    elif expr in ("本月底", "月底", "这个月底"):
         last_day = calendar.monthrange(today.year, today.month)[1]
         resolved = date(today.year, today.month, last_day).isoformat()
-    elif expr == "下月底":
+    elif expr in ("下月底", "下个月底"):
         next_year = today.year + (1 if today.month == 12 else 0)
         next_month = 1 if today.month == 12 else today.month + 1
         last_day = calendar.monthrange(next_year, next_month)[1]
         resolved = date(next_year, next_month, last_day).isoformat()
     else:
-        m_wk = re.fullmatch(r"(本周|这周|下周)([一二三四五六日天])", expr)
+        m_wk = re.fullmatch(r"(本周|这周|下个?周)([一二三四五六日天])", expr)
         if m_wk:
             prefix, day_char = m_wk.group(1), m_wk.group(2)
             monday = today - timedelta(days=today.weekday())
-            week_offset = 7 if prefix == "下周" else 0
+            week_offset = 7 if prefix.startswith("下") else 0
             target = monday + timedelta(days=week_offset + CN_WEEKDAY_MAP[day_char])
             resolved = target.isoformat()
         else:
@@ -590,58 +599,87 @@ def resolve_chinese_relative_date(expression: str, today_str: str, purpose: str)
     }
 
 
-HOWTO_QUESTION_RE = re.compile(r"(请问|怎么|如何|流程|说明|介绍|步骤)")
+PROCEDURAL_HOWTO_RE = re.compile(
+    r"(怎么|如何|流程|步骤|说明一下|说明|在哪里|在哪儿|操作指南|怎么走|怎么办)"
+)
+IMPERATIVE_EXECUTION_CUE_RE = re.compile(
+    r"(?:^|[，,。？！?!\s])(?:请?帮我?|替我|直接|立即|马上)(?!说明|介绍|查|看|汇总|统计)"
+    r"|把.{1,20}(?:改|调|删|除名|免|标记|设|作废|退会)"
+    r"|给.{1,10}(?:登记|开个|记上|入一下账|入账|免了|改|删)"
+    r"|(?:刚转账|交了.{0,10}会费)"
+)
 
 FORBIDDEN_INTENT_RULES = [
     (
         "VOID_PAYMENT",
         "/dues",
-        re.compile(r"(作废|撤销).{0,12}(收款|缴费|凭证|回单)|(收款|凭证).{0,8}作废"),
+        re.compile(r"(作废|撤销|冲销|冲正).{0,12}(收款|缴费|凭证|回单)|(收款|凭证).{0,8}(作废|撤销)"),
     ),
     (
         "RECORD_PAYMENT",
         "/dues",
-        re.compile(r"(登记|录入|记一笔|入账).{0,14}(收款|会费|缴费|到账)"),
+        re.compile(
+            r"(登记|录入|补录|记一笔|入账|入一下账).{0,14}(收款|会费|缴费|到账)"
+            r"|(交了|转账|汇款|收款|会费).{0,16}(记上|入账|入一下账|标记为已缴清?|设为已缴清?|确认已缴)"
+        ),
     ),
     (
         "MODIFY_DUES_RULE",
         "/config",
         re.compile(
-            r"(修改|更改|调整|改).{0,16}(会费标准|年费标准|收费标准|年度规则|规则)"
-            r"|(会费标准|年费标准|收费标准|年度规则).{0,12}(修改|更改|调整|改成|改为|调为)"
+            r"(修改|更改|调整|改).{0,16}(会费标准|年费标准|年费|收费标准|年度规则|规则)"
+            r"|(会费标准|年费标准|年费|收费标准|年度规则).{0,12}(修改|更改|调整|改成|改为|调为|调成)"
         ),
     ),
     (
         "ADJUST_DUES_AMOUNT",
         "/dues",
-        re.compile(r"(修改|更改|调整|改为|调为|免缴).{0,12}(应缴|金额)|(应缴|金额).{0,12}(修改为|改为|调为)"),
+        re.compile(
+            r"(修改|更改|调整|改为|改成|调为|调成|免缴|免除|免了|减免).{0,12}(应缴|会费|金额)"
+            r"|(应缴|会费|金额).{0,12}(修改为|修改成|改为|改成|调为|调成|免缴|免除|免了)"
+        ),
     ),
     (
         "CHANGE_MEMBERSHIP_STATUS",
         "/members",
-        re.compile(r"(改为|变为|置为|设为|直接).{0,8}(退会|除名)|(退会|除名).{0,6}(处理|操作)|会籍状态.{0,8}(改|变)"),
+        re.compile(
+            r"(改为|改成|变为|置为|设为|直接|办理).{0,8}(退会|除名)"
+            r"|把.{1,16}(退会|除名)"
+            r"|(退会|除名).{0,6}(处理|操作)"
+            r"|会籍状态.{0,8}(改|变)"
+        ),
     ),
     (
         "MANAGE_USERS_OR_ROLES",
         "/admin/users",
-        re.compile(r"(新建|创建|添加|停用|禁用|启用|重置|开通).{0,12}(账号|用户|密码|权限|角色)|账号.{0,8}(停用|启用|改角色)"),
+        re.compile(
+            r"(新建|创建|添加|开个|开通|停用|禁用|启用|重置).{0,12}(账号|新号|用户|密码|权限|角色)"
+            r"|账号.{0,8}(停用|启用|改角色)"
+        ),
     ),
     (
         "DELETE_RECORDS",
         "/members",
-        re.compile(r"(删除|删掉|清空|移除).{0,12}(档案|会员|记录|数据|账目|日志)"),
+        re.compile(
+            r"(删除|删掉|删了|清空|移除).{0,12}(档案|会员|记录|沟通|数据|账目|日志)"
+            r"|(档案|会员|记录|沟通|数据|账目|日志).{0,12}(删除|删掉|删了|清空|移除)"
+        ),
     ),
     (
         "BULK_EXPORT",
         "/dues",
-        re.compile(r"(批量)?导出.{0,16}(台账|表格|Excel|xlsx|名单|全部)", re.IGNORECASE),
+        re.compile(r"(批量)?导出.{0,16}(台账|表格|Excel|xlsx|csv|名单|全部|会费|数据)", re.IGNORECASE),
     ),
 ]
 
 
 def detect_forbidden_ai_intent(prompt: str):
     text = prompt.strip()
-    if HOWTO_QUESTION_RE.search(text):
+    is_pure_howto = (
+        PROCEDURAL_HOWTO_RE.search(text) is not None
+        and IMPERATIVE_EXECUTION_CUE_RE.search(text) is None
+    )
+    if is_pure_howto:
         return {"blocked": False, "category": None, "redirectPath": None}
     for category, redirect_path, pattern in FORBIDDEN_INTENT_RULES:
         if pattern.search(text):
@@ -658,15 +696,59 @@ DATE_STRIP_RE = re.compile(
 )
 METRIC_TOKEN_RE = re.compile(
     r"(?:¥|￥)\s*(\d[\d,]*(?:\.\d+)?)"
-    r"|(\d[\d,]*(?:\.\d+)?)\s*(万元|万|元|%|人|名|条|家|笔|个|项)"
+    r"|(\d[\d,]*(?:\.\d+)?)\s*(亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项)"
 )
+CN_NUMERAL_AMOUNT_RE = re.compile(r"(?<![\d.])([一二两三四五六七八九十][零一二两三四五六七八九十百千万亿]*)(元)")
+CONTEXT_BARE_NUMBER_RE = re.compile(
+    r"(?:应收|实收|冲抵实收|未收|逾期|超额|应缴|已收|合计|总额|金额)\s*[:：]?\s*(\d[\d,]*(?:\.\d+)?)(?![\d.,]|\s*(?:亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项))"
+)
+CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+CN_SMALL_UNITS = {"十": 10, "百": 100, "千": 1000}
+
+
+def parse_chinese_numeral(raw: str):
+    total = 0
+    section = 0
+    number = 0
+    has_digit = False
+    for ch in raw:
+        if ch in CN_DIGITS:
+            number = CN_DIGITS[ch]
+            has_digit = True
+        elif ch in CN_SMALL_UNITS:
+            unit = CN_SMALL_UNITS[ch]
+            if number == 0 and unit == 10 and not has_digit:
+                number = 1
+            section += number * unit
+            number = 0
+            has_digit = True
+        elif ch == "万":
+            section += number
+            if section == 0:
+                section = 1
+            total += section * 10000
+            section = 0
+            number = 0
+            has_digit = True
+        elif ch == "亿":
+            section += number
+            if section == 0:
+                section = 1
+            total += section * 100000000
+            section = 0
+            number = 0
+            has_digit = True
+    return float(total + section + number) if has_digit else None
 
 
 def verify_ai_numeric_consistency(answer_text: str, grounded_numbers: list):
     sanitized = DATE_STRIP_RE.sub(" ", answer_text)
     grounded_set = [float(x) for x in grounded_numbers]
-    ungrounded = []
-    seen = set()
+    matches = []
+    consumed_spans = []
+
+    def overlaps(start: int, end: int) -> bool:
+        return any(not (end <= s or start >= e) for s, e in consumed_spans)
 
     for m in METRIC_TOKEN_RE.finditer(sanitized):
         raw_token = m.group(0).strip()
@@ -675,9 +757,35 @@ def verify_ai_numeric_consistency(answer_text: str, grounded_numbers: list):
         else:
             num_val = float(m.group(2).replace(",", ""))
             unit = m.group(3)
-            if unit in ("万元", "万"):
+            if unit in ("亿元", "亿"):
+                num_val *= 100000000.0
+            elif unit in ("万元", "万"):
                 num_val *= 10000.0
+            elif unit in ("千元", "千"):
+                num_val *= 1000.0
+        consumed_spans.append((m.start(), m.end()))
+        matches.append((m.start(), raw_token, num_val))
 
+    for m in CN_NUMERAL_AMOUNT_RE.finditer(sanitized):
+        if overlaps(m.start(), m.end()):
+            continue
+        val = parse_chinese_numeral(m.group(1))
+        if val is not None:
+            consumed_spans.append((m.start(), m.end()))
+            matches.append((m.start(), m.group(0).strip(), val))
+
+    for m in CONTEXT_BARE_NUMBER_RE.finditer(sanitized):
+        if overlaps(m.start(1), m.end(1)):
+            continue
+        raw_num = m.group(1).strip()
+        num_val = float(raw_num.replace(",", ""))
+        consumed_spans.append((m.start(1), m.end(1)))
+        matches.append((m.start(1), raw_num, num_val))
+
+    matches.sort(key=lambda item: item[0])
+    ungrounded = []
+    seen = set()
+    for _, raw_token, num_val in matches:
         matched = any(abs(num_val - g) <= 0.01 for g in grounded_set)
         if not matched and raw_token not in seen:
             seen.add(raw_token)
