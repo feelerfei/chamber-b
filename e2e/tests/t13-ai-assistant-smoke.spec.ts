@@ -168,7 +168,9 @@ test.describe('T13 M2 Frontend AI Assistant Workbench, 390px Mobile & Config Mon
       await assertNoRawUuidInVisibleText(desktopPage);
 
       // 2. 页签一：智能只读查询（正常汇总查询 + 高危写操作拦截）
-      await desktopPage.getByRole('button', { name: '2026 年度全商会会费收缴汇总' }).click();
+      await desktopPage
+        .getByRole('button', { name: '2026 年度全商会会费收缴汇总', exact: true })
+        .click();
       await expect(desktopPage.getByTestId('ai-fact-card').first()).toBeVisible();
       await expect(desktopPage.getByTestId('ai-citation-link').first()).toBeVisible();
       await assertNoRawUuidInVisibleText(desktopPage);
@@ -279,7 +281,9 @@ test.describe('T13 M2 Frontend AI Assistant Workbench, 390px Mobile & Config Mon
       await assertNoRawUuidInVisibleText(mobilePage);
 
       // 手机端发起一次只读查询并核对事实卡片与引用链接无横向溢出
-      await mobilePage.getByRole('button', { name: '2026 年度全商会会费收缴汇总' }).click();
+      await mobilePage
+        .getByRole('button', { name: '2026 年度全商会会费收缴汇总', exact: true })
+        .click();
       await expect(mobilePage.getByTestId('ai-fact-card').first()).toBeVisible();
       await expect(mobilePage.getByTestId('ai-drafts-panel')).toBeVisible();
       await assertZeroHorizontalOverflow(mobilePage);

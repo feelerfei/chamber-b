@@ -997,10 +997,11 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
   }
 
   const samplePersonAfterVerb =
-    /(?:联系了?|致电|打给|拜访了?|走访了?|跟|给|和|向|找到)\s*([\u4e00-\u9fa5]{2,6}（示例）)/.exec(
+    /(?:联系了?|致电|打给|拜访了?|走访了?|跟|给|和|向|找到)\s*([\u4e00-\u9fa5A-Za-z0-9]{2,12}（示例）)/.exec(
       utterance,
     );
-  const samplePersonMatch = samplePersonAfterVerb ?? /([\u4e00-\u9fa5]{2,24}（示例）)/.exec(utterance);
+  const samplePersonMatch =
+    samplePersonAfterVerb ?? /([\u4e00-\u9fa5A-Za-z0-9]{2,24}（示例）)/.exec(utterance);
   if (samplePersonMatch && samplePersonMatch[1]) {
     const cleaned = samplePersonMatch[1].replace(MOCK_LEADING_VERB_RE, '').trim();
     const coreWithoutSample = cleaned.replace(/（示例）$/, '');

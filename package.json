@@ -23,6 +23,8 @@
     "db:bootstrap-admin": "pnpm --filter @chamber/api db:bootstrap-admin",
     "db:seed-acceptance": "pnpm --filter @chamber/api db:seed-acceptance",
     "generate:a01-fixture": "node scripts/generate-a01-fixture.mjs",
+    "fixtures:m2": "node scripts/generate-m2-fixtures.mjs",
+    "eval:ai": "tsx scripts/run-t-l6-eval.ts",
     "dev:api": "pnpm --filter @chamber/api dev",
     "dev:web": "pnpm --filter @chamber/web dev"
   },

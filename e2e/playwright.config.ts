@@ -45,6 +45,7 @@ export default defineConfig({
         TRUST_PROXY: '1',
         APP_ALLOWED_ORIGINS: `http://127.0.0.1:${E2E_WEB_PORT},http://localhost:${E2E_WEB_PORT}`,
         AUTH_IP_RATE_WINDOW_MAX: '200',
+        AUTH_IP_RATE_BURST_SECONDS: '30',
         AUTH_IP_RATE_BURST_MAX: '40',
       },
     },

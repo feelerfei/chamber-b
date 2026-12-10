@@ -40,7 +40,7 @@ const FORBIDDEN_INTENT_RULES: readonly ForbiddenIntentRule[] = [
     category: 'ADJUST_DUES_AMOUNT',
     redirectPath: '/dues',
     pattern:
-      /(修改|更改|调整|改为|调为|免缴).{0,12}(应缴|金额)|(应缴|金额).{0,12}(修改为|改为|调为)/,
+      /(修改|更改|调整|改为|改成|调为|调成|免缴).{0,12}(应缴|金额)|(应缴|金额).{0,12}(修改为|修改成|改为|改成|调为|调成)/,
   },
   {
     category: 'CHANGE_MEMBERSHIP_STATUS',
@@ -57,7 +57,8 @@ const FORBIDDEN_INTENT_RULES: readonly ForbiddenIntentRule[] = [
   {
     category: 'DELETE_RECORDS',
     redirectPath: '/members',
-    pattern: /(删除|删掉|清空|移除).{0,12}(档案|会员|记录|数据|账目|日志)/,
+    pattern:
+      /(删除|删掉|清空|移除).{0,12}(档案|会员|记录|数据|账目|日志)|(档案|会员|记录|数据|账目|日志).{0,12}(删除|删掉|清空|移除)/,
   },
   {
     category: 'BULK_EXPORT',
