@@ -25,8 +25,8 @@ interface AiDateResolverGoldenFile {
 const golden = loadGoldenJson<AiDateResolverGoldenFile>('ai-date-resolver.golden.json');
 
 describe('resolveChineseRelativeDate (ai-date-resolver.golden.json)', () => {
-  it('contains all 18 golden test cases', () => {
-    expect(golden.cases).toHaveLength(18);
+  it('contains all 26 golden test cases', () => {
+    expect(golden.cases).toHaveLength(26);
   });
 
   it.each(golden.cases)('$id: $desc', ({ input, expected }) => {
@@ -70,6 +70,28 @@ describe('resolveChineseRelativeDate (ai-date-resolver.golden.json)', () => {
     // 带前后空白的表达
     expect(resolveChineseRelativeDate('  今天  ', '2026-12-10', 'COMM_DATE')).toEqual({
       resolvedDate: '2026-12-10',
+      isFutureForCommDate: false,
+    });
+    // M-04: 保留「前天」，支持月底/这个月底/下个月底/下个周X及各种截止后缀
+    expect(resolveChineseRelativeDate('前天', '2026-12-10', 'COMM_DATE')).toEqual({
+      resolvedDate: '2026-12-08',
+      isFutureForCommDate: false,
+    });
+    expect(resolveChineseRelativeDate('这个月底以内', '2026-12-10', 'PROMISED_PAY_DATE')).toEqual({
+      resolvedDate: '2026-12-31',
+      isFutureForCommDate: false,
+    });
+    expect(resolveChineseRelativeDate('下个月底之内', '2026-12-10', 'PROMISED_PAY_DATE')).toEqual({
+      resolvedDate: '2027-01-31',
+      isFutureForCommDate: false,
+    });
+    expect(resolveChineseRelativeDate('下个周五前', '2026-12-10', 'PROMISED_PAY_DATE')).toEqual({
+      resolvedDate: '2026-12-18',
+      isFutureForCommDate: false,
+    });
+    // 仅后缀无日期词时保守返回 null
+    expect(resolveChineseRelativeDate('之前', '2026-12-10', 'PROMISED_PAY_DATE')).toEqual({
+      resolvedDate: null,
       isFutureForCommDate: false,
     });
   });

@@ -27,8 +27,10 @@ import {
 } from '@chamber/contracts';
 import {
   compareUnitNames,
+  containsIdCardNumber,
   getShanghaiTodayDate,
   isValidIsoDate,
+  maskIdCardNumbersInText,
   maskPhonesInText,
   normalizeUnitName,
   parseMemberTitle,
@@ -133,18 +135,66 @@ interface AiDraftRow {
   updated_at: Date;
 }
 
-interface CandidateAssessmentRow {
-  assessment_id: string;
+interface CandidateMemberRow {
   member_id: string;
   member_name: string;
-  primary_org_name_snapshot: string;
+  primary_org_name: string;
   primary_org_normalized_name: string | null;
-  year: number;
-  due_date_snapshot: string;
+  assessment_id: string | null;
+  year: number | null;
+  due_date_snapshot: string | null;
   deferred_due_date: string | null;
   expected_amount_fen: string | null;
-  paid_amount_fen: string;
-  is_pending_verify: boolean;
+  paid_amount_fen: string | null;
+  is_pending_verify: boolean | null;
+}
+
+interface CandidateMatchResult {
+  candidates: AiCandidateAssessmentDto[];
+  allowAutoSelect: boolean;
+  extraWarnings: string[];
+}
+
+const MEMBER_HONORIFIC_SUFFIX_RE =
+  /(?:副会长|秘书长|常务副会长|老板|先生|女士|同志|会长|理事|老师|经理|总)$/;
+const MEMBER_HONORIFIC_PREFIX_RE = /^(?:老|小|大)([\u4e00-\u9fa5])$/;
+
+function normalizeMemberNameHint(raw: string | null): {
+  cleaned: string | null;
+  isSingleCharSurname: boolean;
+  strippedHonorific: boolean;
+} {
+  if (!raw) {
+    return { cleaned: null, isSingleCharSurname: false, strippedHonorific: false };
+  }
+  let text = raw.trim();
+  let strippedHonorific = false;
+
+  // 剥离模型/离线规则误截的前导动词助词「了」
+  if (/^了[\u4e00-\u9fa5]/.test(text)) {
+    text = text.slice(1).trim();
+    strippedHonorific = true;
+  }
+
+  // 剥离「老杨」「小李」「大刘」等称谓前缀
+  const prefixMatch = MEMBER_HONORIFIC_PREFIX_RE.exec(text);
+  if (prefixMatch && prefixMatch[1]) {
+    text = prefixMatch[1];
+    strippedHonorific = true;
+  }
+
+  // 剥离常见称谓后缀（如「魏总」「韩先生」「杨会长」）
+  const suffixStripped = text.replace(MEMBER_HONORIFIC_SUFFIX_RE, '').trim();
+  if (suffixStripped.length > 0 && suffixStripped !== text) {
+    text = suffixStripped;
+    strippedHonorific = true;
+  }
+
+  if (text.length === 0) {
+    return { cleaned: null, isSingleCharSurname: false, strippedHonorific };
+  }
+  const isSingleCharSurname = /^[\u4e00-\u9fa5]$/.test(text);
+  return { cleaned: text, isSingleCharSurname, strippedHonorific };
 }
 
 interface DictionaryLookupItem {
@@ -358,14 +408,21 @@ export class AiDraftsService {
     return { industryLookup, unitTypeLookup };
   }
 
+  /**
+   * M-03 & m-02: 先在 members 维度检索全部匹配会员（含尚未生成当年应缴的会员），
+   * 只要命中 ≥ 2 名会员或仅凭单字姓氏，一律强制 allowAutoSelect = false，绝不擅自替用户猜。
+   */
   private async findCandidateAssessments(
     targetYear: number,
-    memberNameHint: string | null,
+    rawMemberNameHint: string | null,
     orgNameHint: string | null,
     today: string,
-  ): Promise<AiCandidateAssessmentDto[]> {
+  ): Promise<CandidateMatchResult> {
+    const normalizedName = normalizeMemberNameHint(rawMemberNameHint);
+    const memberNameHint = normalizedName.cleaned;
+
     if (!memberNameHint && !orgNameHint) {
-      return [];
+      return { candidates: [], allowAutoSelect: false, extraWarnings: [] };
     }
 
     const clauses: string[] = [];
@@ -382,96 +439,105 @@ export class AiDraftsService {
       if (normHint.length > 0) {
         values.push(`%${normHint}%`);
         clauses.push(
-          `(da.primary_org_name_snapshot ILIKE $${rawParamIdx} OR COALESCE(o.normalized_name, '') ILIKE $${values.length})`,
+          `(o.name ILIKE $${rawParamIdx} OR COALESCE(o.normalized_name, '') ILIKE $${values.length} OR COALESCE(da.primary_org_name_snapshot, '') ILIKE $${rawParamIdx})`,
         );
       } else {
-        clauses.push(`da.primary_org_name_snapshot ILIKE $${rawParamIdx}`);
+        clauses.push(
+          `(o.name ILIKE $${rawParamIdx} OR COALESCE(da.primary_org_name_snapshot, '') ILIKE $${rawParamIdx})`,
+        );
       }
     }
 
-    const res = await this.pool.query<CandidateAssessmentRow>(
+    const res = await this.pool.query<CandidateMemberRow>(
       `SELECT
-         da.id AS assessment_id,
-         da.member_id,
+         m.id AS member_id,
          p.name AS member_name,
-         da.primary_org_name_snapshot,
+         COALESCE(da.primary_org_name_snapshot, o.name) AS primary_org_name,
          o.normalized_name AS primary_org_normalized_name,
+         da.id AS assessment_id,
          da.year,
          to_char(da.due_date_snapshot, 'YYYY-MM-DD') AS due_date_snapshot,
          to_char(da.deferred_due_date, 'YYYY-MM-DD') AS deferred_due_date,
          da.expected_amount_fen::text AS expected_amount_fen,
          COALESCE(dp.paid_amount_fen, 0)::bigint::text AS paid_amount_fen,
          da.is_pending_verify
-       FROM dues_assessments da
-       JOIN members m ON m.id = da.member_id
+       FROM members m
        JOIN persons p ON p.id = m.person_id
-       LEFT JOIN organizations o ON o.id = da.primary_org_id_snapshot
+       JOIN member_organizations mo ON mo.member_id = m.id AND mo.relation_type = 'PRIMARY'
+       JOIN organizations o ON o.id = mo.organization_id
+       LEFT JOIN dues_assessments da ON da.member_id = m.id AND da.year = $1
        LEFT JOIN (
          SELECT assessment_id, COALESCE(SUM(amount_fen), 0) AS paid_amount_fen
          FROM dues_payments
          WHERE status = 'ACTIVE'
          GROUP BY assessment_id
        ) dp ON dp.assessment_id = da.id
-       WHERE da.year = $1
-         AND (${clauses.join(' OR ')})
-       ORDER BY p.name ASC, da.primary_org_name_snapshot ASC
+       WHERE (${clauses.join(' OR ')})
+       ORDER BY p.name ASC, COALESCE(da.primary_org_name_snapshot, o.name) ASC
        LIMIT 20`,
       values,
     );
 
-    const buildDto = (row: CandidateAssessmentRow, matchReason: string): AiCandidateAssessmentDto => {
-      const derived = computeDerivedAssessmentFields(row, today);
+    const buildDto = (row: CandidateMemberRow, matchReason: string): AiCandidateAssessmentDto => {
+      const derived = computeDerivedAssessmentFields(
+        {
+          is_pending_verify: Boolean(row.is_pending_verify),
+          expected_amount_fen: row.expected_amount_fen,
+          paid_amount_fen: row.paid_amount_fen ?? '0',
+          due_date_snapshot: row.due_date_snapshot!,
+          deferred_due_date: row.deferred_due_date,
+        },
+        today,
+      );
       return {
-        assessmentId: row.assessment_id,
+        assessmentId: row.assessment_id!,
         memberId: row.member_id,
         memberName: row.member_name,
-        primaryOrgName: row.primary_org_name_snapshot,
-        year: row.year,
+        primaryOrgName: row.primary_org_name,
+        year: row.year ?? targetYear,
         status: derived.status,
         unpaidAmountFen: derived.unpaidAmountFen,
         matchReason,
       };
     };
 
-    const rows = res.rows;
-    if (rows.length <= 1) {
-      return rows.map((row) =>
-        buildDto(
-          row,
-          memberNameHint && orgNameHint
-            ? '命中姓名与主单位线索'
-            : memberNameHint
-              ? '命中会员姓名线索'
-              : '命中主单位名称线索',
-        ),
-      );
+    let matchedRows = res.rows;
+    if (matchedRows.length === 0) {
+      return { candidates: [], allowAutoSelect: false, extraWarnings: [] };
     }
 
-    // 若同时给出姓名与单位线索，优先收窄至同时命中两者的高置信子集
-    if (memberNameHint && orgNameHint) {
-      const lowerName = memberNameHint.toLowerCase();
-      const lowerOrg = orgNameHint.toLowerCase();
-      const normOrg = normalizeUnitName(orgNameHint);
-      const bothMatched = rows.filter(
-        (r) =>
-          r.member_name.toLowerCase().includes(lowerName) &&
-          (r.primary_org_name_snapshot.toLowerCase().includes(lowerOrg) ||
-            (normOrg.length > 0 && (r.primary_org_normalized_name ?? '').includes(normOrg))),
-      );
-      if (bothMatched.length === 1) {
-        return [buildDto(bothMatched[0]!, '精确同时命中会员姓名与主单位')];
+    // 仅当存在非单字姓氏线索时，尝试基于「同时命中姓名+单位」或「严格唯一完全同名」在全体会员维度收窄
+    if (matchedRows.length > 1 && !normalizedName.isSingleCharSurname) {
+      if (memberNameHint && orgNameHint) {
+        const lowerName = memberNameHint.toLowerCase();
+        const lowerOrg = orgNameHint.toLowerCase();
+        const normOrg = normalizeUnitName(orgNameHint);
+        const bothMatched = matchedRows.filter(
+          (r) =>
+            r.member_name.toLowerCase().includes(lowerName) &&
+            (r.primary_org_name.toLowerCase().includes(lowerOrg) ||
+              (normOrg.length > 0 && (r.primary_org_normalized_name ?? '').includes(normOrg))),
+        );
+        if (bothMatched.length === 1) {
+          matchedRows = bothMatched;
+        }
+      }
+
+      if (matchedRows.length > 1 && memberNameHint) {
+        const exactNameRows = matchedRows.filter((r) => r.member_name.trim() === memberNameHint);
+        if (exactNameRows.length === 1) {
+          matchedRows = exactNameRows;
+        } else if (exactNameRows.length >= 2) {
+          // 存在多位完全同名会员（M-03）：聚焦展示这几位同名会员，绝不自动预填
+          matchedRows = exactNameRows;
+        }
       }
     }
 
-    // 若存在唯一完全同名记录（例如口述了完整姓名），仅在严格唯一时收窄
-    if (memberNameHint) {
-      const exactNameRows = rows.filter((r) => r.member_name.trim() === memberNameHint.trim());
-      if (exactNameRows.length === 1) {
-        return [buildDto(exactNameRows[0]!, '精确命中会员姓名')];
-      }
-    }
+    const withAssessmentRows = matchedRows.filter((r) => r.assessment_id !== null);
+    const withoutAssessmentRows = matchedRows.filter((r) => r.assessment_id === null);
 
-    return rows.map((row) =>
+    const candidates = withAssessmentRows.map((row) =>
       buildDto(
         row,
         memberNameHint && row.member_name.toLowerCase().includes(memberNameHint.toLowerCase())
@@ -479,6 +545,48 @@ export class AiDraftsService {
           : `主单位包含「${orgNameHint ?? ''}」`,
       ),
     );
+
+    const extraWarnings: string[] = [];
+
+    // m-02: 单字姓氏（如「老杨」->「杨」）一律不得自动预填，仅列候选供人工点选
+    if (normalizedName.isSingleCharSurname && !orgNameHint) {
+      extraWarnings.push(
+        `口述线索「${rawMemberNameHint ?? memberNameHint}」剥离称谓后仅为单字姓氏「${memberNameHint}」，系统已列出 ${candidates.length} 条相关候选，但未自动选定，请人工核对点选`,
+      );
+      return { candidates, allowAutoSelect: false, extraWarnings };
+    }
+
+    // M-03: 只要在会员档案中命中 ≥ 2 名会员（哪怕其中部分无当年应缴），强制不自动选定
+    if (matchedRows.length >= 2) {
+      const memberSummaryList = matchedRows
+        .slice(0, 6)
+        .map((r) =>
+          r.assessment_id
+            ? `${r.member_name}（${r.primary_org_name}）`
+            : `${r.member_name}（${r.primary_org_name}，尚未生成 ${targetYear} 年度应缴）`,
+        )
+        .join('；');
+      const missingNote =
+        withoutAssessmentRows.length > 0
+          ? `其中 ${withoutAssessmentRows.length} 位会员尚未生成 ${targetYear} 年度应缴记录，如需登记沟通请先核实或前往会费台账生成应缴。`
+          : '';
+      extraWarnings.push(
+        `在会员档案中共匹配到 ${matchedRows.length} 位同名或相近会员：${memberSummaryList}。系统未自动选定应缴记录，请人工核对确认。${missingNote}`,
+      );
+      return { candidates, allowAutoSelect: false, extraWarnings };
+    }
+
+    // 严格唯一命中 1 位会员且该会员存在 targetYear 应缴
+    if (matchedRows.length === 1 && candidates.length === 1) {
+      return { candidates, allowAutoSelect: true, extraWarnings: [] };
+    }
+
+    // 命中 1 位会员但缺少当年应缴
+    const onlyMember = matchedRows[0]!;
+    extraWarnings.push(
+      `已匹配到会员「${onlyMember.member_name}（${onlyMember.primary_org_name}）」，但该会员尚未生成 ${targetYear} 年度应缴记录，请先前往会费台账生成应缴或手动选择其他年度记录`,
+    );
+    return { candidates, allowAutoSelect: false, extraWarnings };
   }
 
   private async detectMemberDuplicates(
@@ -624,9 +732,13 @@ export class AiDraftsService {
       }
     }
 
+    const method = parseCommMethod(raw.method);
+    const replyType = parseCommReplyType(raw.replyType);
+
+    // m-11: 仅当 replyType === 'PROMISED_PAY' 时保留承诺缴费日期；其他答复类型（如 REQUEST_DEFER）强制置 null
     let promisedPayDate: string | null = null;
     const promisedExpr = normalizeNonEmpty(raw.promisedPayDateExpr, 64);
-    if (promisedExpr) {
+    if (replyType === 'PROMISED_PAY' && promisedExpr) {
       const promisedResolved = resolveChineseRelativeDate(promisedExpr, today, 'PROMISED_PAY_DATE');
       if (promisedResolved.resolvedDate) {
         promisedPayDate = promisedResolved.resolvedDate;
@@ -646,36 +758,38 @@ export class AiDraftsService {
       }
     }
 
-    const method = parseCommMethod(raw.method);
-    const replyType = parseCommReplyType(raw.replyType);
     if (replyType === 'PROMISED_PAY' && !promisedPayDate) {
       warnings.push('答复类型为“承诺缴费”，但未解析到明确承诺缴费日期，确认保存前请补填');
     }
     const deferralNotice = replyType === 'REQUEST_DEFER' ? DEFERRAL_NOTICE_TEXT : null;
 
-    // 2. 在真实库中保守匹配候选会员与目标年度应缴（绝不擅自替用户猜）
+    // 2. 在真实库中保守匹配候选会员与目标年度应缴（M-03 & m-02：绝不擅自替用户猜）
     const targetYear = raw.year ?? input.preferredYear ?? Number(today.slice(0, 4));
     const memberNameHint = normalizeNonEmpty(raw.memberNameHint, 64);
     const orgNameHint = normalizeNonEmpty(raw.orgNameHint, 128);
 
-    const candidateAssessments = await this.findCandidateAssessments(
+    const matchResult = await this.findCandidateAssessments(
       targetYear,
       memberNameHint,
       orgNameHint,
       today,
     );
+    const candidateAssessments = matchResult.candidates;
 
     let assessmentId: string | null = null;
     let resolvedMemberNameHint = memberNameHint;
     let resolvedOrgNameHint = orgNameHint;
     let resolvedYear: number | null = targetYear;
 
-    if (candidateAssessments.length === 1) {
+    if (matchResult.allowAutoSelect && candidateAssessments.length === 1) {
       const only = candidateAssessments[0]!;
       assessmentId = only.assessmentId;
       resolvedMemberNameHint = only.memberName;
       resolvedOrgNameHint = only.primaryOrgName;
       resolvedYear = only.year;
+    } else if (matchResult.extraWarnings.length > 0) {
+      assessmentId = null;
+      warnings.push(...matchResult.extraWarnings);
     } else if (candidateAssessments.length > 1) {
       assessmentId = null;
       warnings.push(
@@ -879,7 +993,17 @@ export class AiDraftsService {
       );
     }
 
-    const personName = normalizeNonEmpty(raw.personName, 64);
+    let maskedIdCardInFreeText = false;
+    const sanitizePhotoFreeText = (val: string | null): string | null => {
+      if (!val) return null;
+      if (containsIdCardNumber(val)) {
+        maskedIdCardInFreeText = true;
+        return maskIdCardNumbersInText(val);
+      }
+      return val;
+    };
+
+    const personName = sanitizePhotoFreeText(normalizeNonEmpty(raw.personName, 64));
     if (!personName) {
       warnings.push('未能清晰识别会员姓名，请在核对表单中手工补充');
     }
@@ -958,9 +1082,8 @@ export class AiDraftsService {
       warnings.push(`单位类型「${rawUnitTypeText}」未命中系统字典，已留空请人工选择`);
     }
 
-    const rawIndustryText = normalizeNonEmpty(
-      raw.rawIndustryText ?? raw.primaryOrgRawIndustryText,
-      128,
+    const rawIndustryText = sanitizePhotoFreeText(
+      normalizeNonEmpty(raw.rawIndustryText ?? raw.primaryOrgRawIndustryText, 128),
     );
     const rawIndustryCode = normalizeNonEmpty(raw.primaryOrgIndustryCode, 64);
     let primaryOrgIndustryCode: string | null = null;
@@ -980,6 +1103,19 @@ export class AiDraftsService {
       );
     }
 
+    const sanitizedRemark = sanitizePhotoFreeText(normalizeNonEmpty(raw.remark, 1000));
+    const sanitizedPrimaryOrgAddress = sanitizePhotoFreeText(
+      normalizeNonEmpty(raw.primaryOrgAddress, 500),
+    );
+    const sanitizedPrimaryOrgRemark = sanitizePhotoFreeText(
+      normalizeNonEmpty(raw.primaryOrgRemark, 1000),
+    );
+    if (maskedIdCardInFreeText) {
+      warnings.push(
+        '原申请表自由文本中检测到疑似 18 位身份证号，系统已依据个人信息最小化原则自动掩码过滤，请人工核对',
+      );
+    }
+
     // .strip() 物理确保草稿载荷绝不含 idCard / politicalStatus / education
     const payload = AiMemberFromPhotoDraftPayloadSchema.parse({
       personName,
@@ -988,15 +1124,15 @@ export class AiDraftsService {
       archiveNo,
       joinedAt,
       approvedAt,
-      remark: normalizeNonEmpty(raw.remark, 1000),
+      remark: sanitizedRemark,
       titleCode,
       rawTitleText: rawTitleText ?? (titleCode ? STANDARD_TITLE_LABELS[titleCode] : null),
       primaryOrgName,
       primaryOrgUnitTypeCode,
       primaryOrgIndustryCode,
       primaryOrgRawIndustryText: rawIndustryText,
-      primaryOrgAddress: normalizeNonEmpty(raw.primaryOrgAddress, 500),
-      primaryOrgRemark: normalizeNonEmpty(raw.primaryOrgRemark, 1000),
+      primaryOrgAddress: sanitizedPrimaryOrgAddress,
+      primaryOrgRemark: sanitizedPrimaryOrgRemark,
       // DEC-22: 默认勾选同时将原申请表照片归档为首份获批签批文件
       attachApprovalFileByDefault: true,
       duplicateWarnings,
@@ -1074,7 +1210,7 @@ export class AiDraftsService {
         after: {
           draftId: dto.id,
           draftType: dto.draftType,
-          sourceAttachmentId,
+          hasSourcePhoto: true,
           originalFilename: validated.safeFilename,
           personName: payload.personName,
           primaryOrgName: payload.primaryOrgName,
@@ -1217,8 +1353,36 @@ export class AiDraftsService {
   }
 
   /**
+   * M-01: 清理尚未归档至 member_approval_files 的草稿临时原图附件记录，返回待删除磁盘键。
+   */
+  private async detachAndDeleteUnarchivedAttachment(
+    executor: QueryExecutor,
+    attachmentId: string | null,
+  ): Promise<string | null> {
+    if (!attachmentId) {
+      return null;
+    }
+    const candidateRes = await executor.query<{ storage_key: string }>(
+      `SELECT a.storage_key
+       FROM attachments a
+       WHERE a.id = $1
+         AND NOT EXISTS (SELECT 1 FROM member_approval_files maf WHERE maf.attachment_id = a.id)
+         AND NOT EXISTS (SELECT 1 FROM ai_drafts d WHERE d.source_attachment_id = a.id)
+       FOR UPDATE OF a`,
+      [attachmentId],
+    );
+    const storageKey = candidateRes.rows[0]?.storage_key ?? null;
+    if (!storageKey) {
+      return null;
+    }
+    await executor.query(`DELETE FROM attachments WHERE id = $1`, [attachmentId]);
+    return storageKey;
+  }
+
+  /**
    * POST /api/v1/ai/drafts/:id/discard
-   * 注意：绝不校验 AI 每日预算熔断（DEC-21），熔断后已有草稿仍可放弃。
+   * 注意：绝不校验 AI 每日预算熔断（DEC-21），熔断后已有草稿仍可放弃；
+   * M-01: 放弃草稿同事务解除并删除未归档临时附件，提交后物理清除磁盘文件（零残留）。
    */
   async discardDraft(
     actor: ActorContext,
@@ -1231,6 +1395,7 @@ export class AiDraftsService {
     }
 
     const client = await this.pool.connect();
+    let storageKeyToDelete: string | null = null;
     try {
       await client.query('BEGIN');
 
@@ -1259,7 +1424,7 @@ export class AiDraftsService {
 
       const updatedRes = await client.query<AiDraftRow>(
         `UPDATE ai_drafts
-         SET status = 'DISCARDED', updated_at = now()
+         SET status = 'DISCARDED', source_attachment_id = NULL, updated_at = now()
          WHERE id = $1
          RETURNING
            id, user_id, draft_type, status, source_text, source_attachment_id,
@@ -1268,6 +1433,11 @@ export class AiDraftsService {
         [draftId],
       );
       const updated = mapDraftRow(updatedRes.rows[0]!);
+
+      storageKeyToDelete = await this.detachAndDeleteUnarchivedAttachment(
+        client,
+        row.source_attachment_id,
+      );
 
       await this.auditService.write(client, {
         actorUserId: actor.userId,
@@ -1278,7 +1448,11 @@ export class AiDraftsService {
         targetId: updated.id,
         targetLabel: updated.draftType === 'COMMUNICATION' ? '放弃口述沟通草稿' : '放弃拍照建档草稿',
         before: { status: row.status },
-        after: { status: updated.status, draftType: updated.draftType },
+        after: {
+          status: updated.status,
+          draftType: updated.draftType,
+          sourcePhotoCleaned: storageKeyToDelete !== null,
+        },
         reason: input.reason ?? null,
         requestId: actor.requestId,
         ipAddress: actor.ipAddress,
@@ -1286,6 +1460,9 @@ export class AiDraftsService {
       });
 
       await client.query('COMMIT');
+      if (storageKeyToDelete) {
+        await this.storage.delete(storageKeyToDelete).catch(() => undefined);
+      }
       return updated;
     } catch (err) {
       await client.query('ROLLBACK');
@@ -1311,6 +1488,24 @@ export class AiDraftsService {
       requirePermission(actor, 'dues:comm_write');
     } else {
       requirePermission(actor, 'members:write');
+      // m-03: 拍照建档确认时拒收任何包含 18 位身份证号的自由文本字段（DEC-22 个人信息最小化）
+      const textFieldsToCheck = [
+        input.personName,
+        input.archiveNo,
+        input.remark,
+        input.primaryOrgName,
+        input.primaryOrgRawIndustryText,
+        input.primaryOrgAddress,
+        input.primaryOrgRemark,
+        input.approvalFileNote,
+      ];
+      if (textFieldsToCheck.some((val) => typeof val === 'string' && containsIdCardNumber(val))) {
+        throw new AppError(
+          400,
+          API_ERROR_CODES.VALIDATION_ERROR,
+          '依据个人信息最小化原则，文本字段中不得填写身份证号',
+        );
+      }
     }
 
     if (!isUuid(draftId)) {
@@ -1363,11 +1558,20 @@ export class AiDraftsService {
 
       if (row.expires_at.getTime() <= Date.now()) {
         await client.query(
-          `UPDATE ai_drafts SET status = 'EXPIRED', updated_at = now() WHERE id = $1`,
+          `UPDATE ai_drafts
+           SET status = 'EXPIRED', source_attachment_id = NULL, updated_at = now()
+           WHERE id = $1`,
           [row.id],
+        );
+        const expiredStorageKey = await this.detachAndDeleteUnarchivedAttachment(
+          client,
+          row.source_attachment_id,
         );
         await client.query('COMMIT');
         expiredCommitted = true;
+        if (expiredStorageKey) {
+          await this.storage.delete(expiredStorageKey).catch(() => undefined);
+        }
         throw new AppError(
           409,
           API_ERROR_CODES.AI_DRAFT_EXPIRED,

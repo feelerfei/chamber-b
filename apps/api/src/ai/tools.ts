@@ -75,11 +75,141 @@ export function createAiReadOnlyActor(webActor: ActorContext): ActorContext {
   };
 }
 
+const VALID_UNIT_TYPE_CODES = [
+  'ENTERPRISE',
+  'FINANCIAL_INSTITUTION',
+  'LAW_FIRM',
+  'NOTARY_OFFICE',
+  'MEDICAL_INSTITUTION',
+  'EDUCATION_TRAINING',
+  'SOCIAL_ORGANIZATION',
+  'OTHER',
+  'MISSING',
+] as const;
+
+const NON_ENTERPRISE_UNIT_TYPE_CODES = [
+  'FINANCIAL_INSTITUTION',
+  'LAW_FIRM',
+  'NOTARY_OFFICE',
+  'MEDICAL_INSTITUTION',
+  'EDUCATION_TRAINING',
+  'SOCIAL_ORGANIZATION',
+  'OTHER',
+] as const;
+
+const UNIT_TYPE_CODE_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  ENTERPRISE: '企业/公司',
+  FINANCIAL_INSTITUTION: '金融机构/银行/保险/证券',
+  LAW_FIRM: '律师事务所/律所',
+  NOTARY_OFFICE: '公证处',
+  MEDICAL_INSTITUTION: '医疗机构/医院',
+  EDUCATION_TRAINING: '教育培训/学校',
+  SOCIAL_ORGANIZATION: '社会组织/协会/商会',
+  OTHER: '其他单位',
+  MISSING: '单位类型未填写',
+};
+
+const UNIT_TYPE_SYNONYM_MAP: Readonly<Record<string, string>> = {
+  enterprise: 'ENTERPRISE',
+  企业: 'ENTERPRISE',
+  工商企业: 'ENTERPRISE',
+  民营企业: 'ENTERPRISE',
+  公司: 'ENTERPRISE',
+  financial_institution: 'FINANCIAL_INSTITUTION',
+  financial: 'FINANCIAL_INSTITUTION',
+  金融机构: 'FINANCIAL_INSTITUTION',
+  银行: 'FINANCIAL_INSTITUTION',
+  银行机构: 'FINANCIAL_INSTITUTION',
+  bank: 'FINANCIAL_INSTITUTION',
+  证券: 'FINANCIAL_INSTITUTION',
+  保险: 'FINANCIAL_INSTITUTION',
+  law_firm: 'LAW_FIRM',
+  law: 'LAW_FIRM',
+  律所: 'LAW_FIRM',
+  律师事务所: 'LAW_FIRM',
+  律师所: 'LAW_FIRM',
+  notary_office: 'NOTARY_OFFICE',
+  公证处: 'NOTARY_OFFICE',
+  公证机构: 'NOTARY_OFFICE',
+  medical_institution: 'MEDICAL_INSTITUTION',
+  医疗机构: 'MEDICAL_INSTITUTION',
+  医院: 'MEDICAL_INSTITUTION',
+  education_training: 'EDUCATION_TRAINING',
+  教育培训: 'EDUCATION_TRAINING',
+  学校: 'EDUCATION_TRAINING',
+  高校: 'EDUCATION_TRAINING',
+  social_organization: 'SOCIAL_ORGANIZATION',
+  social_org: 'SOCIAL_ORGANIZATION',
+  社会组织: 'SOCIAL_ORGANIZATION',
+  协会: 'SOCIAL_ORGANIZATION',
+  商会: 'SOCIAL_ORGANIZATION',
+  other: 'OTHER',
+  其他: 'OTHER',
+  其它: 'OTHER',
+  missing: 'MISSING',
+  待补: 'MISSING',
+  未填: 'MISSING',
+  缺失: 'MISSING',
+};
+
+function resolveUnitTypeCodes(
+  rawUnitTypeCode: string | undefined,
+  rawUnitTypeCodes: readonly string[] | undefined,
+  nonEnterpriseOnly: boolean | undefined,
+): { resolvedCodes: string[]; unknownTokens: string[] } {
+  const resolved = new Set<string>();
+  const unknown: string[] = [];
+
+  if (nonEnterpriseOnly) {
+    for (const code of NON_ENTERPRISE_UNIT_TYPE_CODES) {
+      resolved.add(code);
+    }
+  }
+
+  const rawTokens: string[] = [];
+  if (rawUnitTypeCode) {
+    for (const part of rawUnitTypeCode.split(/[,，、;；|/\s]+/)) {
+      const trimmed = part.trim();
+      if (trimmed.length > 0) {
+        rawTokens.push(trimmed);
+      }
+    }
+  }
+  if (rawUnitTypeCodes) {
+    for (const item of rawUnitTypeCodes) {
+      const trimmed = item.trim();
+      if (trimmed.length > 0) {
+        rawTokens.push(trimmed);
+      }
+    }
+  }
+
+  for (const token of rawTokens) {
+    const key = token.toLowerCase();
+    if (key === '非企业' || key === '非企业单位' || key === 'non_enterprise') {
+      for (const code of NON_ENTERPRISE_UNIT_TYPE_CODES) {
+        resolved.add(code);
+      }
+      continue;
+    }
+    const mapped = UNIT_TYPE_SYNONYM_MAP[key];
+    if (mapped) {
+      resolved.add(mapped);
+    } else {
+      unknown.push(token);
+    }
+  }
+
+  return { resolvedCodes: [...resolved], unknownTokens: unknown };
+}
+
 const SearchMembersArgsSchema = z.object({
   q: z.string().trim().max(120).optional(),
   titleCode: z.enum([...STANDARD_TITLE_CODES, 'NONE'] as const).optional(),
   industryCode: z.string().trim().max(64).optional(),
-  unitTypeCode: z.string().trim().max(64).optional(),
+  unitTypeCode: z.string().trim().max(200).optional(),
+  unitTypeCodes: z.array(z.string().trim().max(64)).max(10).optional(),
+  nonEnterpriseOnly: z.boolean().optional(),
   membershipStatus: z.enum(MEMBERSHIP_STATUSES).optional(),
   hasMissingInfo: z.boolean().optional(),
   limit: z.coerce.number().int().min(1).max(20).optional(),
@@ -124,7 +254,24 @@ const TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
           description: '标准职务编码或 NONE（暂无在任职务）',
         },
         industryCode: { type: 'string', description: '标准行业编码或 MISSING' },
-        unitTypeCode: { type: 'string', description: '单位类型编码或 MISSING' },
+        unitTypeCode: {
+          type: 'string',
+          description:
+            '单位类型编码，合法枚举：ENTERPRISE（企业）、FINANCIAL_INSTITUTION（金融机构/银行）、LAW_FIRM（律所/律师事务所）、NOTARY_OFFICE（公证处）、MEDICAL_INSTITUTION（医疗机构）、EDUCATION_TRAINING（教育培训）、SOCIAL_ORGANIZATION（社会组织）、OTHER（其他）、MISSING（未填）。支持逗号分隔传多个编码（如 "LAW_FIRM,FINANCIAL_INSTITUTION"）或中文同义词（如 "律所,银行"）。',
+        },
+        unitTypeCodes: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: [...VALID_UNIT_TYPE_CODES],
+          },
+          description: '可选：按多个标准单位类型编码批量筛选（如 ["LAW_FIRM", "FINANCIAL_INSTITUTION"]）',
+        },
+        nonEnterpriseOnly: {
+          type: 'boolean',
+          description:
+            '可选：设为 true 时一键筛选所有非企业单位会员（含律所 LAW_FIRM、银行/金融机构 FINANCIAL_INSTITUTION、公证处、医疗机构、教育培训、社会组织、其他）',
+        },
         membershipStatus: {
           type: 'string',
           enum: [...MEMBERSHIP_STATUSES],
@@ -297,27 +444,85 @@ export class AiReadOnlyToolRegistry {
     const args = parsed.success ? parsed.data : {};
     const limit = args.limit ?? 20;
 
-    const result = await this.deps.membersService.listMembers(aiActor, {
-      page: 1,
-      pageSize: limit,
-      q: args.q,
-      titleCode: args.titleCode as StandardTitleCode | 'NONE' | undefined,
-      industryCode: args.industryCode,
-      unitTypeCode: args.unitTypeCode,
-      membershipStatus: args.membershipStatus as MembershipStatus | undefined,
-      hasMissingInfo: args.hasMissingInfo,
-    });
+    // m-10: 支持标准 unitTypeCode 枚举、多编码、中文同义词及 nonEnterpriseOnly 一键筛选
+    const { resolvedCodes, unknownTokens } = resolveUnitTypeCodes(
+      args.unitTypeCode,
+      args.unitTypeCodes,
+      args.nonEnterpriseOnly,
+    );
+
+    if (unknownTokens.length > 0 && resolvedCodes.length === 0) {
+      return {
+        llmPayload: {
+          total: 0,
+          returnedCount: 0,
+          items: [],
+          warning: `未识别的单位类型编码：${unknownTokens.join('、')}。请使用 validUnitTypeCodes 中的合法编码，或将 nonEnterpriseOnly 设为 true 一次筛选所有非企业单位。`,
+          validUnitTypeCodes: UNIT_TYPE_CODE_DESCRIPTIONS,
+        },
+        factCards: [],
+        citations: [{ label: '查看会员名册', path: '/members', entityType: 'MEMBER', entityId: null }],
+        groundedNumbers: [0],
+        argsSummary: sanitizeSensitiveObject(args),
+      };
+    }
+
+    let total: number;
+    let items: Awaited<ReturnType<MembersService['listMembers']>>['items'];
+
+    if (resolvedCodes.length <= 1) {
+      const result = await this.deps.membersService.listMembers(aiActor, {
+        page: 1,
+        pageSize: limit,
+        q: args.q,
+        titleCode: args.titleCode as StandardTitleCode | 'NONE' | undefined,
+        industryCode: args.industryCode,
+        unitTypeCode: resolvedCodes[0],
+        membershipStatus: args.membershipStatus as MembershipStatus | undefined,
+        hasMissingInfo: args.hasMissingInfo,
+      });
+      total = result.total;
+      items = result.items;
+    } else {
+      const perCodeResults = await Promise.all(
+        resolvedCodes.map((code) =>
+          this.deps.membersService.listMembers(aiActor, {
+            page: 1,
+            pageSize: Math.max(limit, 50),
+            q: args.q,
+            titleCode: args.titleCode as StandardTitleCode | 'NONE' | undefined,
+            industryCode: args.industryCode,
+            unitTypeCode: code,
+            membershipStatus: args.membershipStatus as MembershipStatus | undefined,
+            hasMissingInfo: args.hasMissingInfo,
+          }),
+        ),
+      );
+      const dedupedMap = new Map<string, (typeof perCodeResults)[number]['items'][number]>();
+      for (const res of perCodeResults) {
+        for (const item of res.items) {
+          if (!dedupedMap.has(item.id)) {
+            dedupedMap.set(item.id, item);
+          }
+        }
+      }
+      const merged = [...dedupedMap.values()];
+      total = merged.length;
+      items = merged.slice(0, limit);
+    }
 
     const groundedNumbers: number[] = [];
-    pushFiniteNumbers(groundedNumbers, [result.total, result.items.length]);
+    pushFiniteNumbers(groundedNumbers, [total, items.length]);
 
-    const itemsForLlm = result.items.map((m) => {
+    const itemsForLlm = items.map((m) => {
       pushFiniteNumbers(groundedNumbers, [m.missingInfoCount, m.affiliatedOrgCount]);
       const rawPhone = 'phone' in m ? m.phone : null;
       return {
         memberId: m.id,
         personName: m.personName,
         primaryOrgName: m.primaryOrgName,
+        primaryOrgUnitTypeCode: m.primaryOrgUnitTypeCode,
+        primaryOrgUnitTypeLabel: m.primaryOrgUnitTypeLabel ?? '未填写',
         currentTitleCode: m.currentTitleCode,
         currentTitleName: m.currentTitleName ?? '暂无在任职务',
         membershipStatus: m.membershipStatus,
@@ -332,7 +537,7 @@ export class AiReadOnlyToolRegistry {
 
     const citations: AiCitationDto[] = [
       { label: '查看会员名册', path: '/members', entityType: 'MEMBER', entityId: null },
-      ...result.items.slice(0, 8).map((m) => ({
+      ...items.slice(0, 8).map((m) => ({
         label: `${m.personName}（${m.primaryOrgName}）`,
         path: `/members/${m.id}`,
         entityType: 'MEMBER' as const,
@@ -343,11 +548,15 @@ export class AiReadOnlyToolRegistry {
     const factCards: AiFactCardDto[] = [
       {
         title: '会员名册检索结果',
-        subtitle: args.q ? `关键词：${args.q}` : '按筛选条件实时查询',
+        subtitle: args.q
+          ? `关键词：${args.q}`
+          : args.nonEnterpriseOnly
+            ? '筛选条件：非企业单位'
+            : '按筛选条件实时查询',
         metrics: [
-          { label: '匹配总数', value: `${result.total} 人` },
-          { label: '本次展示', value: `${result.items.length} 条` },
-          ...result.items.slice(0, 5).map((m) => ({
+          { label: '匹配总数', value: `${total} 人` },
+          { label: '本次展示', value: `${items.length} 条` },
+          ...items.slice(0, 5).map((m) => ({
             label: m.personName,
             value: `${m.primaryOrgName} · ${m.currentTitleName ?? '暂无在任职务'}`,
           })),
@@ -358,9 +567,15 @@ export class AiReadOnlyToolRegistry {
 
     return {
       llmPayload: {
-        total: result.total,
-        returnedCount: result.items.length,
+        total,
+        returnedCount: items.length,
         items: itemsForLlm,
+        ...(unknownTokens.length > 0
+          ? {
+              warning: `已忽略未识别编码：${unknownTokens.join('、')}`,
+              validUnitTypeCodes: UNIT_TYPE_CODE_DESCRIPTIONS,
+            }
+          : {}),
       },
       factCards,
       citations,
@@ -518,6 +733,65 @@ export class AiReadOnlyToolRegistry {
       detail.timeline.length,
     ]);
 
+    // m-09: 复用 DuesService.getAssessmentDetail 拉取最近年度应缴的收款明细（含有效与作废记录），
+    // 将每笔收款金额（元）与有效/作废笔数完整纳入 llmPayload 与 groundedNumbers，消除真实明细的校核误报
+    const paymentsByAssessment = new Map<
+      string,
+      {
+        activePaymentCount: number;
+        voidedPaymentCount: number;
+        payments: Array<{
+          paidAt: string;
+          amountYuan: string;
+          status: string;
+          statusLabel: string;
+          voucherNo: string | null;
+          remark: string | null;
+        }>;
+      }
+    >();
+
+    if (hasPermission(aiActor, 'dues:read_full') || hasPermission(aiActor, 'dues:read_finance')) {
+      for (const summary of detail.annualDuesSummaries.slice(0, 3)) {
+        try {
+          const assessmentDetail = await this.deps.duesService.getAssessmentDetail(
+            aiActor,
+            summary.assessmentId,
+          );
+          let activePaymentCount = 0;
+          let voidedPaymentCount = 0;
+          const paymentSummaries = assessmentDetail.payments.map((p) => {
+            if (p.status === 'ACTIVE') {
+              activePaymentCount += 1;
+            } else {
+              voidedPaymentCount += 1;
+            }
+            pushFiniteNumbers(groundedNumbers, [fenToYuanNumber(p.amountFen)]);
+            return {
+              paidAt: p.paidAt,
+              amountYuan: formatFenAsCny(p.amountFen),
+              status: p.status,
+              statusLabel: p.status === 'ACTIVE' ? '有效收款' : '已作废',
+              voucherNo: p.voucherNo,
+              remark: maybeMaskText(p.remark, options.maskPhoneForLlm),
+            };
+          });
+          pushFiniteNumbers(groundedNumbers, [
+            activePaymentCount,
+            voidedPaymentCount,
+            paymentSummaries.length,
+          ]);
+          paymentsByAssessment.set(summary.assessmentId, {
+            activePaymentCount,
+            voidedPaymentCount,
+            payments: paymentSummaries,
+          });
+        } catch {
+          // 忽略单条权限或不存在异常，保守不中断档案查询
+        }
+      }
+    }
+
     const annualDuesForLlm = detail.annualDuesSummaries.map((a) => {
       pushFiniteNumbers(groundedNumbers, [
         fenToYuanNumber(a.expectedAmountFen),
@@ -525,6 +799,7 @@ export class AiReadOnlyToolRegistry {
         fenToYuanNumber(a.unpaidAmountFen),
         fenToYuanNumber(a.overpaidAmountFen),
       ]);
+      const payInfo = paymentsByAssessment.get(a.assessmentId);
       return {
         assessmentId: a.assessmentId,
         year: a.year,
@@ -543,6 +818,13 @@ export class AiReadOnlyToolRegistry {
         deferredDueDate: a.deferredDueDate,
         invoiceStatusLabel: INVOICE_STATUS_LABELS[a.invoiceStatus],
         certificateStatusLabel: CERTIFICATE_STATUS_LABELS[a.certificateStatus],
+        ...(payInfo
+          ? {
+              activePaymentCount: payInfo.activePaymentCount,
+              voidedPaymentCount: payInfo.voidedPaymentCount,
+              payments: payInfo.payments,
+            }
+          : {}),
         linkPath: `/dues/assessments/${a.assessmentId}`,
       };
     });

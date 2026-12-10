@@ -2442,7 +2442,8 @@ export class MembersService {
   }
 
   /**
-   * 鉴权下载签批附件（仅 members:read，财务与其他副会长返回 403）。
+   * 鉴权下载已归档的会员签批附件（仅 members:read，财务与其他副会长返回 403；
+   * T15 M-01：严格 INNER JOIN member_approval_files，仅放行已正式归档的签批文件，草稿阶段原图一律返回 404）。
    */
   async downloadAttachment(
     actor: ActorContext,
@@ -2459,9 +2460,11 @@ export class MembersService {
       mime_type: string;
       size_bytes: string;
     }>(
-      `SELECT storage_key, original_filename, mime_type, size_bytes::text AS size_bytes
-       FROM attachments
-       WHERE id = $1`,
+      `SELECT a.storage_key, a.original_filename, a.mime_type, a.size_bytes::text AS size_bytes
+       FROM attachments a
+       INNER JOIN member_approval_files maf ON maf.attachment_id = a.id
+       WHERE a.id = $1
+       LIMIT 1`,
       [attachmentId],
     );
     const row = res.rows[0];

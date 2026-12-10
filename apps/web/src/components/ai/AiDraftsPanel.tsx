@@ -85,6 +85,7 @@ export function AiDraftsPanel({
   const queryClient = useQueryClient();
   const [filterMode, setFilterMode] = useState<'DRAFT' | 'ALL'>('DRAFT');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [confirmingDiscardId, setConfirmingDiscardId] = useState<string | null>(null);
 
   const draftsQuery = useQuery({
     queryKey: ['ai-drafts', filterMode],
@@ -100,6 +101,7 @@ export function AiDraftsPanel({
     mutationFn: (draftId: string) => aiApi.discardDraft(draftId, {}),
     onSuccess: async (updated) => {
       setErrorMsg(null);
+      setConfirmingDiscardId(null);
       onDraftDiscarded?.(updated.id);
       await queryClient.invalidateQueries({ queryKey: ['ai-drafts'] });
     },
@@ -209,15 +211,39 @@ export function AiDraftsPanel({
                         <FileEdit className="w-3.5 h-3.5" aria-hidden="true" />
                         继续核对
                       </button>
-                      <button
-                        type="button"
-                        disabled={discardMutation.isPending}
-                        onClick={() => discardMutation.mutate(draft.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-warm-border bg-white px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:text-status-overdue hover:border-status-overdue/40 disabled:opacity-50"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        放弃
-                      </button>
+                      {confirmingDiscardId === draft.id ? (
+                        <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-status-overdue/35 bg-red-50 px-2 py-1">
+                          <span className="text-[11px] font-medium text-status-overdue">
+                            确认放弃？
+                          </span>
+                          <button
+                            type="button"
+                            disabled={discardMutation.isPending}
+                            onClick={() => discardMutation.mutate(draft.id)}
+                            className="rounded-md bg-status-overdue px-2 py-0.5 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+                          >
+                            {discardMutation.isPending ? '放弃中...' : '确认放弃'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={discardMutation.isPending}
+                            onClick={() => setConfirmingDiscardId(null)}
+                            className="rounded-md border border-warm-border bg-white px-2 py-0.5 text-[11px] font-medium text-ink-muted hover:text-ink disabled:opacity-50"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={discardMutation.isPending}
+                          onClick={() => setConfirmingDiscardId(draft.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-warm-border bg-white px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:text-status-overdue hover:border-status-overdue/40 disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          放弃
+                        </button>
+                      )}
                     </>
                   ) : confirmedLink ? (
                     <Link

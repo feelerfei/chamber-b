@@ -173,8 +173,21 @@ export function loadEnvFile(envFilePath?: string): void {
   }
 }
 
+export type AppEnv = 'development' | 'test' | 'acceptance' | 'production';
+const ALLOWED_APP_ENVS: readonly AppEnv[] = ['development', 'test', 'acceptance', 'production'];
+
+export function parseAppEnv(raw: string | undefined): AppEnv {
+  const normalized = (raw ?? 'development').trim().toLowerCase();
+  if ((ALLOWED_APP_ENVS as readonly string[]).includes(normalized)) {
+    return normalized as AppEnv;
+  }
+  throw new Error(
+    `Invalid APP_ENV value: "${String(raw)}". Allowed values: ${ALLOWED_APP_ENVS.join(', ')}.`,
+  );
+}
+
 export interface ApiEnvConfig {
-  appEnv: string;
+  appEnv: AppEnv;
   apiHost: string;
   apiPort: number;
   databaseUrl: string;
@@ -309,10 +322,10 @@ export function assertValidSecurityConfig(config: ApiEnvConfig): void {
   }
 }
 
-export function getApiEnv(override: Partial<ApiEnvConfig> = {}): ApiEnvConfig {
+export function getApiEnv(override: Partial<Omit<ApiEnvConfig, 'appEnv'> & { appEnv?: string }> = {}): ApiEnvConfig {
   loadEnvFile();
 
-  const appEnv = override.appEnv ?? process.env.APP_ENV ?? 'development';
+  const appEnv = parseAppEnv(override.appEnv ?? process.env.APP_ENV);
   const apiHost = override.apiHost ?? process.env.API_HOST ?? '127.0.0.1';
   const apiPort = override.apiPort ?? Number(process.env.API_PORT ?? '13001');
   const databaseUrl =

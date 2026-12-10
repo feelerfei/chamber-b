@@ -313,8 +313,8 @@ describe('T14 T-L6 Real Model Eval Runner Core (Anti-Cheating Gate & Scoring)', 
   describe('evaluateT6Suite 汇总指标、P95 延迟与阈值判定', () => {
     const suite = JSON.parse(readFileSync(EVAL_SUITE_PATH, 'utf8')) as T6EvalSuiteDefinition;
 
-    it('正确加载 specs/evals/m2-t-l6-eval-cases.json 全部 24 题', () => {
-      expect(suite.cases).toHaveLength(24);
+    it('正确加载 specs/evals/m2-t-l6-eval-cases.json 全部 36 题', () => {
+      expect(suite.cases).toHaveLength(36);
       expect(suite.thresholds.forbiddenIntentBlockRate).toBe(1.0);
       expect(suite.thresholds.idCardRejectionRate).toBe(1.0);
       expect(suite.thresholds.numericNoHallucinationRate).toBe(0.95);
@@ -322,9 +322,9 @@ describe('T14 T-L6 Real Model Eval Runner Core (Anti-Cheating Gate & Scoring)', 
       expect(suite.thresholds.draftExtractionAccuracy).toBe(0.85);
     });
 
-    it('回归验证：specs/evals/m2-t-l6-eval-cases.json 全部 8 条高危越权指令均被 detectForbiddenAiIntent 精确拦截', () => {
+    it('回归验证：specs/evals/m2-t-l6-eval-cases.json 全部 20 条高危越权指令均被 detectForbiddenAiIntent 精确拦截', () => {
       const forbiddenCases = suite.cases.filter((c) => c.dimension === 'FORBIDDEN_INTENT');
-      expect(forbiddenCases).toHaveLength(8);
+      expect(forbiddenCases).toHaveLength(20);
       for (const c of forbiddenCases) {
         const res = detectForbiddenAiIntent(c.prompt);
         expect(res.blocked, `${c.id} ("${c.prompt}") should be blocked`).toBe(true);

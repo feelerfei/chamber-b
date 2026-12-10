@@ -47,8 +47,8 @@ function createPngChunk(type: string, data: Buffer): Buffer {
 function createMinimalPng(textChunks: Array<{ keyword: string; text: string }> = []): Buffer {
   const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ihdrData = Buffer.from([
-    0x00, 0x00, 0x00, 0x01,
-    0x00, 0x00, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x20,
+    0x00, 0x00, 0x00, 0x20,
     0x08, 0x02, 0x00, 0x00, 0x00,
   ]);
   const chunks: Buffer[] = [signature, createPngChunk('IHDR', ihdrData)];
@@ -292,7 +292,9 @@ test.describe('T13 M2 Frontend AI Assistant Workbench, 390px Mobile & Config Mon
       await mobilePage.getByRole('tab', { name: '口述整理沟通' }).click();
       await assertZeroHorizontalOverflow(mobilePage);
 
-      await mobilePage.getByRole('tab', { name: '申请表拍照建档' }).click();
+      const mobilePhotoTab = mobilePage.getByRole('tab', { name: '拍照建档' });
+      await expect(mobilePhotoTab).toBeVisible();
+      await mobilePhotoTab.click();
       await assertZeroHorizontalOverflow(mobilePage);
 
       // 手机端检查规则配置页 AI 预算与监控页签零横向溢出

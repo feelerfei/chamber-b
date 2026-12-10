@@ -864,7 +864,7 @@ function summarizeToolResults(
 }
 
 const MOCK_REL_DATE_ATOM =
-  '(?:\\d{4}-\\d{2}-\\d{2}|今天|今日|昨天|昨日|前天|明天|明日|后天|本周[一二三四五六日天]|这周[一二三四五六日天]|下周[一二三四五六日天]|本月底|下月底|\\d{1,2}月\\d{1,2}[日号]?)';
+  '(?:\\d{4}-\\d{2}-\\d{2}|今天|今日|昨天|昨日|前天|明天|明日|后天|本周[一二三四五六日天]|这周[一二三四五六日天]|下个?周[一二三四五六日天]|这个月底|本月底|下个月底|下月底|月底|\\d{1,2}月\\d{1,2}[日号]?)';
 
 const MOCK_ID_CARD_INDICATOR_RE =
   /ID_CARD|id[-_]?card|居民身份证|公民身份号码|签发机关|有效期限/i;
@@ -873,10 +873,10 @@ const MOCK_ORG_SUFFIX_RE =
   /(?:有限责任公司|股份有限公司|有限公司|集团|研究院|事务所|中心|医院|学校|公司)$/;
 
 const MOCK_LEADING_VERB_RE =
-  /^(?:今天|今日|昨天|昨日|前天|明天|明日|电话|微信|面谈|当面|短信|联系了|联系|致电|打给|拜访了|拜访|走访了|走访|跟|给|和|向|找到|关于)+/;
+  /^(?:今天|今日|昨天|昨日|前天|明天|明日|电话|微信|面谈了|面谈|当面|短信|联系了|联系|致电|打给|拜访了|拜访|走访了|走访|问了|询问了|沟通了|聊了|跟|给|和|向|找到|关于|了)+/;
 
 const MOCK_MEMBER_STOPWORDS_RE =
-  /^(?:今天|今日|昨天|昨日|前天|明天|明日|电话|微信|面谈|短信|会员|企业|公司|单位|对方|财务|会计|姓|一下|一个|他们)$/;
+  /^(?:今天|今日|昨天|昨日|前天|明天|明日|电话|微信|面谈|短信|会员|企业|公司|单位|对方|财务|会计|姓|一下|一个|他们|负责人)$/;
 
 function stripUtteranceWrapper(userPrompt: string): string {
   const markerIdx = userPrompt.indexOf('口述原文：');
@@ -912,7 +912,7 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
   // 3. 提取承诺缴费日期相对词
   let promisedPayDateExpr: string | null = null;
   const promisedRe1 = new RegExp(
-    `(?:承诺|预计|说|计划|会在|将于|保证|确认|答应)?\\s*(${MOCK_REL_DATE_ATOM})\\s*(?:前|之前|左右|以内|内)?\\s*(?:转账|打款|汇款|缴费|付款|支付|交费|到账|结清)`,
+    `(?:承诺|预计|说|计划|会在|将于|保证|确认|答应)?\\s*(${MOCK_REL_DATE_ATOM})\\s*(?:前|之前|以前|左右|以内|之内|内)?\\s*(?:转账|打款|汇款|缴费|付款|支付|交费|到账|结清|交)`,
   );
   const promisedRe2 = new RegExp(
     `(?:承诺|预计)\\s*(?:缴费日?|付款日?|转账日?|汇款日?)?(?:为|在|到)?\\s*(${MOCK_REL_DATE_ATOM})`,
@@ -984,8 +984,14 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
     /([\u4e00-\u9fa5A-Za-z0-9]{2,30}(?:有限责任公司|股份有限公司|有限公司|集团|研究院|事务所|中心|医院|学校)（示例）)/.exec(
       utterance,
     );
+  const sampleOrgRoleMatch =
+    /([\u4e00-\u9fa5A-Za-z0-9]{2,30}（示例）)(?=的?(?:负责人|财务|会计|老板|经理|同事|对接人|那边|公司|单位))/.exec(
+      utterance,
+    );
   if (sampleOrgMatch && sampleOrgMatch[1]) {
     orgNameHint = sampleOrgMatch[1].replace(MOCK_LEADING_VERB_RE, '').trim() || null;
+  } else if (sampleOrgRoleMatch && sampleOrgRoleMatch[1]) {
+    orgNameHint = sampleOrgRoleMatch[1].replace(MOCK_LEADING_VERB_RE, '').trim() || null;
   } else {
     const plainOrgMatch =
       /([\u4e00-\u9fa5A-Za-z0-9]{2,30}(?:有限责任公司|股份有限公司|有限公司|集团|研究院|事务所|中心|公司))/.exec(
@@ -997,7 +1003,7 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
   }
 
   const samplePersonAfterVerb =
-    /(?:联系了?|致电|打给|拜访了?|走访了?|跟|给|和|向|找到)\s*([\u4e00-\u9fa5A-Za-z0-9]{2,12}（示例）)/.exec(
+    /(?:联系了?|致电|打给|拜访了?|走访了?|面谈了?|问了?|跟|给|和|向|找到)\s*([\u4e00-\u9fa5A-Za-z0-9]{2,12}（示例）)/.exec(
       utterance,
     );
   const samplePersonMatch =
@@ -1005,24 +1011,34 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
   if (samplePersonMatch && samplePersonMatch[1]) {
     const cleaned = samplePersonMatch[1].replace(MOCK_LEADING_VERB_RE, '').trim();
     const coreWithoutSample = cleaned.replace(/（示例）$/, '');
-    if (cleaned && !MOCK_ORG_SUFFIX_RE.test(coreWithoutSample)) {
+    if (
+      cleaned &&
+      cleaned !== orgNameHint &&
+      !MOCK_ORG_SUFFIX_RE.test(coreWithoutSample)
+    ) {
       memberNameHint = cleaned;
     }
   }
 
-  if (!memberNameHint) {
+  if (!memberNameHint && !orgNameHint) {
     const surnameMatch = /姓([\u4e00-\u9fa5])/.exec(utterance);
     if (surnameMatch && surnameMatch[1]) {
       memberNameHint = surnameMatch[1];
     } else {
-      const honorificMatch =
-        /(?:联系了?|致电|拜访|跟|给|和)\s*([\u4e00-\u9fa5])(?:总|先生|女士|会长|理事)/.exec(
+      const prefixHonorificMatch =
+        /(?:联系了?|致电|拜访了?|面谈了?|问了?|沟通了?|跟|给|和)\s*([老小大][\u4e00-\u9fa5])(?=$|[，,。；;\s的说表])/.exec(
           utterance,
         );
-      if (honorificMatch && honorificMatch[1]) {
-        memberNameHint = honorificMatch[1];
+      const suffixHonorificMatch =
+        /(?:联系了?|致电|拜访了?|面谈了?|问了?|沟通了?|跟|给|和)\s*([\u4e00-\u9fa5])(?:总|老板|先生|女士|同志|会长|副会长|理事|秘书长|老师|经理)/.exec(
+          utterance,
+        );
+      if (prefixHonorificMatch && prefixHonorificMatch[1]) {
+        memberNameHint = prefixHonorificMatch[1];
+      } else if (suffixHonorificMatch && suffixHonorificMatch[1]) {
+        memberNameHint = suffixHonorificMatch[1];
       } else {
-        const verbPersonMatch = /(?:联系了?|致电|拜访|走访|跟|给|和)\s*([\u4e00-\u9fa5]{2,4})/.exec(
+        const verbPersonMatch = /(?:联系了?|致电|拜访了?|走访了?|面谈了?|问了?|跟|给|和)\s*([\u4e00-\u9fa5]{2,4})/.exec(
           firstClause,
         );
         if (verbPersonMatch && verbPersonMatch[1]) {

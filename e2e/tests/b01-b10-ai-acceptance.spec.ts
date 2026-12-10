@@ -893,7 +893,9 @@ test.describe.serial('M2 Full Black-Box AI Acceptance Suite (B01–B10)', () => 
       await mobilePage.getByRole('tab', { name: '口述整理沟通' }).click();
       await assertZeroHorizontalOverflow(mobilePage);
 
-      await mobilePage.getByRole('tab', { name: '申请表拍照建档' }).click();
+      const mobilePhotoTab = mobilePage.getByRole('tab', { name: '拍照建档' });
+      await expect(mobilePhotoTab).toBeVisible();
+      await mobilePhotoTab.click();
       await assertZeroHorizontalOverflow(mobilePage);
 
       await mobilePage.goto('/config');
@@ -902,9 +904,25 @@ test.describe.serial('M2 Full Black-Box AI Acceptance Suite (B01–B10)', () => 
       await expect(mobilePage.getByTestId('ai-usage-monitor-card')).toBeVisible();
       await assertZeroHorizontalOverflow(mobilePage);
 
-      // 2. 桌面端先生成 1 条待确认沟通草稿（保留在草稿箱中）
+      // 2. 桌面端先生成 2 条待确认沟通草稿：1 条用于验证 m-05 放弃二次确认防误触，1 条保留用于熔断降级确认
       await desktopPage.goto('/ai');
       await desktopPage.getByRole('tab', { name: '口述整理沟通' }).click();
+      await desktopPage
+        .getByLabel('口述沟通内容')
+        .fill('今天电话联系冯安宁（示例），测试放弃草稿二次确认防误触。');
+      await desktopPage.getByLabel('参考会费年度（可选）').fill('2026');
+      await desktopPage.getByRole('button', { name: '生成沟通草稿' }).click();
+      const discardTestForm = desktopPage.getByTestId('ai-comm-draft-form');
+      await expect(discardTestForm).toBeVisible();
+      // m-05: 点击「放弃草稿」仅展开内联二次确认，点「取消」保留表单，再点「放弃草稿」→「确认放弃」才真正放弃
+      await discardTestForm.getByRole('button', { name: '放弃草稿' }).click();
+      await expect(discardTestForm.getByRole('button', { name: '确认放弃' })).toBeVisible();
+      await discardTestForm.getByRole('button', { name: '取消' }).click();
+      await expect(discardTestForm).toBeVisible();
+      await discardTestForm.getByRole('button', { name: '放弃草稿' }).click();
+      await discardTestForm.getByRole('button', { name: '确认放弃' }).click();
+      await expect(desktopPage.getByTestId('ai-comm-draft-form')).toHaveCount(0);
+
       await desktopPage
         .getByLabel('口述沟通内容')
         .fill('今天电话联系罗振邦（示例），对方说下周五前转账，用于 B10 熔断降级验证。');

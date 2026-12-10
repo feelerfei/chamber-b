@@ -103,7 +103,8 @@ export function AiAssistantPage() {
             }`}
           >
             <Camera className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">申请表拍照建档</span>
+            <span className="sm:hidden">拍照建档</span>
+            <span className="hidden sm:inline truncate">申请表拍照建档</span>
           </button>
         </div>
 

@@ -99,9 +99,113 @@ export function validateApprovalAttachment(
   };
 }
 
+const MIN_PHOTO_DIMENSION_PX = 16;
+
+function validatePngStructure(buffer: Buffer): boolean {
+  // 最小 PNG：8 字节签名 + 25 字节 IHDR 块 + 12 字节 IEND 块
+  if (buffer.length < 45) {
+    return false;
+  }
+  const ihdrLen = buffer.readUInt32BE(8);
+  const ihdrType = buffer.subarray(12, 16).toString('ascii');
+  if (ihdrLen !== 13 || ihdrType !== 'IHDR') {
+    return false;
+  }
+  const width = buffer.readUInt32BE(16);
+  const height = buffer.readUInt32BE(20);
+  if (width < MIN_PHOTO_DIMENSION_PX || height < MIN_PHOTO_DIMENSION_PX) {
+    return false;
+  }
+
+  let offset = 8;
+  let foundIend = false;
+  while (offset + 12 <= buffer.length) {
+    const chunkLen = buffer.readUInt32BE(offset);
+    const chunkType = buffer.subarray(offset + 4, offset + 8).toString('ascii');
+    const nextOffset = offset + 12 + chunkLen;
+    if (nextOffset > buffer.length) {
+      return false;
+    }
+    if (chunkType === 'IEND') {
+      foundIend = chunkLen === 0;
+      break;
+    }
+    offset = nextOffset;
+  }
+  return foundIend;
+}
+
+function validateJpegStructure(buffer: Buffer): boolean {
+  if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) {
+    return false;
+  }
+
+  let offset = 2;
+  let hasValidSof = false;
+  let hasEoi = false;
+
+  while (offset < buffer.length) {
+    // 跳过填充字节 0xFF
+    if (buffer[offset] !== 0xff) {
+      return false;
+    }
+    while (offset < buffer.length && buffer[offset] === 0xff) {
+      offset += 1;
+    }
+    if (offset >= buffer.length) {
+      break;
+    }
+
+    const marker = buffer[offset]!;
+    offset += 1;
+
+    if (marker === 0xd9) {
+      hasEoi = true;
+      break;
+    }
+    // 无长度载荷的独立标记（TEM / RST0-RST7 / SOI）
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+      continue;
+    }
+
+    if (offset + 2 > buffer.length) {
+      return false;
+    }
+    const segLen = buffer.readUInt16BE(offset);
+    if (segLen < 2 || offset + segLen > buffer.length) {
+      return false;
+    }
+
+    // SOF0 (0xC0) / SOF1 (0xC1) / SOF2 (0xC2): 读取宽高并校验最小尺寸 >= 16x16
+    if ((marker === 0xc0 || marker === 0xc1 || marker === 0xc2) && segLen >= 7) {
+      const height = buffer.readUInt16BE(offset + 3);
+      const width = buffer.readUInt16BE(offset + 5);
+      if (width >= MIN_PHOTO_DIMENSION_PX && height >= MIN_PHOTO_DIMENSION_PX) {
+        hasValidSof = true;
+      }
+    }
+
+    offset += segLen;
+
+    // 扫描数据段（SOS 0xDA）之后包含熵编码数据，检查是否以 EOI (FF D9) 完整结束
+    if (marker === 0xda) {
+      for (let i = buffer.length - 2; i >= offset; i -= 1) {
+        if (buffer[i] === 0xff && buffer[i + 1] === 0xd9) {
+          hasEoi = true;
+          break;
+        }
+      }
+      break;
+    }
+  }
+
+  return hasValidSof && hasEoi;
+}
+
 /**
- * 校验 AI 拍照建档上传照片（Spec 05 §三 F10、DEC-22）：
- * 严格仅允许真实 JPEG / PNG 且大小 ≤ 10MB，拒绝 PDF、伪造扩展名、纯文本或超大文件。
+ * 校验 AI 拍照建档上传照片（Spec 05 §三 F10、DEC-22 & T15 m-04）：
+ * 严格仅允许结构完整（PNG 含合法 IHDR >= 16x16 与 IEND；JPEG 含合法 SOF0/1/2 >= 16x16 与 EOI）的
+ * 真实 JPEG / PNG 且大小 ≤ 10MB，拒绝截断/畸形图片、PDF、伪造扩展名或超大文件。
  */
 export function validatePhotoUpload(
   buffer: Buffer,
@@ -131,6 +235,18 @@ export function validatePhotoUpload(
       400,
       API_ERROR_CODES.INVALID_FILE_TYPE,
       '图片扩展名与真实文件头格式不一致，仅支持 .jpg、.jpeg、.png',
+    );
+  }
+
+  const isStructurallyValid =
+    detected.mimeType === 'image/png'
+      ? validatePngStructure(buffer)
+      : validateJpegStructure(buffer);
+  if (!isStructurallyValid) {
+    throw new AppError(
+      400,
+      API_ERROR_CODES.INVALID_FILE_TYPE,
+      '上传的图片文件结构不完整、已损坏或分辨率过小（需至少 16×16 像素的完整 JPG/PNG 图片）',
     );
   }
 

@@ -3,7 +3,8 @@ import type { AiDatePurpose } from './types.js';
 
 const MS_PER_DAY = 86_400_000;
 const ISO_DATE_EXACT_RE = /^\d{4}-\d{2}-\d{2}$/;
-const CN_WEEKDAY_EXPR_RE = /^(本周|这周|下周)([一二三四五六日天])$/;
+const DEADLINE_SUFFIX_RE = /(?:之前|以前|以内|之内|左右|前|内)$/;
+const CN_WEEKDAY_EXPR_RE = /^(本周|这周|下个?周)([一二三四五六日天])$/;
 const CN_MONTH_DAY_RE = /^(\d{1,2})月(\d{1,2})[日号]?$/;
 
 const CN_WEEKDAY_OFFSET: Readonly<Record<string, number>> = {
@@ -52,7 +53,15 @@ export function resolveChineseRelativeDate(
   const todayYear = todayDate.getUTCFullYear();
   const todayMonth = todayDate.getUTCMonth() + 1;
 
-  const expr = expression.trim();
+  const rawExpr = expression.trim();
+  // M-04: 保留「前天」原样；对其他带截止/模糊边界后缀的表达剥离后缀后再确定性换算
+  let expr = rawExpr;
+  if (rawExpr !== '前天') {
+    const stripped = rawExpr.replace(DEADLINE_SUFFIX_RE, '').trim();
+    if (stripped.length > 0) {
+      expr = stripped;
+    }
+  }
   let resolved: string | null = null;
 
   if (ISO_DATE_EXACT_RE.test(expr)) {
@@ -67,9 +76,9 @@ export function resolveChineseRelativeDate(
     resolved = formatUtcMsToIsoDate(todayUtcMs + MS_PER_DAY);
   } else if (expr === '后天') {
     resolved = formatUtcMsToIsoDate(todayUtcMs + 2 * MS_PER_DAY);
-  } else if (expr === '本月底') {
+  } else if (expr === '本月底' || expr === '月底' || expr === '这个月底') {
     resolved = `${todayYear}-${pad2(todayMonth)}-${pad2(daysInMonth(todayYear, todayMonth))}`;
-  } else if (expr === '下月底') {
+  } else if (expr === '下月底' || expr === '下个月底') {
     const nextYear = todayMonth === 12 ? todayYear + 1 : todayYear;
     const nextMonth = todayMonth === 12 ? 1 : todayMonth + 1;
     resolved = `${nextYear}-${pad2(nextMonth)}-${pad2(daysInMonth(nextYear, nextMonth))}`;
@@ -81,7 +90,7 @@ export function resolveChineseRelativeDate(
       // ISO weekday: Monday = 0 ... Sunday = 6
       const isoWeekday = (todayDate.getUTCDay() + 6) % 7;
       const mondayUtcMs = todayUtcMs - isoWeekday * MS_PER_DAY;
-      const weekOffsetDays = prefix === '下周' ? 7 : 0;
+      const weekOffsetDays = prefix.startsWith('下') ? 7 : 0;
       const targetUtcMs = mondayUtcMs + (weekOffsetDays + CN_WEEKDAY_OFFSET[dayChar]!) * MS_PER_DAY;
       resolved = formatUtcMsToIsoDate(targetUtcMs);
     } else {

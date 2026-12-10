@@ -92,6 +92,7 @@ function PhotoDraftReviewForm({ draft, onConfirmed, onDiscarded }: PhotoDraftRev
     payload.attachApprovalFileByDefault ?? true,
   );
   const [formError, setFormError] = useState<string | null>(null);
+  const [confirmingDiscard, setConfirmingDiscard] = useState<boolean>(false);
 
   const confirmMutation = useMutation({
     mutationFn: () => {
@@ -450,15 +451,39 @@ function PhotoDraftReviewForm({ draft, onConfirmed, onDiscarded }: PhotoDraftRev
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-warm-border">
-        <button
-          type="button"
-          disabled={discardMutation.isPending || confirmMutation.isPending}
-          onClick={() => discardMutation.mutate()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-warm-border bg-white px-3.5 py-2 text-xs font-medium text-ink-muted hover:text-status-overdue hover:border-status-overdue/40 disabled:opacity-50"
-        >
-          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-          放弃草稿
-        </button>
+        {confirmingDiscard ? (
+          <div className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-status-overdue/35 bg-red-50 px-3 py-1.5">
+            <span className="text-xs font-medium text-status-overdue">
+              放弃后将删除未归档草稿原图且不可恢复，确认放弃？
+            </span>
+            <button
+              type="button"
+              disabled={discardMutation.isPending || confirmMutation.isPending}
+              onClick={() => discardMutation.mutate()}
+              className="rounded-md bg-status-overdue px-2.5 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+            >
+              {discardMutation.isPending ? '放弃中...' : '确认放弃'}
+            </button>
+            <button
+              type="button"
+              disabled={discardMutation.isPending || confirmMutation.isPending}
+              onClick={() => setConfirmingDiscard(false)}
+              className="rounded-md border border-warm-border bg-white px-2.5 py-1 text-xs font-medium text-ink-muted hover:text-ink disabled:opacity-50"
+            >
+              取消
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={discardMutation.isPending || confirmMutation.isPending}
+            onClick={() => setConfirmingDiscard(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-warm-border bg-white px-3.5 py-2 text-xs font-medium text-ink-muted hover:text-status-overdue hover:border-status-overdue/40 disabled:opacity-50"
+          >
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            放弃草稿
+          </button>
+        )}
         <button
           type="submit"
           disabled={confirmMutation.isPending || discardMutation.isPending}

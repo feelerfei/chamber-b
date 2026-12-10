@@ -157,6 +157,38 @@ function dedupeCitations(citations: readonly AiCitationDto[]): AiCitationDto[] {
   return out;
 }
 
+const INTERNAL_MD_LINK_RE =
+  /\[([^\]]+)\]\(\/(?:members|dues\/assessments)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\)/gi;
+const INTERNAL_RAW_PATH_RE =
+  /\/(?:members|dues\/assessments)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const LABELED_UUID_RE =
+  /(?:会员编号|内部编号|记录编号|档案ID|会员ID|应缴ID|编号|ID)\s*[:：]?\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const RAW_UUID_RE =
+  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
+/**
+ * m-12: 后置清洗模型回复正文，彻底剥离任何残留的内部 UUID 与 /members/<uuid>、/dues/assessments/<uuid> 路径，
+ * 确保页面正文 100% 零内部技术编号泄露，所有跳转统一经下方 citations 展示。
+ */
+export function sanitizeAiAnswerText(rawText: string): string {
+  let cleaned = rawText
+    .replace(INTERNAL_MD_LINK_RE, '$1')
+    .replace(INTERNAL_RAW_PATH_RE, '')
+    .replace(LABELED_UUID_RE, '')
+    .replace(RAW_UUID_RE, '');
+
+  // 清理剥离后残留的空括号与孤立分隔符
+  cleaned = cleaned
+    .replace(/[（(]\s*[，,、；;：:\s]*[）)]/g, '')
+    .replace(/【\s*】/g, '')
+    .replace(/[，,、]?\s*(?:详情见|详见|链接为|链接|路径为|路径)\s*[:：]?\s*(?:与|和|、|\s)*(?=[。；;，,\n]|$)/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([，,。；;：:！？!?])/g, '$1')
+    .trim();
+
+  return cleaned || '已获取系统实算数据，请直接查看下方事实卡片与原始记录链接。';
+}
+
 function buildSystemPrompt(today: string): string {
   return [
     `你是“天津市宁夏商会会员管理与服务系统”的内部只读 AI 助手。当前北京时间日期为 ${today}。`,
@@ -164,7 +196,8 @@ function buildSystemPrompt(today: string): string {
     '1. 你仅可执行只读查询，绝不可承诺、假装或尝试执行登记收款、作废、改应缴、改标准、改会籍状态、管账号、删除或导出等写操作；',
     '2. 凡涉及会员档案、会费金额、统计汇总或工作台提醒的查询，必须先调用提供的只读工具获取系统实时数据，再基于工具返回结果用简洁准确的中文作答；',
     '3. 严禁编造、猜测或自行推算工具返回数据中不存在的任何金额、人数、条数或百分比；',
-    '4. 保持回答客观清晰，方便理事长与秘书长快速核对并跳转原始记录。',
+    '4. 保持回答客观清晰，方便理事长与秘书长快速核对并跳转原始记录；',
+    '5. 严禁在回答正文中输出任何 UUID、数据库内部编号或 /members/...、/dues/assessments/... 等内部链接路径（系统会自动在回答下方渲染可点击的原始记录引用链接）。',
   ].join('\n');
 }
 
@@ -549,12 +582,13 @@ export class AiChatService {
 
     const latencyMs = Date.now() - startedAt;
     const citations = dedupeCitations(rawCitations);
+    const sanitizedAnswerText = sanitizeAiAnswerText(rawAnswerText);
 
     // 5. 护栏 3：数字无幻觉一致性校核（Spec 05 §三 F8）
-    const numericCheck = verifyAiNumericConsistency(rawAnswerText, groundedNumbers);
+    const numericCheck = verifyAiNumericConsistency(sanitizedAnswerText, groundedNumbers);
     const finalAnswerText = numericCheck.passed
-      ? rawAnswerText
-      : `${rawAnswerText}\n\n⚠️【数字核对提示】系统检测到回复文本存在未在实算结果中锚定的数字（${numericCheck.ungroundedValues.join('、')}），请以系统实算事实卡片及原始业务记录为准。`;
+      ? sanitizedAnswerText
+      : `${sanitizedAnswerText}\n\n⚠️【数字核对提示】系统检测到回复文本存在未在实算结果中锚定的数字（${numericCheck.ungroundedValues.join('、')}），请以系统实算事实卡片及原始业务记录为准。`;
 
     // 6. 持久化对话、用量与审计日志
     const client = await this.pool.connect();

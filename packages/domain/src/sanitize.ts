@@ -1,9 +1,14 @@
+import { isValidIsoDate } from './date-utils.js';
+
 const SENSITIVE_PHONE_KEY_RE = /phone|mobile|tel/i;
 const SENSITIVE_CREDENTIAL_KEY_RE = /password|secret|token|cookie|authorization|hash/i;
 const CN_MOBILE_INLINE_RE = /(?<!\d)(1[3-9]\d)\d{4}(\d{4})(?!\d)/g;
+const CN_ID_CARD_INLINE_RE =
+  /(?<![\dA-Za-z])([1-9]\d{5})((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\d{3}[\dXx](?![\dA-Za-z])/g;
 
 const REDACTED_MARKER = '[REDACTED]';
 const CIRCULAR_MARKER = '[Circular]';
+const FILTERED_ID_CARD_MARKER = '[已过滤身份证号]';
 
 /**
  * Masks a phone number keeping the first 3 and last 4 characters with `****` in the middle;
@@ -25,6 +30,29 @@ export function maskPhone(phone: string): string {
  */
 export function maskPhonesInText(text: string): string {
   return text.replace(CN_MOBILE_INLINE_RE, '$1****$2');
+}
+
+/**
+ * Checks whether free text contains an 18-digit mainland China ID card number
+ * (validating region prefix + real YYYY-MM-DD birth date + checksum char).
+ */
+export function containsIdCardNumber(text: string): boolean {
+  for (const match of text.matchAll(CN_ID_CARD_INLINE_RE)) {
+    const birthDate = `${match[2]}-${match[3]}-${match[4]}`;
+    if (isValidIsoDate(birthDate)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Masks 18-digit mainland China ID card numbers embedded in free text (m-03 / DEC-22).
+ */
+export function maskIdCardNumbersInText(text: string): string {
+  return text.replace(CN_ID_CARD_INLINE_RE, (full, _region: string, y: string, m: string, d: string) =>
+    isValidIsoDate(`${y}-${m}-${d}`) ? FILTERED_ID_CARD_MARKER : full,
+  );
 }
 
 function sanitizePhoneFieldValue(value: unknown, seen: WeakSet<object>): unknown {

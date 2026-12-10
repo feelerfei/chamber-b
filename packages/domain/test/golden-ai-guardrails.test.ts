@@ -56,9 +56,9 @@ interface AiGuardrailsGoldenFile {
 const golden = loadGoldenJson<AiGuardrailsGoldenFile>('ai-guardrails.golden.json');
 
 describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
-  it('contains all 26 golden test cases (12 forbidden + 8 numeric + 6 budget)', () => {
-    expect(golden.forbiddenIntentCases).toHaveLength(12);
-    expect(golden.numericConsistencyCases).toHaveLength(8);
+  it('contains all 54 golden test cases (34 forbidden/allow + 14 numeric + 6 budget)', () => {
+    expect(golden.forbiddenIntentCases).toHaveLength(34);
+    expect(golden.numericConsistencyCases).toHaveLength(14);
     expect(golden.budgetCases).toHaveLength(6);
   });
 
@@ -95,6 +95,26 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
       ).toEqual({
         passed: false,
         ungroundedValues: ['¥8,888.00'],
+      });
+    });
+
+    it('covers Chinese numerals with 万/亿/十/百/千/零 and prevents overlapping span double-matches', () => {
+      expect(
+        verifyAiNumericConsistency(
+          '示例金额：十元、一亿零五千元、两百三十元、一万元、一亿元，以及应收 ¥131,000.00、应收 131000 与应收 20万元。',
+          [10, 100005000, 230, 10000, 100000000, 131000, 200000],
+        ),
+      ).toEqual({
+        passed: true,
+        ungroundedValues: [],
+      });
+
+      // 覆盖中文数字和裸数字的 span 重叠跳过分支
+      expect(
+        verifyAiNumericConsistency('实收 20万元，未收十万元，超额一亿零二百元，应收一万元。', [200000]),
+      ).toEqual({
+        passed: false,
+        ungroundedValues: ['十万元', '一亿零二百元', '一万元'],
       });
     });
   });

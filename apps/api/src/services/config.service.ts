@@ -14,6 +14,7 @@ import type { PermissionCode } from '@chamber/domain';
 import type { Pool, PoolClient } from 'pg';
 import {
   assertNonAiChannel,
+  hasPermission,
   requireAnyPermission,
   requirePermission,
   type ActorContext,
@@ -93,7 +94,11 @@ export class ConfigService {
     private readonly auditService: AuditService,
   ) {}
 
-  private async loadDictionaries(executor: Pool | PoolClient): Promise<DictionariesResponseData> {
+  private async loadDictionaries(
+    executor: Pool | PoolClient,
+    options: { includeAiConfigs?: boolean } = {},
+  ): Promise<DictionariesResponseData> {
+    const includeAiConfigs = options.includeAiConfigs ?? true;
     const dictRes = await executor.query<DictionaryItemRow>(
       `SELECT id, dict_type, code, label, synonyms_json, sort_order, is_active
        FROM dictionary_items
@@ -122,21 +127,28 @@ export class ConfigService {
       sortOrder: (index + 1) * 10,
     }));
 
+    const visibleConfigs = includeAiConfigs
+      ? cfgRes.rows
+      : cfgRes.rows.filter((row) => !row.key.startsWith('ai_'));
+
     return DictionariesResponseDataSchema.parse({
       unitTypes,
       industries,
       titles,
-      systemConfigs: cfgRes.rows.map(mapSystemConfigRow),
+      systemConfigs: visibleConfigs.map(mapSystemConfigRow),
     });
   }
 
   /**
-   * 获取单位类型、标准行业（含同义词）、6 职务清单与系统参数（DEC-14）。
-   * 仅已授权业务角色可读取，其他副会长（0 权限）返回 403。
+   * 获取单位类型、标准行业（含同义词）、6 职务清单与系统参数（DEC-14 & T15 S-01）。
+   * 仅已授权业务角色可读取，其他副会长（0 权限）返回 403；
+   * 仅具备 config:manage 或 ai:use 权限的角色可见 ai_* 系统配置键。
    */
   async getDictionaries(actor: ActorContext): Promise<DictionariesResponseData> {
     requireAnyPermission(actor, AUTHORIZED_DICTIONARY_READ_PERMISSIONS);
-    return this.loadDictionaries(this.pool);
+    const includeAiConfigs =
+      hasPermission(actor, 'config:manage') || hasPermission(actor, 'ai:use');
+    return this.loadDictionaries(this.pool, { includeAiConfigs });
   }
 
   /**
