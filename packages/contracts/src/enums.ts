@@ -1,5 +1,15 @@
 import { z } from 'zod';
 import {
+  AI_BUDGET_BLOCK_REASONS,
+  AI_CONFIRMED_TARGET_TYPES,
+  AI_DATE_PURPOSES,
+  AI_DRAFT_STATUSES,
+  AI_DRAFT_TYPES,
+  AI_FORBIDDEN_INTENT_CATEGORIES,
+  AI_MESSAGE_ROLES,
+  AI_PROVIDER_MODES,
+  AI_USAGE_OPERATION_TYPES,
+  AI_USAGE_STATUSES,
   CERTIFICATE_STATUSES,
   COMM_METHODS,
   COMM_REPLY_TYPES,
@@ -26,6 +36,16 @@ import {
 } from '@chamber/domain';
 
 export {
+  AI_BUDGET_BLOCK_REASONS,
+  AI_CONFIRMED_TARGET_TYPES,
+  AI_DATE_PURPOSES,
+  AI_DRAFT_STATUSES,
+  AI_DRAFT_TYPES,
+  AI_FORBIDDEN_INTENT_CATEGORIES,
+  AI_MESSAGE_ROLES,
+  AI_PROVIDER_MODES,
+  AI_USAGE_OPERATION_TYPES,
+  AI_USAGE_STATUSES,
   CERTIFICATE_STATUSES,
   COMM_METHODS,
   COMM_REPLY_TYPES,
@@ -48,6 +68,16 @@ export {
   SYSTEM_ROLE_CODES,
   USER_STATUSES,
   WORKBENCH_BUCKETS,
+  type AiBudgetBlockReason,
+  type AiConfirmedTargetType,
+  type AiDatePurpose,
+  type AiDraftStatus,
+  type AiDraftType,
+  type AiForbiddenIntentCategory,
+  type AiMessageRole,
+  type AiProviderMode,
+  type AiUsageOperationType,
+  type AiUsageStatus,
   type CertificateStatus,
   type CommMethod,
   type CommReplyType,
@@ -93,6 +123,16 @@ export const DictionaryTypeSchema = z.enum(DICTIONARY_TYPES);
 export const WorkbenchBucketSchema = z.enum(WORKBENCH_BUCKETS);
 export const ReminderReasonCodeSchema = z.enum(REMINDER_REASON_CODES);
 export const MissingInfoFieldSchema = z.enum(MISSING_INFO_FIELDS);
+export const AiDatePurposeSchema = z.enum(AI_DATE_PURPOSES);
+export const AiDraftTypeSchema = z.enum(AI_DRAFT_TYPES);
+export const AiDraftStatusSchema = z.enum(AI_DRAFT_STATUSES);
+export const AiConfirmedTargetTypeSchema = z.enum(AI_CONFIRMED_TARGET_TYPES);
+export const AiMessageRoleSchema = z.enum(AI_MESSAGE_ROLES);
+export const AiUsageOperationTypeSchema = z.enum(AI_USAGE_OPERATION_TYPES);
+export const AiUsageStatusSchema = z.enum(AI_USAGE_STATUSES);
+export const AiForbiddenIntentCategorySchema = z.enum(AI_FORBIDDEN_INTENT_CATEGORIES);
+export const AiBudgetBlockReasonSchema = z.enum(AI_BUDGET_BLOCK_REASONS);
+export const AiProviderModeSchema = z.enum(AI_PROVIDER_MODES);
 
 export const IsoDateSchema = z
   .string()

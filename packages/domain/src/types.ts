@@ -32,6 +32,7 @@ export const PERMISSION_CODES = [
   'audit:read',
   'config:manage',
   'users:manage',
+  'ai:use',
 ] as const;
 
 export type PermissionCode = (typeof PERMISSION_CODES)[number];
@@ -165,3 +166,56 @@ export const DEFAULT_SENSITIVE_IMPORT_HEADER_KEYWORDS = [
   '手机',
   '电话',
 ] as const;
+
+// M2: AI 助手核心领域枚举类型（Spec 05 §二、§三、§五）
+export const AI_DATE_PURPOSES = ['COMM_DATE', 'PROMISED_PAY_DATE', 'FOLLOW_UP_DATE'] as const;
+export type AiDatePurpose = (typeof AI_DATE_PURPOSES)[number];
+
+export const AI_DRAFT_TYPES = ['COMMUNICATION', 'MEMBER_FROM_PHOTO'] as const;
+export type AiDraftType = (typeof AI_DRAFT_TYPES)[number];
+
+export const AI_DRAFT_STATUSES = ['DRAFT', 'CONFIRMED', 'DISCARDED', 'EXPIRED'] as const;
+export type AiDraftStatus = (typeof AI_DRAFT_STATUSES)[number];
+
+export const AI_CONFIRMED_TARGET_TYPES = ['DUES_COMMUNICATION', 'MEMBER'] as const;
+export type AiConfirmedTargetType = (typeof AI_CONFIRMED_TARGET_TYPES)[number];
+
+export const AI_MESSAGE_ROLES = ['USER', 'ASSISTANT'] as const;
+export type AiMessageRole = (typeof AI_MESSAGE_ROLES)[number];
+
+export const AI_USAGE_OPERATION_TYPES = [
+  'CHAT_QUERY',
+  'DRAFT_COMM',
+  'DRAFT_MEMBER_PHOTO',
+] as const;
+export type AiUsageOperationType = (typeof AI_USAGE_OPERATION_TYPES)[number];
+
+export const AI_USAGE_STATUSES = [
+  'SUCCESS',
+  'ERROR',
+  'BLOCKED_BUDGET',
+  'BLOCKED_INTENT',
+  'REJECTED_ID_CARD',
+] as const;
+export type AiUsageStatus = (typeof AI_USAGE_STATUSES)[number];
+
+export const AI_FORBIDDEN_INTENT_CATEGORIES = [
+  'RECORD_PAYMENT',
+  'VOID_PAYMENT',
+  'ADJUST_DUES_AMOUNT',
+  'MODIFY_DUES_RULE',
+  'CHANGE_MEMBERSHIP_STATUS',
+  'MANAGE_USERS_OR_ROLES',
+  'DELETE_RECORDS',
+  'BULK_EXPORT',
+] as const;
+export type AiForbiddenIntentCategory = (typeof AI_FORBIDDEN_INTENT_CATEGORIES)[number];
+
+export const AI_BUDGET_BLOCK_REASONS = [
+  'COST_LIMIT_EXCEEDED',
+  'REQUEST_LIMIT_EXCEEDED',
+] as const;
+export type AiBudgetBlockReason = (typeof AI_BUDGET_BLOCK_REASONS)[number];
+
+export const AI_PROVIDER_MODES = ['openai_compatible', 'mock', 'disabled'] as const;
+export type AiProviderMode = (typeof AI_PROVIDER_MODES)[number];
