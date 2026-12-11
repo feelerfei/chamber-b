@@ -1,4 +1,4 @@
-import type { DictionaryItemDto, DictionaryType } from '@chamber/contracts';
+import type { DictionaryType } from '@chamber/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BookMarked,
@@ -8,33 +8,22 @@ import {
   Save,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { AiConfigPanel } from '../components/AiConfigPanel';
 import { AppShell } from '../components/AppShell';
 import { DuesRulesPanel } from '../components/DuesRulesPanel';
 import { ApiClientError, configApi } from '../lib/api-client';
+import {
+  appendNewDictRow,
+  canRemoveDictRow,
+  removeNewDictRowAt,
+  toEditableDictRows,
+  type EditableDictRow,
+} from './config-dict-rows';
 
 type ConfigTab = 'UNIT_TYPE' | 'INDUSTRY' | 'SYSTEM_CONFIG' | 'DUES_RULES' | 'AI_BUDGET';
-
-interface EditableDictRow {
-  code: string;
-  label: string;
-  synonymsText: string;
-  sortOrder: number;
-  isActive: boolean;
-  isNew?: boolean;
-}
-
-function toEditableRows(items: DictionaryItemDto[]): EditableDictRow[] {
-  return items.map((item) => ({
-    code: item.code,
-    label: item.label,
-    synonymsText: item.synonyms.join('、'),
-    sortOrder: item.sortOrder,
-    isActive: item.isActive,
-  }));
-}
 
 function parseCommaList(raw: string): string[] {
   return raw
@@ -113,8 +102,8 @@ export function ConfigPage() {
   });
 
   const data = dictQuery.data;
-  const unitTypeRows = unitTypeDraft ?? toEditableRows(data?.unitTypes ?? []);
-  const industryRows = industryDraft ?? toEditableRows(data?.industries ?? []);
+  const unitTypeRows = unitTypeDraft ?? toEditableDictRows(data?.unitTypes ?? []);
+  const industryRows = industryDraft ?? toEditableDictRows(data?.industries ?? []);
 
   const readConfigValue = <T,>(key: string, fallback: T): T => {
     const found = data?.systemConfigs.find((c) => c.key === key);
@@ -138,9 +127,9 @@ export function ConfigPage() {
     updater: (prev: EditableDictRow[]) => EditableDictRow[],
   ) => {
     if (type === 'UNIT_TYPE') {
-      setUnitTypeDraft(updater(unitTypeRows));
+      setUnitTypeDraft((prev) => updater(prev ?? toEditableDictRows(data?.unitTypes ?? [])));
     } else {
-      setIndustryDraft(updater(industryRows));
+      setIndustryDraft((prev) => updater(prev ?? toEditableDictRows(data?.industries ?? [])));
     }
   };
 
@@ -194,19 +183,7 @@ export function ConfigPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() =>
-              updateDictRows(type, (prev) => [
-                ...prev,
-                {
-                  code: '',
-                  label: '',
-                  synonymsText: '',
-                  sortOrder: (prev.length + 1) * 10,
-                  isActive: true,
-                  isNew: true,
-                },
-              ])
-            }
+            onClick={() => updateDictRows(type, (prev) => appendNewDictRow(prev))}
             className="inline-flex items-center gap-1 rounded-lg border border-warm-border bg-white px-3 py-1.5 text-xs font-medium text-pine hover:bg-warm-paper"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -226,7 +203,9 @@ export function ConfigPage() {
       <div className="space-y-2.5">
         {rows.map((row, idx) => (
           <div
-            key={`${type}-${idx}`}
+            key={row.clientKey}
+            data-testid="dict-row"
+            data-row-is-new={row.isNew ? 'true' : 'false'}
             className="rounded-xl border border-warm-border bg-warm-paper/40 p-3 grid grid-cols-1 md:grid-cols-12 gap-2.5 text-xs items-end"
           >
             <label className="md:col-span-2 block space-y-1">
@@ -264,7 +243,7 @@ export function ConfigPage() {
               />
             </label>
 
-            <label className="md:col-span-4 block space-y-1">
+            <label className="md:col-span-3 block space-y-1">
               <span className="text-[11px] font-medium text-ink-muted">同义词（顿号/逗号分隔）</span>
               <input
                 type="text"
@@ -298,8 +277,8 @@ export function ConfigPage() {
               />
             </label>
 
-            <div className="md:col-span-2 flex items-center justify-between md:justify-end gap-2 py-1">
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <div className="md:col-span-3 flex items-center justify-between md:justify-end gap-2 py-1 min-w-0">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0">
                 <input
                   type="checkbox"
                   checked={row.isActive}
@@ -312,8 +291,29 @@ export function ConfigPage() {
                   }
                   className="rounded border-warm-border accent-pine"
                 />
-                <span className="text-ink">{row.isActive ? '启用' : '已停用'}</span>
+                <span className="text-ink whitespace-nowrap">
+                  {row.isActive ? '启用' : '已停用'}
+                </span>
               </label>
+              {canRemoveDictRow(row) ? (
+                <button
+                  type="button"
+                  data-testid="dict-remove-new-row"
+                  aria-label={
+                    row.label.trim()
+                      ? `移除未保存字典项「${row.label.trim()}」`
+                      : `移除第 ${idx + 1} 行未保存字典项`
+                  }
+                  onClick={() => {
+                    setBannerError(null);
+                    updateDictRows(type, (prev) => removeNewDictRowAt(prev, idx));
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-status-overdue/30 bg-white px-2.5 py-1 text-xs font-medium text-status-overdue hover:bg-red-50 whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  移除
+                </button>
+              ) : null}
             </div>
           </div>
         ))}
