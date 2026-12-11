@@ -3,16 +3,41 @@ import { parseSafeMarkdownBlocks } from './safe-markdown-parser';
 
 // 仅支持行内代码、加粗与斜体；所有内容全部以 React 文本节点渲染，自动转义任何 HTML 字符
 const INLINE_TOKEN_RE = /(`[^`\n]+`|\*\*[^*\n]+?\*\*|\*[^*\n]+?\*)/g;
+// BUG-15: 匹配标准 11 位脱敏掩码手机号（如 138****9876），保护连续 **** 不被 Markdown 加粗/斜体误吞
+const MASKED_PHONE_RE = /(?<!\d)(\d{3})\*{4}(\d{4})(?!\d)/g;
+
+function createNonCollidingSentinel(text: string): string {
+  let counter = 0;
+  let sentinel = '\uE000MASKED4STAR\uE001';
+  while (text.includes(sentinel)) {
+    counter += 1;
+    sentinel = `\uE000MASKED4STAR${counter}\uE001`;
+  }
+  return sentinel;
+}
 
 function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
+  let sentinel: string | null = null;
+  const protectedText = text.includes('****')
+    ? text.replace(MASKED_PHONE_RE, (_match, prefix: string, suffix: string) => {
+        if (sentinel === null) {
+          sentinel = createNonCollidingSentinel(text);
+        }
+        return `${prefix}${sentinel}${suffix}`;
+      })
+    : text;
+
+  const restoreMaskedStars = (value: string): string =>
+    sentinel === null ? value : value.replaceAll(sentinel, '****');
+
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
   let tokenIdx = 0;
 
-  for (const match of text.matchAll(INLINE_TOKEN_RE)) {
+  for (const match of protectedText.matchAll(INLINE_TOKEN_RE)) {
     const matchIndex = match.index ?? 0;
     if (matchIndex > lastIndex) {
-      nodes.push(text.slice(lastIndex, matchIndex));
+      nodes.push(restoreMaskedStars(protectedText.slice(lastIndex, matchIndex)));
     }
 
     const token = match[0];
@@ -25,30 +50,30 @@ function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
           key={key}
           className="rounded bg-warm-paper border border-warm-border/80 px-1 py-0.5 font-mono text-[11px] text-pine"
         >
-          {token.slice(1, -1)}
+          {restoreMaskedStars(token.slice(1, -1))}
         </code>,
       );
     } else if (token.startsWith('**') && token.endsWith('**') && token.length >= 4) {
       nodes.push(
         <strong key={key} className="font-semibold text-ink">
-          {token.slice(2, -2)}
+          {restoreMaskedStars(token.slice(2, -2))}
         </strong>,
       );
     } else if (token.startsWith('*') && token.endsWith('*') && token.length >= 2) {
       nodes.push(
         <em key={key} className="italic text-ink">
-          {token.slice(1, -1)}
+          {restoreMaskedStars(token.slice(1, -1))}
         </em>,
       );
     } else {
-      nodes.push(token);
+      nodes.push(restoreMaskedStars(token));
     }
 
     lastIndex = matchIndex + token.length;
   }
 
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
+  if (lastIndex < protectedText.length) {
+    nodes.push(restoreMaskedStars(protectedText.slice(lastIndex)));
   }
 
   return nodes;

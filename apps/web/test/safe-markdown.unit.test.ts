@@ -84,3 +84,71 @@ describe('T16 BUG-01: SafeMarkdown zero-dependency JSX renderer & XSS defense', 
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
   });
 });
+
+describe('T17 BUG-15: SafeMarkdown protects masked phone numbers (****) across inline and block syntax', () => {
+  it('preserves multiple masked phone numbers on the same line without triggering cross-phone bold tags', () => {
+    const markdown = '会员手机：138****9876，联系人手机：139****1111';
+    const html = renderToStaticMarkup(createElement(SafeMarkdown, { content: markdown }));
+
+    expect(html).toContain('会员手机：138****9876，联系人手机：139****1111');
+    expect(html).not.toContain('<strong');
+    expect(html).not.toContain('<em');
+  });
+
+  it('preserves masked phones alongside regular bold, italic, and inline code on the same line', () => {
+    const markdown =
+      '**联系方式**：138****9876 / *备用* 139****1111 / `136****2222`；单号后接 *备注*：135****4444 *重要*';
+    const html = renderToStaticMarkup(createElement(SafeMarkdown, { content: markdown }));
+
+    expect(html).toContain('<strong class="font-semibold text-ink">联系方式</strong>');
+    expect(html).toContain('138****9876');
+    expect(html).toContain('<em class="italic text-ink">备用</em>');
+    expect(html).toContain('139****1111');
+    expect(html).toContain('>136****2222</code>');
+    expect(html).toContain('135****4444');
+    expect(html).toContain('<em class="italic text-ink">重要</em>');
+  });
+
+  it('preserves masked phones wrapped directly in bold, italic, or inline code', () => {
+    const markdown = '加粗 **138****9876**，斜体 *137****3333*，代码 `139****1111`';
+    const html = renderToStaticMarkup(createElement(SafeMarkdown, { content: markdown }));
+
+    expect(html).toContain('<strong class="font-semibold text-ink">138****9876</strong>');
+    expect(html).toContain('<em class="italic text-ink">137****3333</em>');
+    expect(html).toContain('>139****1111</code>');
+  });
+
+  it('preserves masked phones inside unordered lists, blockquotes, and GFM table cells', () => {
+    const markdown = [
+      '- 会员手机：138****9876，财务手机：139****1111',
+      '',
+      '> 优先回拨 138****9876 或 **139****1111** 核实转账信息。',
+      '',
+      '| 会员姓名 | 脱敏联系方式 |',
+      '| --- | --- |',
+      '| 贺示例（示例） | 138****9876 / 139****1111 |',
+    ].join('\n');
+    const html = renderToStaticMarkup(createElement(SafeMarkdown, { content: markdown }));
+
+    expect(html).toContain('<ul');
+    expect(html).toContain('会员手机：138****9876，财务手机：139****1111');
+    expect(html).toContain('<blockquote');
+    expect(html).toContain('优先回拨 138****9876 或 ');
+    expect(html).toContain('<strong class="font-semibold text-ink">139****1111</strong>');
+    expect(html).toContain('<table');
+    expect(html).toContain('138****9876 / 139****1111');
+  });
+
+  it('does not collide with Private Use Area characters and keeps XSS defense intact', () => {
+    const puaProbe = '\uE000\uE001\uE000MASKED4STAR\uE001\uF000';
+    const markdown = `私有区探针 ${puaProbe}：138****9876 / 139****1111 <script>alert(1)</script><img src=x onerror=alert(2)>`;
+    const html = renderToStaticMarkup(createElement(SafeMarkdown, { content: markdown }));
+
+    expect(html).toContain(puaProbe);
+    expect(html).toContain('138****9876 / 139****1111');
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).not.toMatch(/<img\b/i);
+    expect(html).not.toMatch(/<[^>]*\sonerror\s*=/i);
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+  });
+});
