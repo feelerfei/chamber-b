@@ -18,13 +18,15 @@ import { AppShell } from '../components/AppShell';
 import { ModalDialog } from '../components/ModalDialog';
 import { ApiClientError, duesApi, duesRulesApi } from '../lib/api-client';
 import { useAuth } from '../lib/auth-context';
-import { formatFenToYuan, getDuesStatusBadgeClass } from '../lib/format';
+import {
+  formatFenToYuan,
+  getDuesStatusBadgeClass,
+  getShanghaiTodayIsoDate,
+} from '../lib/format';
 
 function isFullListItem(item: DuesAssessmentListItemDto): item is FullDuesAssessmentListItemDto {
   return 'memberId' in item;
 }
-
-const FALLBACK_YEAR_OPTIONS = [2028, 2027, 2026, 2025];
 
 export function DuesLedgerPage() {
   const queryClient = useQueryClient();
@@ -33,8 +35,14 @@ export function DuesLedgerPage() {
 
   const isFullView = hasPermission('dues:read_full');
   const canGenerate = hasPermission('dues:generate');
+  const canWriteDues =
+    canGenerate ||
+    hasPermission('dues:manage') ||
+    hasPermission('dues:payment_create') ||
+    hasPermission('dues:payment_void');
   const canExport = hasPermission('dues:export_full') || hasPermission('dues:export_finance');
   const canReadRules = isFullView || hasPermission('config:manage');
+  const currentShanghaiYear = Number(getShanghaiTodayIsoDate().slice(0, 4)) || 2026;
 
   const [selectedYear, setSelectedYear] = useState<string>(() => searchParams.get('year') ?? '');
   const [selectedStatus, setSelectedStatus] = useState<string>(
@@ -77,17 +85,42 @@ export function DuesLedgerPage() {
     enabled: canReadRules,
   });
 
+  const configuredRuleYears = useMemo(() => {
+    const years = (rulesQuery.data?.years ?? [])
+      .filter((group) => group.activeRule !== null)
+      .map((group) => group.year);
+    return Array.from(new Set(years)).sort((a, b) => b - a);
+  }, [rulesQuery.data?.years]);
+
   const yearOptions = useMemo(() => {
-    const set = new Set<number>(FALLBACK_YEAR_OPTIONS);
+    const set = new Set<number>([
+      currentShanghaiYear + 1,
+      currentShanghaiYear,
+      currentShanghaiYear - 1,
+    ]);
     for (const group of rulesQuery.data?.years ?? []) {
       set.add(group.year);
     }
     const parsedSelectedYear = Number(selectedYear);
-    if (Number.isInteger(parsedSelectedYear) && parsedSelectedYear >= 2000 && parsedSelectedYear <= 2100) {
+    if (
+      Number.isInteger(parsedSelectedYear) &&
+      parsedSelectedYear >= 2000 &&
+      parsedSelectedYear <= 2100
+    ) {
       set.add(parsedSelectedYear);
     }
     return Array.from(set).sort((a, b) => b - a);
-  }, [rulesQuery.data?.years, selectedYear]);
+  }, [currentShanghaiYear, rulesQuery.data?.years, selectedYear]);
+
+  // BUG-05: 批量生成弹窗快捷年份优先展示已配置生效规则的年度，避免把未配置年份排第一位引发 422
+  const generateYearOptions = useMemo(() => {
+    if (configuredRuleYears.length > 0) {
+      return configuredRuleYears;
+    }
+    return [currentShanghaiYear, currentShanghaiYear - 1, currentShanghaiYear + 1].sort(
+      (a, b) => b - a,
+    );
+  }, [configuredRuleYears, currentShanghaiYear]);
 
   const listQuery = useQuery({
     queryKey: [
@@ -175,7 +208,12 @@ export function DuesLedgerPage() {
   };
 
   const openGenerateDialog = () => {
-    const defaultYear = selectedYear || String(yearOptions[0] ?? 2026);
+    // BUG-05: 默认选中当前页面筛选年度；未选定时优先当前北京时间自然年（若已配置）或最新已配置年度
+    const defaultYear = selectedYear
+      ? selectedYear
+      : configuredRuleYears.length === 0 || configuredRuleYears.includes(currentShanghaiYear)
+        ? String(currentShanghaiYear)
+        : String(configuredRuleYears[0]);
     setGenerateYearInput(defaultYear);
     setGenerateError(null);
     setGenerateDialogOpen(true);
@@ -206,9 +244,11 @@ export function DuesLedgerPage() {
     <AppShell
       title="会费台账"
       subtitle={
-        isFullView
-          ? '管理年度会费应缴生成、调额、延期、待核实与票证状态'
-          : '财务核对视图：核对各年度单位会费应缴、已收、未收与状态'
+        !isFullView
+          ? '财务核对视图：核对各年度单位会费应缴、已收、未收与状态'
+          : canWriteDues
+            ? '管理年度会费应缴生成、调额、延期、待核实与票证状态'
+            : '只读查阅全商会年度会费应缴与收缴明细，支持点击进入详情追溯'
       }
     >
       <div className="space-y-4">
@@ -649,7 +689,7 @@ export function DuesLedgerPage() {
                 />
               </div>
               <div className="flex flex-wrap gap-1.5 pt-1">
-                {yearOptions.map((y) => (
+                {generateYearOptions.map((y) => (
                   <button
                     key={y}
                     type="button"

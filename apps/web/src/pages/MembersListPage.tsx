@@ -480,87 +480,98 @@ export function MembersListPage() {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-warm-paper/80 border-b border-warm-border text-xs text-ink-muted">
-                      <th className="py-3 px-4 font-medium">会员姓名 / 档案号</th>
-                      <th className="py-3 px-4 font-medium">主单位名称</th>
-                      <th className="py-3 px-4 font-medium">在任职务</th>
-                      <th className="py-3 px-4 font-medium">行业 / 单位类型</th>
-                      {canReadPhone ? <th className="py-3 px-4 font-medium">手机号</th> : null}
-                      <th className="py-3 px-4 font-medium">状态与待补</th>
-                      <th className="py-3 px-4 font-medium text-right">操作</th>
+                      <th className="py-3 px-3 font-medium whitespace-nowrap">会员姓名 / 档案号</th>
+                      <th className="py-3 px-3 font-medium whitespace-nowrap">主单位名称</th>
+                      <th className="py-3 px-3 font-medium whitespace-nowrap">在任职务</th>
+                      <th className="py-3 px-3 font-medium whitespace-nowrap">行业 / 单位类型</th>
+                      {canReadPhone ? (
+                        <th className="py-3 px-3 font-medium whitespace-nowrap">手机号</th>
+                      ) : null}
+                      <th className="py-3 px-3 font-medium whitespace-nowrap">状态与待补</th>
+                      <th className="py-3 px-3 font-medium text-right whitespace-nowrap">操作</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-warm-border text-xs">
                     {items.map((member) => (
                       <tr key={member.id} className="hover:bg-warm-paper/40">
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-3 whitespace-nowrap">
                           <Link
                             to={`/members/${member.id}`}
                             className="font-semibold text-pine hover:underline"
                           >
                             {member.personName}
                           </Link>
-                          <div className="text-[11px] text-ink-muted mt-0.5">
+                          <div className="text-[11px] text-ink-muted mt-0.5 whitespace-nowrap">
                             {member.archiveNo ? `档案号：${member.archiveNo}` : '档案号待补'}
                           </div>
                         </td>
-                        <td className="py-3 px-4">
-                          <div className="font-medium text-ink">{member.primaryOrgName}</div>
+                        <td className="py-3 px-3 min-w-[180px]">
+                          <div className="font-medium text-ink break-words">
+                            {member.primaryOrgName}
+                          </div>
                           {member.affiliatedOrgCount > 0 ? (
-                            <div className="text-[11px] text-ink-muted mt-0.5">
+                            <div className="text-[11px] text-ink-muted mt-0.5 whitespace-nowrap">
                               另有 {member.affiliatedOrgCount} 家关联单位
                             </div>
                           ) : null}
                         </td>
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-3 whitespace-nowrap">
                           {member.currentTitleName ? (
-                            <span className="inline-flex rounded-full bg-bronze-soft border border-bronze/35 px-2 py-0.5 text-[11px] font-medium text-bronze">
+                            <span className="inline-flex rounded-full bg-bronze-soft border border-bronze/35 px-2 py-0.5 text-[11px] font-medium text-bronze whitespace-nowrap">
                               {member.currentTitleName}
                             </span>
                           ) : (
-                            <span className="text-ink-muted">暂无在任职务</span>
+                            <span className="text-ink-muted whitespace-nowrap">暂无在任职务</span>
                           )}
                         </td>
-                        <td className="py-3 px-4">
-                          <div className="text-ink">
-                            {member.primaryOrgIndustryLabel ??
-                              member.primaryOrgRawIndustryText ??
-                              '行业待补'}
+                        <td className="py-3 px-3">
+                          <div className="text-ink flex flex-wrap items-center gap-1">
+                            <span>
+                              {member.primaryOrgIndustryLabel ??
+                                member.primaryOrgRawIndustryText ??
+                                '行业待补'}
+                            </span>
+                            {!member.primaryOrgIndustryLabel && member.primaryOrgRawIndustryText ? (
+                              <span className="inline-flex rounded bg-amber-50 border border-status-deferred/30 px-1 py-0.5 text-[10px] text-status-deferred whitespace-nowrap">
+                                待归类
+                              </span>
+                            ) : null}
                           </div>
-                          <div className="text-[11px] text-ink-muted mt-0.5">
+                          <div className="text-[11px] text-ink-muted mt-0.5 whitespace-nowrap">
                             {member.primaryOrgUnitTypeLabel ?? '单位类型待补'}
                           </div>
                         </td>
                         {canReadPhone ? (
-                          <td className="py-3 px-4 font-mono text-ink">
+                          <td className="py-3 px-3 font-mono text-ink whitespace-nowrap">
                             {getMemberPhone(member) ?? '—'}
                           </td>
                         ) : null}
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-3 whitespace-nowrap">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span
-                              className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${membershipStatusBadgeClass(member.membershipStatus)}`}
+                              className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${membershipStatusBadgeClass(member.membershipStatus)}`}
                             >
                               {MEMBERSHIP_STATUS_LABELS[member.membershipStatus]}
                             </span>
                             {member.missingInfoCount > 0 ? (
-                              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 border border-status-deferred/30 px-2 py-0.5 text-[11px] text-status-deferred">
-                                <AlertCircle className="w-3 h-3" aria-hidden="true" />
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 border border-status-deferred/30 px-2 py-0.5 text-[11px] text-status-deferred whitespace-nowrap">
+                                <AlertCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
                                 待补 {member.missingInfoCount} 项
                               </span>
                             ) : (
-                              <span className="inline-flex rounded-full bg-emerald-50 border border-status-paid/30 px-2 py-0.5 text-[11px] text-status-paid">
+                              <span className="inline-flex rounded-full bg-emerald-50 border border-status-paid/30 px-2 py-0.5 text-[11px] text-status-paid whitespace-nowrap">
                                 档案完整
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-right">
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
                           <Link
                             to={`/members/${member.id}`}
-                            className="inline-flex items-center gap-0.5 rounded-lg border border-warm-border bg-white px-2.5 py-1 text-xs font-medium text-pine hover:bg-warm-paper"
+                            className="inline-flex items-center gap-0.5 rounded-lg border border-warm-border bg-white px-2.5 py-1 text-xs font-medium text-pine hover:bg-warm-paper whitespace-nowrap shrink-0"
                           >
                             查看详情
-                            <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                            <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           </Link>
                         </td>
                       </tr>
@@ -607,8 +618,21 @@ export function MembersListPage() {
                       <span className="rounded-full bg-bronze-soft border border-bronze/35 px-2 py-0.5 font-medium text-bronze">
                         {member.currentTitleName ?? '暂无在任职务'}
                       </span>
-                      <span className="rounded-full bg-warm-paper border border-warm-border px-2 py-0.5 text-ink-muted">
-                        {member.primaryOrgIndustryLabel ?? '行业待补'}
+                      <span className="rounded-full bg-warm-paper border border-warm-border px-2 py-0.5 text-ink-muted inline-flex items-center gap-1 max-w-full">
+                        {member.primaryOrgIndustryLabel ? (
+                          <span className="truncate">{member.primaryOrgIndustryLabel}</span>
+                        ) : member.primaryOrgRawIndustryText ? (
+                          <>
+                            <span className="truncate text-ink">
+                              {member.primaryOrgRawIndustryText}
+                            </span>
+                            <span className="text-[10px] text-status-deferred shrink-0">
+                              待归类
+                            </span>
+                          </>
+                        ) : (
+                          '行业待补'
+                        )}
                       </span>
                       {member.missingInfoCount > 0 ? (
                         <span className="rounded-full bg-amber-50 border border-status-deferred/30 px-2 py-0.5 text-status-deferred">

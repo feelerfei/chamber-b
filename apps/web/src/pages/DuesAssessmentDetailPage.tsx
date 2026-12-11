@@ -1105,7 +1105,7 @@ export function DuesAssessmentDetailPage() {
           title="调整年度应缴金额"
           description="调为 0 元（且未收款）将自动标为「免缴」；若调低至低于当前有效已收，须二次确认转为「超额」。"
         >
-          <form onSubmit={handleAmountSubmit} className="space-y-3 text-xs">
+          <form noValidate onSubmit={handleAmountSubmit} className="space-y-3 text-xs">
             {amountError ? (
               <div
                 role="alert"
@@ -1212,7 +1212,7 @@ export function DuesAssessmentDetailPage() {
               : `取消延期后，该年度将恢复原截止日（${detail.dueDateSnapshot}）。`
           }
         >
-          <form onSubmit={handleDeferSubmit} className="space-y-3 text-xs">
+          <form noValidate onSubmit={handleDeferSubmit} className="space-y-3 text-xs">
             {deferError ? (
               <div
                 role="alert"
@@ -1292,6 +1292,7 @@ export function DuesAssessmentDetailPage() {
           }
         >
           <form
+            noValidate
             onSubmit={(e) => handlePendingSubmit(e, detail.isPendingVerify)}
             className="space-y-3 text-xs"
           >
@@ -1458,7 +1459,7 @@ export function DuesAssessmentDetailPage() {
           description={`${detail.year} 年度 · ${detail.primaryOrgNameSnapshot}（系统自动携带防重提交幂等键，防止重复入账）`}
           size="lg"
         >
-          <form onSubmit={handlePaymentSubmit} className="space-y-3 text-xs">
+          <form noValidate onSubmit={handlePaymentSubmit} className="space-y-3 text-xs">
             {payError ? (
               <div
                 role="alert"
@@ -1730,7 +1731,7 @@ export function DuesAssessmentDetailPage() {
           description="作废后该笔流水将保留为「已作废」留痕，永不物理删除；原凭证号将立即释放可供重新录入。"
         >
           {voidTargetPayment ? (
-            <form onSubmit={handleVoidSubmit} className="space-y-3 text-xs">
+            <form noValidate onSubmit={handleVoidSubmit} className="space-y-3 text-xs">
               {voidError ? (
                 <div
                   role="alert"

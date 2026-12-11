@@ -137,13 +137,15 @@ export class AiUsageService {
     usageDate: string = getShanghaiTodayDate(),
     executor: QueryExecutor = this.pool,
   ): Promise<{ usedRequestsToday: number; usedCostFenToday: number }> {
+    // BUG-09: usedRequestsToday 统计计费成功调用次数（维持每日次数熔断口径）；
+    // usedCostFenToday 汇总当日全部实际产生的估算费用（含 SUCCESS、REJECTED_ID_CARD 等真实模型调用费用），
+    // 确保顶部今日估算费用与下方近 30 天按日明细表同日估算费用严格一致。
     const res = await executor.query<TodayUsageAggRow>(
       `SELECT
-         COUNT(*)::int AS used_requests_today,
+         COUNT(*) FILTER (WHERE status = 'SUCCESS')::int AS used_requests_today,
          COALESCE(SUM(estimated_cost_fen), 0)::bigint::text AS used_cost_fen_today
        FROM ai_usage_logs
-       WHERE usage_date = $1::date
-         AND status = 'SUCCESS'`,
+       WHERE usage_date = $1::date`,
       [usageDate],
     );
     const row = res.rows[0];

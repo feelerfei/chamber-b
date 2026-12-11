@@ -909,13 +909,13 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
     commDateExpr = '今天';
   }
 
-  // 3. 提取承诺缴费日期相对词
+  // 3. 提取承诺缴费日期相对词（保留「前/之前/以前/左右/内」等后缀，交由 resolveChineseRelativeDate 确定性换算）
   let promisedPayDateExpr: string | null = null;
   const promisedRe1 = new RegExp(
-    `(?:承诺|预计|说|计划|会在|将于|保证|确认|答应)?\\s*(${MOCK_REL_DATE_ATOM})\\s*(?:前|之前|以前|左右|以内|之内|内)?\\s*(?:转账|打款|汇款|缴费|付款|支付|交费|到账|结清|交)`,
+    `(?:承诺|预计|说|计划|会在|将于|保证|确认|答应)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)\\s*(?:转账|打款|汇款|缴费|付款|支付|交费|到账|结清|交)`,
   );
   const promisedRe2 = new RegExp(
-    `(?:承诺|预计)\\s*(?:缴费日?|付款日?|转账日?|汇款日?)?(?:为|在|到)?\\s*(${MOCK_REL_DATE_ATOM})`,
+    `(?:承诺|预计)\\s*(?:缴费日?|付款日?|转账日?|汇款日?)?(?:为|在|到)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)`,
   );
   const promisedVagueRe =
     /(?:承诺|预计|说)\s*(过阵子|下个月中旬|月底再看|择日|稍后)\s*(?:前|左右)?\s*(?:转账|打款|汇款|缴费|付款|交费)/;
@@ -932,9 +932,11 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
   // 4. 提取下次跟进/提醒日期相对词
   let nextFollowUpDateExpr: string | null = null;
   const followUpRe1 = new RegExp(
-    `(?:让我|请|计划|安排|定于|准备|需要|可以)?\\s*(${MOCK_REL_DATE_ATOM})\\s*(?:前|之前|左右|再|继续)?\\s*(?:提醒|跟进|回访|联系|再问|复核|催一下|确认)`,
+    `(?:让我|请|计划|安排|定于|准备|需要|可以)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)\\s*(?:再|继续)?\\s*(?:提醒|跟进|回访|联系|再问|复核|催一下|确认)`,
   );
-  const followUpRe2 = new RegExp(`(?:下次跟进|跟进日|提醒日)(?:为|在|定在)?\\s*(${MOCK_REL_DATE_ATOM})`);
+  const followUpRe2 = new RegExp(
+    `(?:下次跟进|跟进日|提醒日)(?:为|在|定在)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)`,
+  );
   const followUpVagueRe =
     /(?:让我|计划|安排)?\s*(过阵子|下个月中旬|择日|下月初)\s*(?:再)?\s*(?:提醒|跟进|回访)/;
   // 排除句首沟通日期子句，优先在后续子句检索下次跟进日

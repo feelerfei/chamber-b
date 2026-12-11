@@ -693,7 +693,7 @@ export class AiReadOnlyToolRegistry {
     }> = [];
 
     if (hasPermission(aiActor, 'dues:comm_read')) {
-      const topAssessments = detail.annualDuesSummaries.slice(0, 2);
+      const topAssessments = detail.annualDuesSummaries.slice(0, 5);
       for (const summary of topAssessments) {
         try {
           const commRes = await this.deps.duesService.listCommunications(
@@ -721,25 +721,40 @@ export class AiReadOnlyToolRegistry {
     }
 
     const topFiveComms = recentCommunications.slice(0, 5);
+    const recentTimelineItems = detail.timeline.slice(0, 5);
     const groundedNumbers: number[] = [];
     const totalOrgsCount = 1 + detail.affiliatedOrganizations.length;
+    const totalAffiliatedContactsCount = detail.affiliatedOrganizations.reduce(
+      (sum, org) => sum + org.contacts.length,
+      0,
+    );
 
+    // BUG-03: 完整纳入档案子记录合法计数，消除真实子记录统计的误报
     pushFiniteNumbers(groundedNumbers, [
       detail.affiliatedOrganizations.length,
       totalOrgsCount,
       detail.missingInfoCount,
       detail.annualDuesSummaries.length,
+      detail.qualifications.length,
+      detail.primaryOrganization.contacts.length,
+      detail.primaryOrganization.contacts.length + totalAffiliatedContactsCount,
+      recentCommunications.length,
       topFiveComms.length,
       detail.timeline.length,
+      recentTimelineItems.length,
     ]);
+    for (const org of detail.affiliatedOrganizations) {
+      pushFiniteNumbers(groundedNumbers, [org.contacts.length]);
+    }
 
-    // m-09: 复用 DuesService.getAssessmentDetail 拉取最近年度应缴的收款明细（含有效与作废记录），
-    // 将每笔收款金额（元）与有效/作废笔数完整纳入 llmPayload 与 groundedNumbers，消除真实明细的校核误报
+    // m-09 & BUG-03: 复用 DuesService.getAssessmentDetail 拉取最近最多 5 个年度应缴的收款明细（含有效与作废记录），
+    // 将每笔收款金额（元）、单年度及跨年度合计有效/作废/总流水条数完整纳入 llmPayload 与 groundedNumbers
     const paymentsByAssessment = new Map<
       string,
       {
         activePaymentCount: number;
         voidedPaymentCount: number;
+        totalPaymentCount: number;
         payments: Array<{
           paidAt: string;
           amountYuan: string;
@@ -751,8 +766,12 @@ export class AiReadOnlyToolRegistry {
       }
     >();
 
+    let totalActivePayments = 0;
+    let totalVoidedPayments = 0;
+    let totalAllPayments = 0;
+
     if (hasPermission(aiActor, 'dues:read_full') || hasPermission(aiActor, 'dues:read_finance')) {
-      for (const summary of detail.annualDuesSummaries.slice(0, 3)) {
+      for (const summary of detail.annualDuesSummaries.slice(0, 5)) {
         try {
           const assessmentDetail = await this.deps.duesService.getAssessmentDetail(
             aiActor,
@@ -776,6 +795,10 @@ export class AiReadOnlyToolRegistry {
               remark: maybeMaskText(p.remark, options.maskPhoneForLlm),
             };
           });
+          totalActivePayments += activePaymentCount;
+          totalVoidedPayments += voidedPaymentCount;
+          totalAllPayments += paymentSummaries.length;
+
           pushFiniteNumbers(groundedNumbers, [
             activePaymentCount,
             voidedPaymentCount,
@@ -784,6 +807,7 @@ export class AiReadOnlyToolRegistry {
           paymentsByAssessment.set(summary.assessmentId, {
             activePaymentCount,
             voidedPaymentCount,
+            totalPaymentCount: paymentSummaries.length,
             payments: paymentSummaries,
           });
         } catch {
@@ -791,6 +815,12 @@ export class AiReadOnlyToolRegistry {
         }
       }
     }
+
+    pushFiniteNumbers(groundedNumbers, [
+      totalActivePayments,
+      totalVoidedPayments,
+      totalAllPayments,
+    ]);
 
     const annualDuesForLlm = detail.annualDuesSummaries.map((a) => {
       pushFiniteNumbers(groundedNumbers, [
@@ -822,6 +852,7 @@ export class AiReadOnlyToolRegistry {
           ? {
               activePaymentCount: payInfo.activePaymentCount,
               voidedPaymentCount: payInfo.voidedPaymentCount,
+              totalPaymentCount: payInfo.totalPaymentCount,
               payments: payInfo.payments,
             }
           : {}),
@@ -878,8 +909,15 @@ export class AiReadOnlyToolRegistry {
         resultLabel: QUALIFICATION_RESULT_LABELS[q.result],
       })),
       annualDues: annualDuesForLlm,
+      paymentSummary: {
+        totalActivePayments,
+        totalVoidedPayments,
+        totalAllPayments,
+      },
+      totalCommunicationCount: recentCommunications.length,
       recentCommunications: topFiveComms,
-      recentTimeline: detail.timeline.slice(0, 5).map((t) => ({
+      totalTimelineCount: detail.timeline.length,
+      recentTimeline: recentTimelineItems.map((t) => ({
         occurredAt: t.occurredAt,
         eventType: t.eventType,
         summary: maybeMaskText(t.summary, options.maskPhoneForLlm),

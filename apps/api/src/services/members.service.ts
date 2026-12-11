@@ -1757,12 +1757,15 @@ export class MembersService {
       const prev = prevRes.rows[0] ?? null;
 
       const verifiedBy = input.result === 'PENDING' ? null : actor.userId;
+      // BUG-08: 核验结果置为「已核实」或「不符合」且未手填日期（null / undefined / 空串）时，默认回填当前北京时间日期
+      const normalizedVerifiedAt =
+        typeof input.verifiedAt === 'string' && input.verifiedAt.trim().length > 0
+          ? input.verifiedAt.trim()
+          : null;
       const verifiedAt =
-        input.verifiedAt !== undefined
-          ? input.verifiedAt
-          : input.result === 'PENDING'
-            ? null
-            : getShanghaiTodayDate();
+        input.result === 'PENDING'
+          ? null
+          : (normalizedVerifiedAt ?? getShanghaiTodayDate());
       const nextEvidence = input.evidence !== undefined ? input.evidence : (prev?.evidence ?? null);
 
       await client.query(

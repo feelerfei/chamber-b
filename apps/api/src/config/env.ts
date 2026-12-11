@@ -413,9 +413,14 @@ export function getApiEnv(override: Partial<Omit<ApiEnvConfig, 'appEnv'> & { app
     authPasswordMinLength:
       override.authPasswordMinLength ??
       parsePositiveInt(process.env.AUTH_PASSWORD_MIN_LENGTH, 10, 'AUTH_PASSWORD_MIN_LENGTH'),
+    // BUG-12: 正式生产环境默认要求至少 3 类字符（与 .env.prod.example / 说明书 §2.2 一致），非生产环境默认 2 类
     authPasswordMinClasses:
       override.authPasswordMinClasses ??
-      parsePositiveInt(process.env.AUTH_PASSWORD_MIN_CLASSES, 2, 'AUTH_PASSWORD_MIN_CLASSES'),
+      parsePositiveInt(
+        process.env.AUTH_PASSWORD_MIN_CLASSES,
+        appEnv === 'production' ? 3 : 2,
+        'AUTH_PASSWORD_MIN_CLASSES',
+      ),
     authLockMaxFailures:
       override.authLockMaxFailures ??
       parsePositiveInt(process.env.AUTH_LOCK_MAX_FAILURES, 5, 'AUTH_LOCK_MAX_FAILURES'),

@@ -1,3 +1,9 @@
+import {
+  AUDIT_ACTION_CODES,
+  AUDIT_ACTION_LABELS,
+  AUDIT_TARGET_TYPES,
+  AUDIT_TARGET_TYPE_LABELS,
+} from '@chamber/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, RotateCcw, Search, ShieldCheck } from 'lucide-react';
 import { Fragment, useState, type FormEvent } from 'react';
@@ -119,12 +125,11 @@ export function AdminAuditLogsPage() {
               className="rounded-lg border border-warm-border bg-white px-2.5 py-2 text-xs text-ink focus:border-pine focus:outline-none"
             >
               <option value="">全部动作</option>
-              <option value="AUTH_LOGIN">账号登录</option>
-              <option value="AUTH_LOGOUT">退出登录</option>
-              <option value="AUTH_PASSWORD_CHANGED">本人修改密码</option>
-              <option value="ADMIN_USER_CREATED">新建系统账号</option>
-              <option value="ADMIN_USER_UPDATED">更新账号信息/状态</option>
-              <option value="ADMIN_USER_PASSWORD_RESET">管理员重置密码</option>
+              {AUDIT_ACTION_CODES.map((code) => (
+                <option key={code} value={code}>
+                  {AUDIT_ACTION_LABELS[code]}
+                </option>
+              ))}
             </select>
             <select
               aria-label="对象类型"
@@ -133,11 +138,11 @@ export function AdminAuditLogsPage() {
               className="rounded-lg border border-warm-border bg-white px-2.5 py-2 text-xs text-ink focus:border-pine focus:outline-none"
             >
               <option value="">全部对象</option>
-              <option value="USER">系统账号</option>
-              <option value="MEMBER">会员档案</option>
-              <option value="DUES_ASSESSMENT">会费应缴</option>
-              <option value="DUES_PAYMENT">会费收款</option>
-              <option value="SYSTEM">系统配置</option>
+              {AUDIT_TARGET_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {AUDIT_TARGET_TYPE_LABELS[type]}
+                </option>
+              ))}
             </select>
 
             <div className="flex items-center gap-2">
@@ -176,12 +181,12 @@ export function AdminAuditLogsPage() {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-warm-paper/80 border-b border-warm-border text-xs text-ink-muted">
-                      <th className="py-3 px-4 font-medium">发生时间（北京时间）</th>
-                      <th className="py-3 px-4 font-medium">操作人</th>
-                      <th className="py-3 px-4 font-medium">动作</th>
-                      <th className="py-3 px-4 font-medium">对象</th>
-                      <th className="py-3 px-4 font-medium">说明</th>
-                      <th className="py-3 px-4 font-medium text-right">变更详情</th>
+                      <th className="py-3 px-3 font-medium whitespace-nowrap">发生时间（北京时间）</th>
+                      <th className="py-3 px-3 font-medium whitespace-nowrap">操作人</th>
+                      <th className="py-3 px-3 font-medium whitespace-nowrap">动作</th>
+                      <th className="py-3 px-3 font-medium whitespace-nowrap">对象</th>
+                      <th className="py-3 px-3 font-medium whitespace-nowrap">说明</th>
+                      <th className="py-3 px-3 font-medium text-right whitespace-nowrap">变更详情</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-warm-border text-xs">
@@ -190,40 +195,43 @@ export function AdminAuditLogsPage() {
                       return (
                         <Fragment key={row.id}>
                           <tr className="hover:bg-warm-paper/40">
-                            <td className="py-3 px-4 text-ink-muted whitespace-nowrap">
+                            <td className="py-3 px-3 text-ink-muted whitespace-nowrap">
                               {formatBeijingDateTime(row.occurredAt)}
                             </td>
-                            <td className="py-3 px-4">
+                            <td className="py-3 px-3 whitespace-nowrap">
                               <div className="font-medium text-ink">{row.actorUsername}</div>
                               <div className="text-[11px] text-ink-muted">{row.actorRole}</div>
                             </td>
-                            <td className="py-3 px-4 font-medium text-pine">
+                            <td className="py-3 px-3 font-medium text-pine whitespace-nowrap">
                               {formatAuditAction(row.action)}
                             </td>
-                            <td className="py-3 px-4">
-                              <span className="inline-block rounded bg-warm-paper border border-warm-border px-1.5 py-0.5 text-[11px] text-ink-muted mr-1.5">
+                            <td className="py-3 px-3">
+                              <span className="inline-block rounded bg-warm-paper border border-warm-border px-1.5 py-0.5 text-[11px] text-ink-muted mr-1.5 whitespace-nowrap">
                                 {formatAuditTargetType(row.targetType)}
                               </span>
-                              <span className="text-ink">{row.targetLabel ?? '—'}</span>
+                              <span className="text-ink break-words">{row.targetLabel ?? '—'}</span>
                             </td>
-                            <td className="py-3 px-4 text-ink-muted max-w-[220px] truncate">
+                            <td
+                              className="py-3 px-3 text-ink-muted max-w-[180px] truncate"
+                              title={row.reason ?? undefined}
+                            >
                               {row.reason ?? '—'}
                             </td>
-                            <td className="py-3 px-4 text-right">
+                            <td className="py-3 px-3 text-right whitespace-nowrap">
                               <button
                                 type="button"
                                 onClick={() => setExpandedId(isExpanded ? null : row.id)}
-                                className="inline-flex items-center gap-1 rounded border border-warm-border bg-white px-2 py-1 text-[11px] text-pine hover:bg-warm-paper"
+                                className="inline-flex items-center gap-1 rounded border border-warm-border bg-white px-2.5 py-1 text-[11px] text-pine hover:bg-warm-paper whitespace-nowrap shrink-0"
                               >
                                 {isExpanded ? (
                                   <>
-                                    收起
-                                    <ChevronUp className="w-3 h-3" aria-hidden="true" />
+                                    <span>收起</span>
+                                    <ChevronUp className="w-3 h-3 shrink-0" aria-hidden="true" />
                                   </>
                                 ) : (
                                   <>
-                                    展开
-                                    <ChevronDown className="w-3 h-3" aria-hidden="true" />
+                                    <span>展开</span>
+                                    <ChevronDown className="w-3 h-3 shrink-0" aria-hidden="true" />
                                   </>
                                 )}
                               </button>

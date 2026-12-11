@@ -120,4 +120,38 @@ describe('T9 M-01 TRUST_PROXY parsing and security startup gate', () => {
       }),
     ).toThrow(/APP_ENV/i);
   });
+
+  it('T16 BUG-12: defaults AUTH_PASSWORD_MIN_CLASSES to 3 in production and 2 in non-production when env var is unset', () => {
+    const prevMinClasses = process.env.AUTH_PASSWORD_MIN_CLASSES;
+    delete process.env.AUTH_PASSWORD_MIN_CLASSES;
+    try {
+      const prodEnv = getApiEnv({
+        appEnv: 'production',
+        authCaptchaMode: 'always',
+        trustProxy: 1,
+        aiProvider: 'disabled',
+      });
+      expect(prodEnv.authPasswordMinClasses).toBe(3);
+
+      const accEnv = getApiEnv({
+        appEnv: 'acceptance',
+        authCaptchaMode: 'disabled',
+        trustProxy: 1,
+        aiProvider: 'mock',
+      });
+      expect(accEnv.authPasswordMinClasses).toBe(2);
+
+      const devEnv = getApiEnv({
+        appEnv: 'development',
+        authCaptchaMode: 'disabled',
+        trustProxy: false,
+        aiProvider: 'mock',
+      });
+      expect(devEnv.authPasswordMinClasses).toBe(2);
+    } finally {
+      if (prevMinClasses !== undefined) {
+        process.env.AUTH_PASSWORD_MIN_CLASSES = prevMinClasses;
+      }
+    }
+  });
 });

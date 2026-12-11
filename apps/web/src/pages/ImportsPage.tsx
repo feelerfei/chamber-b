@@ -958,8 +958,8 @@ export function ImportsPage() {
           </section>
         ) : null}
 
-        {/* 历史导入批次列表 */}
-        <section className="rounded-xl border border-warm-border bg-warm-card p-5 shadow-xs">
+        {/* 历史导入批次列表（桌面端表格 + 移动端卡片） */}
+        <section className="rounded-xl border border-warm-border bg-warm-card p-4 sm:p-5 shadow-xs">
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2">
               <History className="w-4 h-4 text-pine" aria-hidden="true" />
@@ -970,116 +970,213 @@ export function ImportsPage() {
             </span>
           </div>
 
-          <div className="overflow-x-auto rounded-lg border border-warm-border">
-            <table className="min-w-full divide-y divide-warm-border text-xs">
-              <thead className="bg-warm-paper/75 text-left text-[11px] font-semibold text-ink-muted">
-                <tr>
-                  <th className="px-3 py-2.5">文件名</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">状态</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">数据行 / 错误行</th>
-                  <th className="px-3 py-2.5">已忽略敏感列</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">上传人与时间</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">确认人与时间</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-warm-border bg-white">
-                {historyQuery.isLoading ? (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-6 text-center text-ink-muted">
-                      正在加载历史导入批次...
-                    </td>
-                  </tr>
-                ) : (historyQuery.data?.items.length ?? 0) === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-6 text-center text-ink-muted">
-                      暂无导入记录，请先上传 .xlsx 会员名单执行预检
-                    </td>
-                  </tr>
-                ) : (
-                  historyQuery.data!.items.map((item) => (
-                    <tr key={item.id} className="hover:bg-warm-paper/30">
-                      <td className="px-3 py-2.5 font-medium text-ink max-w-[220px] truncate">
+          {historyQuery.isLoading ? (
+            <div className="rounded-lg border border-warm-border bg-white px-4 py-6 text-center text-xs text-ink-muted">
+              正在加载历史导入批次...
+            </div>
+          ) : (historyQuery.data?.items.length ?? 0) === 0 ? (
+            <div className="rounded-lg border border-warm-border bg-white px-4 py-6 text-center text-xs text-ink-muted">
+              暂无导入记录，请先上传 .xlsx 会员名单执行预检
+            </div>
+          ) : (
+            <>
+              {/* 桌面端历史批次表格（BUG-10: 文件名左对齐右侧省略 + title；敏感列防竖排） */}
+              <div className="hidden md:block overflow-x-auto rounded-lg border border-warm-border">
+                <table className="w-full divide-y divide-warm-border text-xs">
+                  <thead className="bg-warm-paper/75 text-left text-[11px] font-semibold text-ink-muted">
+                    <tr>
+                      <th className="px-3 py-2.5 whitespace-nowrap text-left">文件名</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">状态</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">数据行 / 错误行</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap min-w-[112px]">已忽略敏感列</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">上传人与时间</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">确认人与时间</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-warm-border bg-white">
+                    {historyQuery.data!.items.map((item) => (
+                      <tr key={item.id} className="hover:bg-warm-paper/30">
+                        <td className="px-3 py-2.5 font-medium text-ink text-left max-w-[220px]">
+                          <div className="truncate text-left" title={item.filename}>
+                            {item.filename}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${
+                              item.status === 'CONFIRMED'
+                                ? 'bg-emerald-50 text-status-paid border-emerald-200'
+                                : 'bg-bronze-soft text-bronze border-bronze/35'
+                            }`}
+                          >
+                            {item.statusLabel}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap text-ink-muted">
+                          共 {item.summary.totalDataRows} 行
+                          {item.summary.confirmResult
+                            ? `（新建 ${item.summary.confirmResult.createdMembersCount} / 更新 ${item.summary.confirmResult.updatedMembersCount} / 关联 ${item.summary.confirmResult.attachedAffiliatedOrgCount}）`
+                            : `（待裁决 ${item.summary.pendingDecisionCount}）`}
+                          {item.summary.errorCount > 0 ? (
+                            <span className="ml-1 text-status-overdue">
+                              · 错误 {item.summary.errorCount} 行
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="px-3 py-2.5 text-ink-muted whitespace-nowrap min-w-[112px]">
+                          {item.ignoredSensitiveHeaders.length > 0 ? (
+                            <span
+                              className="text-status-deferred whitespace-nowrap"
+                              title={item.ignoredSensitiveHeaders.join('、')}
+                            >
+                              {item.ignoredSensitiveHeaders.join('、')}
+                            </span>
+                          ) : (
+                            '无'
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap text-ink-muted">
+                          <div>{item.createdByDisplayName}</div>
+                          <div className="text-[11px]">
+                            {formatBeijingDateTime(item.createdAt)}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap text-ink-muted">
+                          {item.confirmedAt ? (
+                            <>
+                              <div>{item.confirmedByDisplayName ?? '—'}</div>
+                              <div className="text-[11px]">
+                                {formatBeijingDateTime(item.confirmedAt)}
+                              </div>
+                            </>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {item.status === 'PREVIEWED' ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  loadBatchMutation.mutate({
+                                    batchId: item.id,
+                                    mode: 'WORKSPACE',
+                                  })
+                                }
+                                className="rounded-md border border-pine px-2.5 py-1 text-xs font-medium text-pine hover:bg-pine/5 whitespace-nowrap"
+                              >
+                                继续裁决
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                loadBatchMutation.mutate({ batchId: item.id, mode: 'MODAL' })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-warm-border bg-white px-2.5 py-1 text-xs font-medium text-ink hover:bg-warm-paper whitespace-nowrap shrink-0"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-pine shrink-0" />
+                              <span>查看原始行</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* BUG-13: 390px 移动端历史导入批次卡片视图，零横向滑动 */}
+              <div
+                data-testid="imports-history-mobile-cards"
+                className="md:hidden space-y-2.5"
+              >
+                {historyQuery.data!.items.map((item) => (
+                  <article
+                    key={item.id}
+                    className="rounded-xl border border-warm-border bg-white p-3.5 space-y-2 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div
+                        className="font-semibold text-pine break-all min-w-0"
+                        title={item.filename}
+                      >
                         {item.filename}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                            item.status === 'CONFIRMED'
-                              ? 'bg-emerald-50 text-status-paid border-emerald-200'
-                              : 'bg-bronze-soft text-bronze border-bronze/35'
-                          }`}
-                        >
-                          {item.statusLabel}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-ink-muted">
-                        共 {item.summary.totalDataRows} 行
+                      </div>
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium shrink-0 ${
+                          item.status === 'CONFIRMED'
+                            ? 'bg-emerald-50 text-status-paid border-emerald-200'
+                            : 'bg-bronze-soft text-bronze border-bronze/35'
+                        }`}
+                      >
+                        {item.statusLabel}
+                      </span>
+                    </div>
+
+                    <div className="rounded-lg bg-warm-paper/60 px-2.5 py-2 space-y-1 text-[11px] text-ink-muted">
+                      <div>
+                        数据统计：共 <strong className="text-ink">{item.summary.totalDataRows}</strong> 行
                         {item.summary.confirmResult
                           ? `（新建 ${item.summary.confirmResult.createdMembersCount} / 更新 ${item.summary.confirmResult.updatedMembersCount} / 关联 ${item.summary.confirmResult.attachedAffiliatedOrgCount}）`
                           : `（待裁决 ${item.summary.pendingDecisionCount}）`}
                         {item.summary.errorCount > 0 ? (
-                          <span className="ml-1 text-status-overdue">
+                          <span className="ml-1 text-status-overdue font-medium">
                             · 错误 {item.summary.errorCount} 行
                           </span>
                         ) : null}
-                      </td>
-                      <td className="px-3 py-2.5 text-ink-muted">
+                      </div>
+                      <div>
+                        已忽略敏感列：
                         {item.ignoredSensitiveHeaders.length > 0 ? (
-                          <span className="text-status-deferred">
+                          <span className="text-status-deferred font-medium">
                             {item.ignoredSensitiveHeaders.join('、')}
                           </span>
                         ) : (
                           '无'
                         )}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-ink-muted">
-                        <div>{item.createdByDisplayName}</div>
-                        <div className="text-[11px]">{formatBeijingDateTime(item.createdAt)}</div>
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-ink-muted">
-                        {item.confirmedAt ? (
-                          <>
-                            <div>{item.confirmedByDisplayName ?? '—'}</div>
-                            <div className="text-[11px]">
-                              {formatBeijingDateTime(item.confirmedAt)}
-                            </div>
-                          </>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          {item.status === 'PREVIEWED' ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                loadBatchMutation.mutate({ batchId: item.id, mode: 'WORKSPACE' })
-                              }
-                              className="rounded-md border border-pine px-2.5 py-1 text-xs font-medium text-pine hover:bg-pine/5"
-                            >
-                              继续裁决
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              loadBatchMutation.mutate({ batchId: item.id, mode: 'MODAL' })
-                            }
-                            className="inline-flex items-center gap-1 rounded-md border border-warm-border bg-white px-2.5 py-1 text-xs font-medium text-ink hover:bg-warm-paper"
-                          >
-                            <Eye className="w-3.5 h-3.5 text-pine" />
-                            <span>查看原始行</span>
-                          </button>
+                      </div>
+                      <div>
+                        上传：{item.createdByDisplayName} · {formatBeijingDateTime(item.createdAt)}
+                      </div>
+                      {item.confirmedAt ? (
+                        <div>
+                          确认：{item.confirmedByDisplayName ?? '—'} ·{' '}
+                          {formatBeijingDateTime(item.confirmedAt)}
                         </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+                      {item.status === 'PREVIEWED' ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            loadBatchMutation.mutate({ batchId: item.id, mode: 'WORKSPACE' })
+                          }
+                          className="rounded-md border border-pine px-2.5 py-1 text-xs font-medium text-pine hover:bg-pine/5"
+                        >
+                          继续裁决
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          loadBatchMutation.mutate({ batchId: item.id, mode: 'MODAL' })
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-warm-border bg-white px-2.5 py-1 text-xs font-medium text-ink hover:bg-warm-paper"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-pine shrink-0" />
+                        <span>查看原始行</span>
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </>
+          )}
         </section>
       </div>
 

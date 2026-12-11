@@ -194,102 +194,182 @@ export function AiConfigPanel({ systemConfigs, onSuccess, onError }: AiConfigPan
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="rounded-xl border border-warm-border bg-warm-paper/50 p-3 space-y-1">
-                <div className="text-[11px] text-ink-muted">今日调用（{usage.todayUsageDate}）</div>
-                <div className="text-base font-semibold text-pine">
-                  {usage.todayRequests} / {usage.dailyRequestLimit} 次
-                </div>
-                <div className="text-[11px] text-ink-muted">
-                  今日估算：{formatFenToYuan(usage.todayCostFen)} / {formatFenToYuan(usage.dailyBudgetFen)}
-                </div>
-              </div>
+            {(() => {
+              const todayDailyRow = usage.daily.find((d) => d.usageDate === usage.todayUsageDate);
+              const todayTotalRequests = todayDailyRow?.totalRequests ?? usage.todayRequests;
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div
+                    data-testid="ai-usage-today-card"
+                    className="rounded-xl border border-warm-border bg-warm-paper/50 p-3 space-y-1"
+                  >
+                    <div className="text-[11px] text-ink-muted">
+                      今日成功调用（{usage.todayUsageDate}）
+                    </div>
+                    <div className="text-base font-semibold text-pine">
+                      {usage.todayRequests} / {usage.dailyRequestLimit} 次
+                    </div>
+                    <div className="text-[11px] text-ink-muted">
+                      今日估算费用（全量）：{formatFenToYuan(usage.todayCostFen)} /{' '}
+                      {formatFenToYuan(usage.dailyBudgetFen)}
+                    </div>
+                    {todayTotalRequests !== usage.todayRequests ? (
+                      <div className="text-[11px] text-ink-muted">
+                        全部日志 {todayTotalRequests} 次（含拦截/拒收）
+                      </div>
+                    ) : null}
+                  </div>
 
-              <div className="rounded-xl border border-warm-border bg-warm-paper/50 p-3 space-y-1">
-                <div className="text-[11px] text-ink-muted">近 {usage.days} 天累计调用</div>
-                <div className="text-base font-semibold text-pine">
-                  {usage.totalRequests.toLocaleString('zh-CN')} 次
-                </div>
-                <div className="text-[11px] text-ink-muted">含查询、口述草稿与拍照建档</div>
-              </div>
+                  <div className="rounded-xl border border-warm-border bg-warm-paper/50 p-3 space-y-1">
+                    <div className="text-[11px] text-ink-muted">近 {usage.days} 天累计日志</div>
+                    <div className="text-base font-semibold text-pine">
+                      {usage.totalRequests.toLocaleString('zh-CN')} 次
+                    </div>
+                    <div className="text-[11px] text-ink-muted">含查询、口述草稿、拍照建档及拦截</div>
+                  </div>
 
-              <div className="rounded-xl border border-warm-border bg-warm-paper/50 p-3 space-y-1">
-                <div className="text-[11px] text-ink-muted">近 {usage.days} 天估算总费用</div>
-                <div className="text-base font-semibold text-bronze">
-                  {formatFenToYuan(usage.totalEstimatedCostFen)}
-                </div>
-                <div className="text-[11px] text-ink-muted">按微元向上取整至分保守计费</div>
-              </div>
+                  <div className="rounded-xl border border-warm-border bg-warm-paper/50 p-3 space-y-1">
+                    <div className="text-[11px] text-ink-muted">近 {usage.days} 天估算总费用</div>
+                    <div className="text-base font-semibold text-bronze">
+                      {formatFenToYuan(usage.totalEstimatedCostFen)}
+                    </div>
+                    <div className="text-[11px] text-ink-muted">按微元向上取整至分保守计费</div>
+                  </div>
 
-              <div className="rounded-xl border border-warm-border bg-warm-paper/50 p-3 space-y-1">
-                <div className="text-[11px] text-ink-muted">近 {usage.days} 天 Token 消耗</div>
-                <div className="text-xs font-semibold text-ink">
-                  输入 {usage.totalPromptTokens.toLocaleString('zh-CN')} / 输出{' '}
-                  {usage.totalCompletionTokens.toLocaleString('zh-CN')}
+                  <div className="rounded-xl border border-warm-border bg-warm-paper/50 p-3 space-y-1">
+                    <div className="text-[11px] text-ink-muted">近 {usage.days} 天 Token 消耗</div>
+                    <div className="text-xs font-semibold text-ink">
+                      输入 {usage.totalPromptTokens.toLocaleString('zh-CN')} / 输出{' '}
+                      {usage.totalCompletionTokens.toLocaleString('zh-CN')}
+                    </div>
+                    <div className="text-[11px] text-ink-muted">
+                      缓存命中：{usage.totalCacheHitTokens.toLocaleString('zh-CN')}
+                    </div>
+                  </div>
                 </div>
-                <div className="text-[11px] text-ink-muted">
-                  缓存命中：{usage.totalCacheHitTokens.toLocaleString('zh-CN')}
-                </div>
-              </div>
-            </div>
+              );
+            })()}
 
             {usage.daily.length === 0 ? (
               <div className="rounded-lg border border-dashed border-warm-border py-6 text-center text-xs text-ink-muted">
                 近 {usage.days} 天暂无 AI 调用记录。
               </div>
             ) : (
-              <div className="overflow-x-auto rounded-xl border border-warm-border">
-                <table className="w-full text-left border-collapse text-xs min-w-[680px]">
-                  <thead>
-                    <tr className="bg-warm-paper/80 border-b border-warm-border text-[11px] text-ink-muted">
-                      <th className="py-2.5 px-3 font-medium">日期</th>
-                      <th className="py-2.5 px-3 font-medium text-right">总调用</th>
-                      <th className="py-2.5 px-3 font-medium text-right">成功</th>
-                      <th className="py-2.5 px-3 font-medium text-right">熔断</th>
-                      <th className="py-2.5 px-3 font-medium text-right">越权拦截</th>
-                      <th className="py-2.5 px-3 font-medium text-right">身份证拒收</th>
-                      <th className="py-2.5 px-3 font-medium text-right">输入 Token</th>
-                      <th className="py-2.5 px-3 font-medium text-right">输出 Token</th>
-                      <th className="py-2.5 px-3 font-medium text-right">缓存命中</th>
-                      <th className="py-2.5 px-3 font-medium text-right">估算费用</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-warm-border">
-                    {usage.daily.map((row) => (
-                      <tr key={row.usageDate} className="hover:bg-warm-paper/40">
-                        <td className="py-2 px-3 font-medium text-ink whitespace-nowrap">
-                          {row.usageDate}
-                        </td>
-                        <td className="py-2 px-3 text-right">{row.totalRequests}</td>
-                        <td className="py-2 px-3 text-right text-status-paid">
-                          {row.successRequests}
-                        </td>
-                        <td className="py-2 px-3 text-right text-status-deferred">
-                          {row.blockedBudgetRequests}
-                        </td>
-                        <td className="py-2 px-3 text-right text-status-overdue">
-                          {row.blockedIntentRequests}
-                        </td>
-                        <td className="py-2 px-3 text-right text-status-overdue">
-                          {row.rejectedIdCardRequests}
-                        </td>
-                        <td className="py-2 px-3 text-right">
-                          {row.promptTokens.toLocaleString('zh-CN')}
-                        </td>
-                        <td className="py-2 px-3 text-right">
-                          {row.completionTokens.toLocaleString('zh-CN')}
-                        </td>
-                        <td className="py-2 px-3 text-right">
-                          {row.cacheHitTokens.toLocaleString('zh-CN')}
-                        </td>
-                        <td className="py-2 px-3 text-right font-medium text-pine whitespace-nowrap">
-                          {formatFenToYuan(row.estimatedCostFen)}
-                        </td>
+              <>
+                {/* 桌面端明细表格 */}
+                <div className="hidden md:block overflow-x-auto rounded-xl border border-warm-border">
+                  <table className="w-full text-left border-collapse text-xs min-w-[680px]">
+                    <thead>
+                      <tr className="bg-warm-paper/80 border-b border-warm-border text-[11px] text-ink-muted">
+                        <th className="py-2.5 px-3 font-medium whitespace-nowrap">日期</th>
+                        <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">全部日志</th>
+                        <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">成功</th>
+                        <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">熔断</th>
+                        <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">越权拦截</th>
+                        <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">身份证拒收</th>
+                        <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">输入 Token</th>
+                        <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">输出 Token</th>
+                        <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">缓存命中</th>
+                        <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">
+                          估算费用（全量）
+                        </th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-warm-border">
+                      {usage.daily.map((row) => (
+                        <tr key={row.usageDate} className="hover:bg-warm-paper/40">
+                          <td className="py-2 px-3 font-medium text-ink whitespace-nowrap">
+                            {row.usageDate}
+                          </td>
+                          <td className="py-2 px-3 text-right">{row.totalRequests}</td>
+                          <td className="py-2 px-3 text-right text-status-paid">
+                            {row.successRequests}
+                          </td>
+                          <td className="py-2 px-3 text-right text-status-deferred">
+                            {row.blockedBudgetRequests}
+                          </td>
+                          <td className="py-2 px-3 text-right text-status-overdue">
+                            {row.blockedIntentRequests}
+                          </td>
+                          <td className="py-2 px-3 text-right text-status-overdue">
+                            {row.rejectedIdCardRequests}
+                          </td>
+                          <td className="py-2 px-3 text-right">
+                            {row.promptTokens.toLocaleString('zh-CN')}
+                          </td>
+                          <td className="py-2 px-3 text-right">
+                            {row.completionTokens.toLocaleString('zh-CN')}
+                          </td>
+                          <td className="py-2 px-3 text-right">
+                            {row.cacheHitTokens.toLocaleString('zh-CN')}
+                          </td>
+                          <td className="py-2 px-3 text-right font-medium text-pine whitespace-nowrap">
+                            {formatFenToYuan(row.estimatedCostFen)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* BUG-13: 390px 移动端按日用量卡片视图，零横向滑动 */}
+                <div
+                  data-testid="ai-usage-daily-mobile-cards"
+                  className="md:hidden space-y-2.5"
+                >
+                  {usage.daily.map((row) => (
+                    <article
+                      key={row.usageDate}
+                      className="rounded-xl border border-warm-border bg-warm-paper/35 p-3 space-y-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-pine">{row.usageDate}</span>
+                        <span className="font-semibold text-bronze tabular-nums">
+                          {formatFenToYuan(row.estimatedCostFen)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                        <div className="rounded bg-white border border-warm-border/70 px-2 py-1">
+                          <div className="text-ink-muted">全部日志</div>
+                          <div className="font-semibold text-ink">{row.totalRequests}</div>
+                        </div>
+                        <div className="rounded bg-white border border-warm-border/70 px-2 py-1">
+                          <div className="text-ink-muted">成功</div>
+                          <div className="font-semibold text-status-paid">{row.successRequests}</div>
+                        </div>
+                        <div className="rounded bg-white border border-warm-border/70 px-2 py-1">
+                          <div className="text-ink-muted">熔断</div>
+                          <div className="font-semibold text-status-deferred">
+                            {row.blockedBudgetRequests}
+                          </div>
+                        </div>
+                        <div className="rounded bg-white border border-warm-border/70 px-2 py-1">
+                          <div className="text-ink-muted">越权拦截</div>
+                          <div className="font-semibold text-status-overdue">
+                            {row.blockedIntentRequests}
+                          </div>
+                        </div>
+                        <div className="rounded bg-white border border-warm-border/70 px-2 py-1">
+                          <div className="text-ink-muted">身份证拒收</div>
+                          <div className="font-semibold text-status-overdue">
+                            {row.rejectedIdCardRequests}
+                          </div>
+                        </div>
+                        <div className="rounded bg-white border border-warm-border/70 px-2 py-1">
+                          <div className="text-ink-muted">缓存命中</div>
+                          <div className="font-semibold text-ink">
+                            {row.cacheHitTokens.toLocaleString('zh-CN')}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-ink-muted">
+                        Token：输入 {row.promptTokens.toLocaleString('zh-CN')} / 输出{' '}
+                        {row.completionTokens.toLocaleString('zh-CN')}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </>
             )}
           </>
         )}

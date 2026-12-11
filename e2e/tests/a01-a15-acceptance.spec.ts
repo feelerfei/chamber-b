@@ -710,11 +710,16 @@ test.describe.serial('M1 Full Black-Box Acceptance Suite (A01–A15)', () => {
       await chairPage.goto('/admin/users');
       await assertNoRawUuidVisible(chairPage);
 
-      // 1. 尝试停用自己 -> 拒绝
+      // 1. S-01 + A08: 当前登录管理员行「停用」按钮前置禁用；通过编辑弹窗尝试停用自己仍被后端 400 拒绝
       const chairRow = chairPage.getByTestId('user-row-chair_demo');
-      await chairRow.getByRole('button', { name: '停用' }).click();
-      await chairPage.getByRole('button', { name: '确认停用' }).click();
-      await expect(chairPage.getByRole('alert')).toContainText('禁止停用当前登录的管理员账号');
+      const chairDisableBtn = chairRow.getByRole('button', { name: '停用' });
+      await expect(chairDisableBtn).toBeDisabled();
+      await expect(chairDisableBtn).toHaveAttribute('title', '不可停用当前登录的管理员账号');
+      await chairRow.getByRole('button', { name: '编辑' }).click();
+      await chairPage.getByLabel('账号状态').selectOption('DISABLED');
+      await chairPage.getByRole('button', { name: '保存修改' }).click();
+      await expect(chairPage.getByRole('dialog').getByText('禁止停用当前登录的管理员账号')).toBeVisible();
+      await chairPage.getByRole('dialog').getByRole('button', { name: '取消' }).click();
 
       // 2. 停用财务账号 -> 财务已登录会话立即 401 失效
       const financeRow = chairPage.getByTestId('user-row-finance_demo');

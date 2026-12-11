@@ -16,8 +16,8 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import { NavLink } from 'react-router-dom';
+import { useEffect, useState, type ReactNode } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../lib/auth-context';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
 
@@ -93,8 +93,34 @@ interface AppShellProps {
 
 export function AppShell({ title, subtitle, children }: AppShellProps) {
   const { user, hasAnyPermission, logout } = useAuth();
+  const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
+
+  // BUG-06: 路由切换时自动关闭移动端抽屉
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname]);
+
+  // BUG-06 & BUG-13: 视口放大至桌面断点（lg: >= 1024px）时自动关闭移动端抽屉，避免遮罩残留拦截点击
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const handleViewportChange = () => {
+      if (mq.matches) {
+        setMobileMenuOpen(false);
+      }
+    };
+    handleViewportChange();
+    mq.addEventListener('change', handleViewportChange);
+    window.addEventListener('resize', handleViewportChange);
+    return () => {
+      mq.removeEventListener('change', handleViewportChange);
+      window.removeEventListener('resize', handleViewportChange);
+    };
+  }, []);
 
   const visibleItems = NAV_MENU_ITEMS.filter((item) =>
     hasAnyPermission(item.anyPermissions),
@@ -213,6 +239,8 @@ export function AppShell({ title, subtitle, children }: AppShellProps) {
 
                 <button
                   type="button"
+                  aria-label="修改密码"
+                  title="修改密码"
                   onClick={() => setPasswordDialogOpen(true)}
                   className="inline-flex items-center gap-1 rounded-lg border border-warm-border bg-white px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-warm-paper"
                 >
@@ -222,6 +250,8 @@ export function AppShell({ title, subtitle, children }: AppShellProps) {
 
                 <button
                   type="button"
+                  aria-label="退出登录"
+                  title="退出登录"
                   onClick={() => {
                     void logout();
                   }}

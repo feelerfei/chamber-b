@@ -20,6 +20,7 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { aiApi, ApiClientError } from '../../lib/api-client';
 import { formatBeijingDateTime } from '../../lib/format';
+import { SafeMarkdown } from './SafeMarkdown';
 
 const QUICK_PROMPTS: readonly string[] = [
   '2026 年度全商会会费收缴汇总',
@@ -410,6 +411,8 @@ export function AiChatTab({ budgetAllowed, aiEnabled }: AiChatTabProps) {
                           </Link>
                         </div>
                       </div>
+                    ) : !isUser ? (
+                      <SafeMarkdown content={msg.content} />
                     ) : (
                       <div className="whitespace-pre-wrap break-words leading-relaxed">
                         {msg.content}

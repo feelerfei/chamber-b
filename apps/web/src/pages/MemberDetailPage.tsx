@@ -58,6 +58,7 @@ import {
   formatFenToYuan,
   formatFileSize,
   getDuesStatusBadgeClass,
+  getShanghaiTodayIsoDate,
 } from '../lib/format';
 
 function membershipStatusClass(status: MembershipStatus): string {
@@ -1334,7 +1335,7 @@ export function MemberDetailPage() {
         title="手工变更会籍状态"
         description="系统绝不自动变更会籍状态；手工变更必须填写明确原因并永久留痕。"
       >
-        <form onSubmit={handleStatusSubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handleStatusSubmit} className="space-y-3 text-xs">
           {statusError ? (
             <div role="alert" className="rounded-lg bg-red-50 border border-status-overdue/30 px-3 py-2 text-status-overdue">
               {statusError}
@@ -1484,7 +1485,19 @@ export function MemberDetailPage() {
             <span className="font-medium text-ink">核验结果</span>
             <select
               value={qualResult}
-              onChange={(e) => setQualResult(e.target.value as QualificationResult)}
+              onChange={(e) => {
+                const nextResult = e.target.value as QualificationResult;
+                setQualResult(nextResult);
+                // BUG-08: 切换为「已核实」或「不符合」时若核验日期为空，默认预填今日北京时间日期
+                if (
+                  (nextResult === 'VERIFIED' || nextResult === 'UNQUALIFIED') &&
+                  !qualVerifiedAt.trim()
+                ) {
+                  setQualVerifiedAt(getShanghaiTodayIsoDate());
+                } else if (nextResult === 'PENDING') {
+                  setQualVerifiedAt('');
+                }
+              }}
               className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
             >
               {QUALIFICATION_RESULTS.map((r) => (

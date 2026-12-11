@@ -68,9 +68,11 @@ export function AiAssistantPage() {
           className="grid grid-cols-3 sm:flex sm:flex-wrap gap-1.5 sm:gap-2 rounded-xl border border-warm-border bg-warm-card p-1.5 sm:p-2"
         >
           <button
+            id="ai-tab-chat"
             type="button"
             role="tab"
             aria-selected={activeTab === 'CHAT'}
+            aria-controls="ai-tabpanel-chat"
             onClick={() => setActiveTab('CHAT')}
             className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 sm:px-3.5 py-2 text-xs font-medium transition-colors min-w-0 ${
               activeTab === 'CHAT' ? 'bg-pine text-white' : 'text-ink hover:bg-warm-paper'
@@ -81,9 +83,11 @@ export function AiAssistantPage() {
           </button>
 
           <button
+            id="ai-tab-comm-draft"
             type="button"
             role="tab"
             aria-selected={activeTab === 'COMM_DRAFT'}
+            aria-controls="ai-tabpanel-comm-draft"
             onClick={() => setActiveTab('COMM_DRAFT')}
             className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 sm:px-3.5 py-2 text-xs font-medium transition-colors min-w-0 ${
               activeTab === 'COMM_DRAFT' ? 'bg-pine text-white' : 'text-ink hover:bg-warm-paper'
@@ -94,9 +98,11 @@ export function AiAssistantPage() {
           </button>
 
           <button
+            id="ai-tab-photo-draft"
             type="button"
             role="tab"
             aria-selected={activeTab === 'PHOTO_DRAFT'}
+            aria-controls="ai-tabpanel-photo-draft"
             onClick={() => setActiveTab('PHOTO_DRAFT')}
             className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 sm:px-3.5 py-2 text-xs font-medium transition-colors min-w-0 ${
               activeTab === 'PHOTO_DRAFT' ? 'bg-pine text-white' : 'text-ink hover:bg-warm-paper'
@@ -108,8 +114,25 @@ export function AiAssistantPage() {
           </button>
         </div>
 
-        {/* 主功能内容区 */}
-        <section className="rounded-xl border border-warm-border bg-warm-card p-3.5 sm:p-5 min-w-0">
+        {/* 主功能内容区（BUG-14: 补全 role="tabpanel" / id / aria-labelledby 完整 ARIA 语义） */}
+        <section
+          role="tabpanel"
+          id={
+            activeTab === 'CHAT'
+              ? 'ai-tabpanel-chat'
+              : activeTab === 'COMM_DRAFT'
+                ? 'ai-tabpanel-comm-draft'
+                : 'ai-tabpanel-photo-draft'
+          }
+          aria-labelledby={
+            activeTab === 'CHAT'
+              ? 'ai-tab-chat'
+              : activeTab === 'COMM_DRAFT'
+                ? 'ai-tab-comm-draft'
+                : 'ai-tab-photo-draft'
+          }
+          className="rounded-xl border border-warm-border bg-warm-card p-3.5 sm:p-5 min-w-0"
+        >
           {activeTab === 'CHAT' ? (
             <AiChatTab
               aiEnabled={statusQuery.data?.enabled ?? true}

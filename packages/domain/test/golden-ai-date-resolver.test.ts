@@ -25,8 +25,8 @@ interface AiDateResolverGoldenFile {
 const golden = loadGoldenJson<AiDateResolverGoldenFile>('ai-date-resolver.golden.json');
 
 describe('resolveChineseRelativeDate (ai-date-resolver.golden.json)', () => {
-  it('contains all 26 golden test cases', () => {
-    expect(golden.cases).toHaveLength(26);
+  it('contains all 27 golden test cases (including BUG-02 DATE-27)', () => {
+    expect(golden.cases).toHaveLength(27);
   });
 
   it.each(golden.cases)('$id: $desc', ({ input, expected }) => {
