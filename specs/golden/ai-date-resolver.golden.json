@@ -158,6 +158,12 @@
       "desc": "M-04: 1月15日前 -> 2027-01-15",
       "input": { "expression": "1月15日前", "today": "2026-12-10", "purpose": "PROMISED_PAY_DATE" },
       "expected": { "resolvedDate": "2027-01-15", "isFutureForCommDate": false }
+    },
+    {
+      "id": "DATE-27",
+      "desc": "BUG-02: 2026-12-11（周五）口述「下周五前」-> 2026-12-18",
+      "input": { "expression": "下周五前", "today": "2026-12-11", "purpose": "PROMISED_PAY_DATE" },
+      "expected": { "resolvedDate": "2026-12-18", "isFutureForCommDate": false }
     }
   ]
 }
