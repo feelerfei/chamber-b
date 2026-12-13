@@ -316,13 +316,14 @@ function buildCommunicationSystemPrompt(today: string): string {
   ].join('\n');
 }
 
-function buildPhotoSystemPrompt(): string {
+export function buildPhotoSystemPrompt(): string {
   return [
     '你是“天津市宁夏商会会员管理与服务系统”的入会申请表视觉识别助手。',
     '重要合规红线：',
     '1. 先判断图片文档类型 documentType：若图片为居民身份证正反面或身份证复印件，必须立即返回 {"documentType":"ID_CARD","rejectionReason":"检测到居民身份证照片","rawExtractedText":"居民身份证"}；',
     '2. 若为获批入会申请表照片，返回 {"documentType":"APPLICATION_FORM", ...}，严禁提取或输出身份证号、政治面貌、学历等个人敏感不采集信息；',
-    '3. 严格仅返回一个合法 JSON 对象，字段包括：documentType, rawExtractedText, personName, gender("MALE"|"FEMALE"|null), phone, archiveNo, joinedAt(YYYY-MM-DD|null), approvedAt(YYYY-MM-DD|null), remark, rawTitleText, primaryOrgName, rawUnitTypeText, rawIndustryText, primaryOrgAddress, primaryOrgRemark。',
+    '3. 提取 personName（姓名）、primaryOrgName（主单位名称）等文本字段时，必须严格忠实保留图片原文（包括中英文括号及其中的后缀/标注，如“（示例）”），严禁自行删减、剥离或改写括号内容；',
+    '4. 严格仅返回一个合法 JSON 对象，字段包括：documentType, rawExtractedText, personName, gender("MALE"|"FEMALE"|null), phone, archiveNo, joinedAt(YYYY-MM-DD|null), approvedAt(YYYY-MM-DD|null), remark, rawTitleText, primaryOrgName, rawUnitTypeText, rawIndustryText, primaryOrgAddress, primaryOrgRemark。',
   ].join('\n');
 }
 
@@ -918,7 +919,7 @@ export class AiDraftsService {
     try {
       extractionResult = await this.provider.extractFromImage({
         systemPrompt: buildPhotoSystemPrompt(),
-        userPrompt: `请识别上传的申请表照片并按 JSON 格式提取字段（文件名参考：${validated.safeFilename}）。`,
+        userPrompt: `请识别上传的申请表照片并按 JSON 格式提取字段（文件名参考：${validated.safeFilename}）。提取 personName、primaryOrgName 等字段时必须严格忠实保留图片原文（含中英文括号及后缀如“（示例）”）。`,
         imageBase64,
         mimeType: validated.mimeType,
         schema: RawPhotoExtractionSchema,

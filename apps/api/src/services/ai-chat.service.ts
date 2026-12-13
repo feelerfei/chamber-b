@@ -189,15 +189,16 @@ export function sanitizeAiAnswerText(rawText: string): string {
   return cleaned || '已获取系统实算数据，请直接查看下方事实卡片与原始记录链接。';
 }
 
-function buildSystemPrompt(today: string): string {
+export function buildSystemPrompt(today: string): string {
   return [
     `你是“天津市宁夏商会会员管理与服务系统”的内部只读 AI 助手。当前北京时间日期为 ${today}。`,
     '严格工作纪律：',
     '1. 你仅可执行只读查询，绝不可承诺、假装或尝试执行登记收款、作废、改应缴、改标准、改会籍状态、管账号、删除或导出等写操作；',
     '2. 凡涉及会员档案、会费金额、统计汇总或工作台提醒的查询，必须先调用提供的只读工具获取系统实时数据，再基于工具返回结果用简洁准确的中文作答；',
-    '3. 严禁编造、猜测或自行推算工具返回数据中不存在的任何金额、人数、条数或百分比；',
-    '4. 保持回答客观清晰，方便理事长与秘书长快速核对并跳转原始记录；',
-    '5. 严禁在回答正文中输出任何 UUID、数据库内部编号或 /members/...、/dues/assessments/... 等内部链接路径（系统会自动在回答下方渲染可点击的原始记录引用链接）。',
+    '3. 工具路由指引：查询工作台催缴提醒（P1–P4）以及「待核实」「金额待定」会员清单时，应优先一次性调用 get_workbench_reminders（已完整返回 P1–P4 提醒、pendingVerifyList、tbdAmountList 及各计数与合计），无需分多次调用 query_dues_assessments；',
+    '4. 严禁编造、猜测或自行推算工具返回数据中不存在的任何金额、人数、条数或百分比，切勿自行把多条记录口算加总成工具未返回的数字；',
+    '5. 保持回答客观清晰，方便理事长与秘书长快速核对并跳转原始记录；',
+    '6. 严禁在回答正文中输出任何 UUID、数据库内部编号或 /members/...、/dues/assessments/... 等内部链接路径（系统会自动在回答下方渲染可点击的原始记录引用链接）。',
   ].join('\n');
 }
 
@@ -511,6 +512,8 @@ export class AiChatService {
     const factCards: AiFactCardDto[] = [];
     const rawCitations: AiCitationDto[] = [];
     const groundedNumbers: number[] = [];
+    // T19: 记录同轮 query_dues_assessments 按相同筛选维度下互斥 status 的真实 total，用于精确锚定多状态并集条数而不放松编造数字拦截
+    const distinctStatusDuesTotals = new Map<string, Map<string, number>>();
 
     let totalUsage: AiTokenUsage = { ...ZERO_TOKEN_USAGE };
     let usedModel = this.provider.textModel;
@@ -552,6 +555,29 @@ export class AiChatService {
           rawCitations.push(...execOutput.citations);
           groundedNumbers.push(...execOutput.groundedNumbers);
 
+          if (tc.name === 'query_dues_assessments') {
+            const status = execOutput.argsSummary.status;
+            const totalVal = execOutput.llmPayload.total;
+            if (
+              typeof status === 'string' &&
+              status.length > 0 &&
+              typeof totalVal === 'number' &&
+              Number.isFinite(totalVal)
+            ) {
+              const scopeKey = JSON.stringify({
+                year: execOutput.argsSummary.year ?? null,
+                titleCode: execOutput.argsSummary.titleCode ?? null,
+                q: execOutput.argsSummary.q ?? null,
+              });
+              let statusMap = distinctStatusDuesTotals.get(scopeKey);
+              if (!statusMap) {
+                statusMap = new Map<string, number>();
+                distinctStatusDuesTotals.set(scopeKey, statusMap);
+              }
+              statusMap.set(status, totalVal);
+            }
+          }
+
           llmMessages.push({
             role: 'tool',
             toolCallId: tc.id,
@@ -578,6 +604,16 @@ export class AiChatService {
 
     if (!rawAnswerText) {
       rawAnswerText = '已获取系统实算数据，请直接查看下方事实卡片与原始记录链接。';
+    }
+
+    for (const statusMap of distinctStatusDuesTotals.values()) {
+      if (statusMap.size >= 2) {
+        let unionTotal = 0;
+        for (const count of statusMap.values()) {
+          unionTotal += count;
+        }
+        groundedNumbers.push(unionTotal);
+      }
     }
 
     const latencyMs = Date.now() - startedAt;

@@ -239,7 +239,7 @@ const GetWorkbenchRemindersArgsSchema = z.object({
   promisedDateTo: z.string().trim().optional(),
 });
 
-const TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
+export const AI_READONLY_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
   {
     name: 'search_members',
     description:
@@ -327,7 +327,7 @@ const TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
   {
     name: 'get_workbench_reminders',
     description:
-      '只读查询理事长工作台待办提醒（P1 承诺日已过、P2 跟进日到期、P3 逾期未缴、P4 即将到期）、待核实与金额待定清单。',
+      '只读查询理事长工作台待办提醒（P1 承诺日已过、P2 跟进日到期、P3 逾期未缴、P4 即将到期）以及「待核实」「金额待定」会员完整明细清单（含会员姓名、主单位、职务、金额、待核实原因与链接）。查询工作台催缴（P1–P4）以及「待核实」「金额待定」会员清单时，应优先一次性调用本工具。',
     parameters: {
       type: 'object',
       properties: {
@@ -393,7 +393,7 @@ export class AiReadOnlyToolRegistry {
   constructor(private readonly deps: AiReadOnlyToolDeps) {}
 
   getToolDefinitions(): AiToolDefinition[] {
-    return [...TOOL_DEFINITIONS];
+    return [...AI_READONLY_TOOL_DEFINITIONS];
   }
 
   isRegisteredTool(name: string): name is AiReadOnlyToolName {
@@ -1278,6 +1278,30 @@ export class AiReadOnlyToolRegistry {
       );
     }
 
+    const pendingVerifyAndTbdTotal = wb.counts.pendingVerify + wb.counts.tbdAmount;
+
+    let filteredExpectedFen = 0;
+    let filteredPaidFen = 0;
+    let filteredUnpaidFen = 0;
+    for (const item of filteredActions) {
+      if (item.expectedAmountFen !== null) {
+        filteredExpectedFen += item.expectedAmountFen;
+      }
+      filteredPaidFen += item.paidAmountFen;
+      filteredUnpaidFen += item.unpaidAmountFen;
+    }
+
+    let allActionsExpectedFen = 0;
+    let allActionsPaidFen = 0;
+    let allActionsUnpaidFen = 0;
+    for (const item of wb.actionReminders) {
+      if (item.expectedAmountFen !== null) {
+        allActionsExpectedFen += item.expectedAmountFen;
+      }
+      allActionsPaidFen += item.paidAmountFen;
+      allActionsUnpaidFen += item.unpaidAmountFen;
+    }
+
     const groundedNumbers: number[] = [];
     pushFiniteNumbers(groundedNumbers, [
       wb.counts.actionTotal,
@@ -1287,8 +1311,15 @@ export class AiReadOnlyToolRegistry {
       wb.counts.dueSoon,
       wb.counts.pendingVerify,
       wb.counts.tbdAmount,
+      pendingVerifyAndTbdTotal,
       wb.counts.totalItems,
       filteredActions.length,
+      fenToYuanNumber(filteredExpectedFen),
+      fenToYuanNumber(filteredPaidFen),
+      fenToYuanNumber(filteredUnpaidFen),
+      fenToYuanNumber(allActionsExpectedFen),
+      fenToYuanNumber(allActionsPaidFen),
+      fenToYuanNumber(allActionsUnpaidFen),
     ]);
 
     const actionsForLlm = filteredActions.slice(0, 20).map((item) => {
@@ -1321,6 +1352,39 @@ export class AiReadOnlyToolRegistry {
       };
     });
 
+    const pendingVerifyForLlm = wb.pendingVerifyList.slice(0, 20).map((item) => {
+      pushFiniteNumbers(groundedNumbers, [
+        fenToYuanNumber(item.expectedAmountFen),
+        fenToYuanNumber(item.paidAmountFen),
+      ]);
+      return {
+        assessmentId: item.assessmentId,
+        memberId: item.memberId,
+        memberName: item.memberName,
+        primaryOrgName: item.primaryOrgName,
+        titleNameSnapshot: item.titleNameSnapshot ?? '暂无在任职务',
+        year: item.year,
+        expectedYuan:
+          item.expectedAmountFen === null ? '待定' : formatFenAsCny(item.expectedAmountFen),
+        paidYuan: formatFenAsCny(item.paidAmountFen),
+        pendingVerifyReason: maybeMaskText(item.pendingVerifyReason, options.maskPhoneForLlm),
+        linkPath: `/dues/assessments/${item.assessmentId}`,
+      };
+    });
+
+    const tbdAmountForLlm = wb.tbdAmountList.slice(0, 20).map((item) => {
+      pushFiniteNumbers(groundedNumbers, [fenToYuanNumber(item.paidAmountFen)]);
+      return {
+        assessmentId: item.assessmentId,
+        memberId: item.memberId,
+        memberName: item.memberName,
+        primaryOrgName: item.primaryOrgName,
+        titleNameSnapshot: item.titleNameSnapshot ?? '暂无在任职务',
+        year: item.year,
+        linkPath: `/dues/assessments/${item.assessmentId}`,
+      };
+    });
+
     const factCards: AiFactCardDto[] = [
       {
         title: `理事长工作台待办提醒（${wb.selectedYear === 'all' ? '全部年度' : `${wb.selectedYear} 年度`}）`,
@@ -1344,6 +1408,18 @@ export class AiReadOnlyToolRegistry {
         entityType: 'DUES_ASSESSMENT' as const,
         entityId: item.assessmentId,
       })),
+      ...pendingVerifyForLlm.slice(0, 8).map((item) => ({
+        label: `待核实 ${item.memberName}（${item.year}）`,
+        path: item.linkPath,
+        entityType: 'DUES_ASSESSMENT' as const,
+        entityId: item.assessmentId,
+      })),
+      ...tbdAmountForLlm.slice(0, 8).map((item) => ({
+        label: `金额待定 ${item.memberName}（${item.year}）`,
+        path: item.linkPath,
+        entityType: 'DUES_ASSESSMENT' as const,
+        entityId: item.assessmentId,
+      })),
     ];
 
     return {
@@ -1352,9 +1428,15 @@ export class AiReadOnlyToolRegistry {
         selectedYear: wb.selectedYear,
         counts: wb.counts,
         filteredActionCount: filteredActions.length,
+        filteredExpectedYuan: formatFenAsCny(filteredExpectedFen),
+        filteredPaidYuan: formatFenAsCny(filteredPaidFen),
+        filteredUnpaidYuan: formatFenAsCny(filteredUnpaidFen),
         actionReminders: actionsForLlm,
         pendingVerifyCount: wb.pendingVerifyList.length,
+        pendingVerifyList: pendingVerifyForLlm,
         tbdAmountCount: wb.tbdAmountList.length,
+        tbdAmountList: tbdAmountForLlm,
+        pendingVerifyAndTbdTotal,
       },
       factCards,
       citations,
