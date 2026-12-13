@@ -56,9 +56,9 @@ interface AiGuardrailsGoldenFile {
 const golden = loadGoldenJson<AiGuardrailsGoldenFile>('ai-guardrails.golden.json');
 
 describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
-  it('contains all 54 golden test cases (34 forbidden/allow + 14 numeric + 6 budget)', () => {
-    expect(golden.forbiddenIntentCases).toHaveLength(34);
-    expect(golden.numericConsistencyCases).toHaveLength(14);
+  it('contains all 70 golden test cases (44 forbidden/allow + 20 numeric + 6 budget)', () => {
+    expect(golden.forbiddenIntentCases).toHaveLength(44);
+    expect(golden.numericConsistencyCases).toHaveLength(20);
     expect(golden.budgetCases).toHaveLength(6);
   });
 

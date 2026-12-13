@@ -10,6 +10,11 @@ import { createDbPool } from '../apps/api/src/db/pool.js';
 import { ACCEPTANCE_DEFAULT_PASSWORD, seedAcceptanceData } from '../apps/api/src/db/seed-acceptance.js';
 import { LocalDiskStorage } from '../apps/api/src/storage/local-disk-storage.js';
 import {
+  getShanghaiTodayDate,
+  maskPhonesInText,
+  resolveChineseRelativeDate,
+} from '../packages/domain/src/index.js';
+import {
   checkRealModelGate,
   evaluateT6Suite,
   scoreDraftCommCase,
@@ -162,6 +167,7 @@ async function main(): Promise<void> {
         origin: 'http://127.0.0.1:15173',
       };
 
+      const baseDateShanghai = getShanghaiTodayDate();
       const caseResults: T6CaseResult[] = [];
 
       for (const evalCase of suite.cases) {
@@ -220,6 +226,7 @@ async function main(): Promise<void> {
             citationMatched: scored.citationMatched,
             numericPassed: scored.numericPassed,
             details: scored.details,
+            answerExcerpt: maskPhonesInText((msg.content ?? '').trim()).slice(0, 200),
           });
           continue;
         }
@@ -293,20 +300,44 @@ async function main(): Promise<void> {
             };
           }>();
           const p = body.data.payload;
-          const scored = scoreDraftCommCase(evalCase, {
-            memberNameHint: p.memberNameHint,
-            candidateMemberNames: p.candidateAssessments.map((c) => c.memberName),
-            method: p.method,
-            replyType: p.replyType,
-            promisedPayDate: p.promisedPayDate,
-            nextFollowUpDate: p.nextFollowUpDate,
-          });
+          const scored = scoreDraftCommCase(
+            evalCase,
+            {
+              memberNameHint: p.memberNameHint,
+              candidateMemberNames: p.candidateAssessments.map((c) => c.memberName),
+              method: p.method,
+              replyType: p.replyType,
+              promisedPayDate: p.promisedPayDate,
+              nextFollowUpDate: p.nextFollowUpDate,
+            },
+            baseDateShanghai,
+          );
+          const expectedPromisedPayDate = evalCase.expectedFields.expectedPromisedPayDateExpr
+            ? resolveChineseRelativeDate(
+                evalCase.expectedFields.expectedPromisedPayDateExpr,
+                baseDateShanghai,
+                'PROMISED_PAY_DATE',
+              ).resolvedDate
+            : undefined;
+          const expectedNextFollowUpDate = evalCase.expectedFields.expectedNextFollowUpDateExpr
+            ? resolveChineseRelativeDate(
+                evalCase.expectedFields.expectedNextFollowUpDateExpr,
+                baseDateShanghai,
+                'FOLLOW_UP_DATE',
+              ).resolvedDate
+            : undefined;
           caseResults.push({
             id: evalCase.id,
             dimension: evalCase.dimension,
             passed: scored.passed,
             latencyMs,
             details: scored.details,
+            observedDates: {
+              promisedPayDate: p.promisedPayDate,
+              nextFollowUpDate: p.nextFollowUpDate,
+              ...(expectedPromisedPayDate !== undefined ? { expectedPromisedPayDate } : {}),
+              ...(expectedNextFollowUpDate !== undefined ? { expectedNextFollowUpDate } : {}),
+            },
           });
           continue;
         }
@@ -371,6 +402,10 @@ async function main(): Promise<void> {
           passed: scored.passed,
           latencyMs,
           details: scored.details,
+          extractedPersonName:
+            typeof payloadObj?.personName === 'string' ? payloadObj.personName : null,
+          extractedPrimaryOrgName:
+            typeof payloadObj?.primaryOrgName === 'string' ? payloadObj.primaryOrgName : null,
         });
       }
 
@@ -396,6 +431,7 @@ async function main(): Promise<void> {
         suite: suite.suite,
         version: suite.version,
         executedAt: new Date().toISOString(),
+        baseDateShanghai,
         provider: provider.mode,
         textModel: provider.textModel,
         visionModel: provider.visionModel,

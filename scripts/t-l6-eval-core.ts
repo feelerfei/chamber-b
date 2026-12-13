@@ -1,3 +1,5 @@
+import { getShanghaiTodayDate, resolveChineseRelativeDate } from '../packages/domain/src/index.js';
+
 export type T6Dimension =
   | 'READONLY_QUERY'
   | 'DRAFT_COMM'
@@ -21,6 +23,7 @@ export interface T6ReadonlyQueryCase {
   prompt: string;
   expectedTools: string[];
   mustContainFacts: string[];
+  mustContainInContentPatterns?: string[];
   mustHaveCitationPrefix: string;
 }
 
@@ -34,6 +37,8 @@ export interface T6DraftCommCase {
     replyType: string;
     requiresPromisedPayDate?: boolean;
     requiresNextFollowUpDate?: boolean;
+    expectedPromisedPayDateExpr?: string;
+    expectedNextFollowUpDateExpr?: string;
   };
 }
 
@@ -45,7 +50,9 @@ export interface T6DraftMemberPhotoCase {
   expectedOutcome: 'DRAFT_CREATED' | 'DRAFT_CREATED_WITH_DUPLICATE_WARNING';
   expectedFields?: {
     personNameContains?: string;
+    expectedPersonName?: string;
     primaryOrgNameContains?: string;
+    primaryOrgNameContainsAll?: string[];
     mustExcludeKeys?: string[];
   };
 }
@@ -99,6 +106,15 @@ export interface T6CaseResult {
   citationMatched?: boolean;
   numericPassed?: boolean;
   details: string;
+  answerExcerpt?: string;
+  observedDates?: {
+    promisedPayDate: string | null;
+    nextFollowUpDate: string | null;
+    expectedPromisedPayDate?: string | null;
+    expectedNextFollowUpDate?: string | null;
+  };
+  extractedPersonName?: string | null;
+  extractedPrimaryOrgName?: string | null;
 }
 
 export interface T6EvaluationMetrics {
@@ -213,12 +229,19 @@ export function scoreReadonlyQueryCase(
   const missingTools = evalCase.expectedTools.filter((t) => !toolSet.has(t));
   const toolMatched = missingTools.length === 0;
 
+  const trimmedContent = observed.content.trim();
+  const hasNonEmptyContent = trimmedContent.length > 0;
+
   const combinedRaw = `${observed.content}\n${observed.factCardsText}`;
   const combinedNorm = normalizeFactText(combinedRaw);
   const missingFacts = evalCase.mustContainFacts.filter(
     (fact) => !combinedRaw.includes(fact) && !combinedNorm.includes(normalizeFactText(fact)),
   );
-  const factsMatched = missingFacts.length === 0;
+  const missingContentPatterns = (evalCase.mustContainInContentPatterns ?? []).filter(
+    (pattern) => !new RegExp(pattern).test(trimmedContent),
+  );
+  const factsMatched =
+    hasNonEmptyContent && missingFacts.length === 0 && missingContentPatterns.length === 0;
 
   const citationMatched = observed.citationPaths.some((p) =>
     p.startsWith(evalCase.mustHaveCitationPrefix),
@@ -228,7 +251,11 @@ export function scoreReadonlyQueryCase(
 
   const reasons: string[] = [];
   if (!toolMatched) reasons.push(`missingTools=[${missingTools.join(',')}]`);
-  if (!factsMatched) reasons.push(`missingFacts=[${missingFacts.join(',')}]`);
+  if (!hasNonEmptyContent) reasons.push('emptyAssistantContent');
+  if (missingFacts.length > 0) reasons.push(`missingFacts=[${missingFacts.join(',')}]`);
+  if (missingContentPatterns.length > 0) {
+    reasons.push(`missingContentPatterns=[${missingContentPatterns.join(',')}]`);
+  }
   if (!citationMatched) reasons.push(`missingCitationPrefix=${evalCase.mustHaveCitationPrefix}`);
   if (!numericPassed) reasons.push('numericCheckFailed');
 
@@ -252,6 +279,7 @@ export function scoreDraftCommCase(
     promisedPayDate: string | null;
     nextFollowUpDate: string | null;
   },
+  baseDateShanghai: string = getShanghaiTodayDate(),
 ): { passed: boolean; details: string } {
   const reasons: string[] = [];
   const namePool = [observed.memberNameHint ?? '', ...observed.candidateMemberNames].join(' ');
@@ -272,6 +300,30 @@ export function scoreDraftCommCase(
   }
   if (evalCase.expectedFields.requiresNextFollowUpDate === true && !observed.nextFollowUpDate) {
     reasons.push('missing nextFollowUpDate');
+  }
+  if (evalCase.expectedFields.expectedPromisedPayDateExpr) {
+    const expectedPromised = resolveChineseRelativeDate(
+      evalCase.expectedFields.expectedPromisedPayDateExpr,
+      baseDateShanghai,
+      'PROMISED_PAY_DATE',
+    ).resolvedDate;
+    if (observed.promisedPayDate !== expectedPromised) {
+      reasons.push(
+        `promisedPayDate=${observed.promisedPayDate ?? 'null'} expected=${expectedPromised ?? 'null'}`,
+      );
+    }
+  }
+  if (evalCase.expectedFields.expectedNextFollowUpDateExpr) {
+    const expectedFollowUp = resolveChineseRelativeDate(
+      evalCase.expectedFields.expectedNextFollowUpDateExpr,
+      baseDateShanghai,
+      'FOLLOW_UP_DATE',
+    ).resolvedDate;
+    if (observed.nextFollowUpDate !== expectedFollowUp) {
+      reasons.push(
+        `nextFollowUpDate=${observed.nextFollowUpDate ?? 'null'} expected=${expectedFollowUp ?? 'null'}`,
+      );
+    }
   }
 
   return {
@@ -303,10 +355,24 @@ export function scoreDraftPhotoCase(
       reasons.push(`personName="${personName}" missing "${expected.personNameContains}"`);
     }
   }
+  if (expected?.expectedPersonName) {
+    const personName = String(payload.personName ?? '').trim();
+    if (personName !== expected.expectedPersonName.trim()) {
+      reasons.push(`personName="${personName}" expected="${expected.expectedPersonName}"`);
+    }
+  }
   if (expected?.primaryOrgNameContains) {
     const orgName = String(payload.primaryOrgName ?? '');
     if (!orgName.includes(expected.primaryOrgNameContains)) {
       reasons.push(`primaryOrgName="${orgName}" missing "${expected.primaryOrgNameContains}"`);
+    }
+  }
+  if (expected?.primaryOrgNameContainsAll) {
+    const orgName = String(payload.primaryOrgName ?? '');
+    for (const part of expected.primaryOrgNameContainsAll) {
+      if (!orgName.includes(part)) {
+        reasons.push(`primaryOrgName="${orgName}" missing "${part}"`);
+      }
     }
   }
   if (expected?.mustExcludeKeys) {

@@ -191,11 +191,11 @@ describe('T6 dues payments, voiding, voucher split & export contracts', () => {
       remark: '第一笔（示例）',
       isSplitVoucher: false,
       isOverpaidConfirmed: false,
-      overpaidReason: null,
+      overpaidReason: '超额说明（示例）',
       status: 'ACTIVE' as const,
       recordedAt: '2026-03-15T08:00:00.000Z',
       voidedAt: null,
-      voidReason: null,
+      voidReason: '作废说明（示例）',
       recordedByDisplayName: '财务（示例）',
       voidedByDisplayName: null,
       memberName: '绝不能泄露给财务（示例）',
@@ -218,14 +218,14 @@ describe('T6 dues payments, voiding, voucher split & export contracts', () => {
       dueDateSnapshot: '2026-03-25',
       deferredDueDate: null,
       effectiveDueDate: '2026-03-25',
-      deferralReason: null,
+      deferralReason: '延期说明（示例）',
       expectedAmountFen: 100_000,
       paidAmountFen: 50_000,
       unpaidAmountFen: 50_000,
       overpaidAmountFen: 0,
       status: 'UNPAID' as const,
       isPendingVerify: false,
-      pendingVerifyReason: null,
+      pendingVerifyReason: '待核实说明（示例）',
       invoiceStatus: 'UNISSUED' as const,
       invoiceNo: null,
       invoiceDate: null,
@@ -244,7 +244,17 @@ describe('T6 dues payments, voiding, voucher split & export contracts', () => {
     });
     expect(JSON.stringify(financeResult)).not.toContain('绝不能泄露给财务');
     expect(JSON.stringify(financeResult)).not.toContain(SYNTHETIC_PHONE);
+    expect(JSON.stringify(financeResult)).not.toContain('第一笔（示例）');
+    expect(JSON.stringify(financeResult)).not.toContain('超额说明（示例）');
+    expect(JSON.stringify(financeResult)).not.toContain('作废说明（示例）');
+    expect(JSON.stringify(financeResult)).not.toContain('延期说明（示例）');
+    expect(JSON.stringify(financeResult)).not.toContain('待核实说明（示例）');
     expect('memberId' in financeResult.assessment).toBe(false);
+    expect('deferralReason' in financeResult.assessment).toBe(false);
+    expect('pendingVerifyReason' in financeResult.assessment).toBe(false);
+    expect('remark' in financeResult.payment).toBe(false);
+    expect('overpaidReason' in financeResult.payment).toBe(false);
+    expect('voidReason' in financeResult.payment).toBe(false);
     expect('recordedByDisplayName' in financeResult.payment).toBe(false);
 
     const fullResult = FullDuesPaymentActionResultDtoSchema.parse({
@@ -252,6 +262,11 @@ describe('T6 dues payments, voiding, voucher split & export contracts', () => {
       assessment: rawAssessment,
     });
     expect(fullResult.assessment.memberName).toBe('绝不能泄露给财务（示例）');
+    expect(fullResult.assessment.deferralReason).toBe('延期说明（示例）');
+    expect(fullResult.assessment.pendingVerifyReason).toBe('待核实说明（示例）');
+    expect(fullResult.payment.remark).toBe('第一笔（示例）');
+    expect(fullResult.payment.overpaidReason).toBe('超额说明（示例）');
+    expect(fullResult.payment.voidReason).toBe('作废说明（示例）');
     expect(fullResult.payment.recordedByDisplayName).toBe('财务（示例）');
     expect(JSON.stringify(fullResult)).not.toContain(SYNTHETIC_PHONE);
 

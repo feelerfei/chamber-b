@@ -715,16 +715,18 @@ export function DuesAssessmentDetailPage() {
                 ) : null}
               </div>
 
-              {/* 待核实 / 待定状态特殊提示 */}
+              {/* 待核实 / 待定状态特殊提示（R-01：财务仅见禁收提示，绝不展示待核实原因自由文本） */}
               {detail.isPendingVerify ? (
                 <div className="rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs text-status-pending space-y-1">
                   <div className="font-semibold flex items-center gap-1.5">
                     <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
                     当前处于「待核实」状态（禁止登记收款，不计入应收/未收/逾期统计）
                   </div>
-                  <div className="break-words">
-                    待核实原因：{detail.pendingVerifyReason ?? '—'}
-                  </div>
+                  {fullDetail ? (
+                    <div className="break-words">
+                      待核实原因：{fullDetail.pendingVerifyReason ?? '—'}
+                    </div>
+                  ) : null}
                 </div>
               ) : detail.expectedAmountFen === null ? (
                 <div className="rounded-lg border border-bronze/40 bg-bronze-soft px-3.5 py-2.5 text-xs text-bronze flex items-start gap-2">
@@ -792,10 +794,10 @@ export function DuesAssessmentDetailPage() {
                 </div>
               </div>
 
-              {detail.deferredDueDate && detail.deferralReason ? (
+              {fullDetail && fullDetail.deferredDueDate && fullDetail.deferralReason ? (
                 <div className="rounded-lg border border-amber-300/70 bg-amber-50/70 px-3.5 py-2.5 text-xs text-ink break-words">
                   <span className="font-medium text-status-deferred">延期依据：</span>
-                  {detail.deferralReason}
+                  {fullDetail.deferralReason}
                 </div>
               ) : null}
             </section>
@@ -983,27 +985,27 @@ export function DuesAssessmentDetailPage() {
                         <span>登记时间：{formatBeijingDateTime(payment.recordedAt)}</span>
                       </div>
 
-                      {payment.remark ? (
+                      {isFullPayment(payment) && payment.remark ? (
                         <div className="text-[11px] text-ink-muted break-words">
                           收款备注：{payment.remark}
                         </div>
                       ) : null}
-                      {payment.overpaidReason ? (
+                      {isFullPayment(payment) && payment.overpaidReason ? (
                         <div className="text-[11px] text-indigo-700 break-words">
                           超额确认原因：{payment.overpaidReason}
                         </div>
                       ) : null}
-                      {payment.status === 'VOIDED' && payment.voidReason ? (
+                      {isFullPayment(payment) && payment.status === 'VOIDED' && payment.voidReason ? (
                         <div className="text-[11px] text-status-overdue break-words">
                           作废原因：{payment.voidReason}
-                          {isFullPayment(payment) && payment.voidedByDisplayName
+                          {payment.voidedByDisplayName
                             ? `（操作人：${payment.voidedByDisplayName}`
                             : payment.voidedAt
                               ? '（'
                               : ''}
                           {payment.voidedAt
-                            ? `${isFullPayment(payment) && payment.voidedByDisplayName ? '，' : ''}${formatBeijingDateTime(payment.voidedAt)}）`
-                            : isFullPayment(payment) && payment.voidedByDisplayName
+                            ? `${payment.voidedByDisplayName ? '，' : ''}${formatBeijingDateTime(payment.voidedAt)}）`
+                            : payment.voidedByDisplayName
                               ? '）'
                               : ''}
                         </div>

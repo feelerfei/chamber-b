@@ -792,7 +792,7 @@ export class AiReadOnlyToolRegistry {
               status: p.status,
               statusLabel: p.status === 'ACTIVE' ? '有效收款' : '已作废',
               voucherNo: p.voucherNo,
-              remark: maybeMaskText(p.remark, options.maskPhoneForLlm),
+              remark: maybeMaskText('remark' in p ? p.remark : null, options.maskPhoneForLlm),
             };
           });
           totalActivePayments += activePaymentCount;
@@ -946,15 +946,26 @@ export class AiReadOnlyToolRegistry {
     ];
 
     for (const a of annualDuesForLlm.slice(0, 3)) {
+      const metrics: Array<{ label: string; value: string }> = [
+        { label: '应缴金额', value: a.expectedYuan ?? '待定' },
+        { label: '已收金额', value: a.paidYuan },
+        { label: '未收金额', value: a.unpaidYuan },
+        { label: '截止日期', value: a.deferredDueDate ?? a.dueDate },
+      ];
+      if (typeof a.activePaymentCount === 'number') {
+        const voidedCount = typeof a.voidedPaymentCount === 'number' ? a.voidedPaymentCount : 0;
+        metrics.push({
+          label: '有效收款笔数',
+          value:
+            voidedCount > 0
+              ? `${a.activePaymentCount} 笔（已作废 ${voidedCount} 笔）`
+              : `${a.activePaymentCount} 笔`,
+        });
+      }
       factCards.push({
         title: `${a.year} 年度会费 · ${a.statusLabel}`,
         subtitle: `${detail.personName}（${detail.primaryOrganization.name}）`,
-        metrics: [
-          { label: '应缴金额', value: a.expectedYuan ?? '待定' },
-          { label: '已收金额', value: a.paidYuan },
-          { label: '未收金额', value: a.unpaidYuan },
-          { label: '截止日期', value: a.deferredDueDate ?? a.dueDate },
-        ],
+        metrics,
         linkPath: a.linkPath,
       });
     }

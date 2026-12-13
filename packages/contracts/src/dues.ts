@@ -169,6 +169,7 @@ export type UpsertDuesRuleSetRequest = z.infer<typeof UpsertDuesRuleSetRequestSc
 //    communications/timeline/auditLogs 等一切敏感/非授权键
 // ============================================================================
 
+// R-01: 财务收款流水 DTO 仅保留核对必要字段，物理剥离 remark / overpaidReason / voidReason 等自由文本
 export const FinanceDuesPaymentDtoSchema = z
   .object({
     id: z.string().uuid(),
@@ -177,20 +178,20 @@ export const FinanceDuesPaymentDtoSchema = z
     paymentMethod: PaymentMethodSchema,
     voucherNo: z.string().nullable(),
     payerName: z.string().nullable(),
-    remark: z.string().nullable(),
     isSplitVoucher: z.boolean(),
     isOverpaidConfirmed: z.boolean(),
-    overpaidReason: z.string().nullable(),
     status: PaymentStatusSchema,
     recordedAt: z.string(),
     voidedAt: z.string().nullable(),
-    voidReason: z.string().nullable(),
   })
   .strip();
 
 export type FinanceDuesPaymentDto = z.infer<typeof FinanceDuesPaymentDtoSchema>;
 
 export const FullDuesPaymentDtoSchema = FinanceDuesPaymentDtoSchema.extend({
+  remark: z.string().nullable(),
+  overpaidReason: z.string().nullable(),
+  voidReason: z.string().nullable(),
   recordedByDisplayName: z.string().nullable(),
   voidedByDisplayName: z.string().nullable(),
 }).strip();
@@ -249,11 +250,10 @@ export type FinanceDuesAssessmentListItemDto = z.infer<
   typeof FinanceDuesAssessmentListItemDtoSchema
 >;
 
+// R-01: 财务会费详情 DTO 物理剥离 deferralReason / pendingVerifyReason 等内部自由文本原因
 export const FinanceDuesAssessmentDetailDtoSchema = FinanceDuesAssessmentListItemDtoSchema.extend({
   ruleSetId: z.string().uuid(),
   ruleVersion: z.number().int().min(1),
-  deferralReason: z.string().nullable(),
-  pendingVerifyReason: z.string().nullable(),
   createdAt: z.string(),
   payments: z.array(FinanceDuesPaymentDtoSchema),
 }).strip();

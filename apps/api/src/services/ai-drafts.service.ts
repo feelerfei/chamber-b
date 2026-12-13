@@ -147,6 +147,7 @@ interface CandidateMemberRow {
   expected_amount_fen: string | null;
   paid_amount_fen: string | null;
   is_pending_verify: boolean | null;
+  total_matched_count: number;
 }
 
 interface CandidateMatchResult {
@@ -461,7 +462,8 @@ export class AiDraftsService {
          to_char(da.deferred_due_date, 'YYYY-MM-DD') AS deferred_due_date,
          da.expected_amount_fen::text AS expected_amount_fen,
          COALESCE(dp.paid_amount_fen, 0)::bigint::text AS paid_amount_fen,
-         da.is_pending_verify
+         da.is_pending_verify,
+         COUNT(*) OVER()::int AS total_matched_count
        FROM members m
        JOIN persons p ON p.id = m.person_id
        JOIN member_organizations mo ON mo.member_id = m.id AND mo.relation_type = 'PRIMARY'
@@ -507,8 +509,12 @@ export class AiDraftsService {
       return { candidates: [], allowAutoSelect: false, extraWarnings: [] };
     }
 
-    // 仅当存在非单字姓氏线索时，尝试基于「同时命中姓名+单位」或「严格唯一完全同名」在全体会员维度收窄
-    if (matchedRows.length > 1 && !normalizedName.isSingleCharSurname) {
+    const rawTotalMatchedCount = matchedRows[0]?.total_matched_count ?? matchedRows.length;
+    const isSqlTruncated = rawTotalMatchedCount > matchedRows.length;
+    let wasNarrowed = false;
+
+    // 仅当结果未因 LIMIT 20 截断且存在非单字姓氏线索时，尝试基于「同时命中姓名+单位」或「严格唯一完全同名」在全体会员维度收窄
+    if (!isSqlTruncated && matchedRows.length > 1 && !normalizedName.isSingleCharSurname) {
       if (memberNameHint && orgNameHint) {
         const lowerName = memberNameHint.toLowerCase();
         const lowerOrg = orgNameHint.toLowerCase();
@@ -521,6 +527,7 @@ export class AiDraftsService {
         );
         if (bothMatched.length === 1) {
           matchedRows = bothMatched;
+          wasNarrowed = true;
         }
       }
 
@@ -528,12 +535,17 @@ export class AiDraftsService {
         const exactNameRows = matchedRows.filter((r) => r.member_name.trim() === memberNameHint);
         if (exactNameRows.length === 1) {
           matchedRows = exactNameRows;
+          wasNarrowed = true;
         } else if (exactNameRows.length >= 2) {
           // 存在多位完全同名会员（M-03）：聚焦展示这几位同名会员，绝不自动预填
           matchedRows = exactNameRows;
+          wasNarrowed = true;
         }
       }
     }
+
+    const totalMatchedCount = wasNarrowed ? matchedRows.length : rawTotalMatchedCount;
+    const omittedCount = Math.max(0, totalMatchedCount - matchedRows.length);
 
     const withAssessmentRows = matchedRows.filter((r) => r.assessment_id !== null);
     const withoutAssessmentRows = matchedRows.filter((r) => r.assessment_id === null);
@@ -549,16 +561,20 @@ export class AiDraftsService {
 
     const extraWarnings: string[] = [];
 
-    // m-02: 单字姓氏（如「老杨」->「杨」）一律不得自动预填，仅列候选供人工点选
+    // m-02 & R-03: 单字姓氏（如「老杨」->「杨」）一律不得自动预填，超限时同时提示真实总数与截断
     if (normalizedName.isSingleCharSurname && !orgNameHint) {
+      const truncationPart =
+        omittedCount > 0
+          ? `（共匹配到 ${totalMatchedCount} 位会员，当前仅展示前 ${matchedRows.length} 条，另有 ${omittedCount} 位未展示，建议补充更具体的会员姓名或完整单位名称缩小检索范围）`
+          : '';
       extraWarnings.push(
-        `口述线索「${rawMemberNameHint ?? memberNameHint}」剥离称谓后仅为单字姓氏「${memberNameHint}」，系统已列出 ${candidates.length} 条相关候选，但未自动选定，请人工核对点选`,
+        `口述线索「${rawMemberNameHint ?? memberNameHint}」剥离称谓后仅为单字姓氏「${memberNameHint}」，系统已列出 ${candidates.length} 条相关候选，但未自动选定，请人工核对点选${truncationPart}`,
       );
       return { candidates, allowAutoSelect: false, extraWarnings };
     }
 
-    // M-03: 只要在会员档案中命中 ≥ 2 名会员（哪怕其中部分无当年应缴），强制不自动选定
-    if (matchedRows.length >= 2) {
+    // M-03 & R-03: 只要在会员档案中命中 ≥ 2 名会员，强制不自动选定；始终报告真实命中总数并在截断时显式告警
+    if (totalMatchedCount >= 2) {
       const memberSummaryList = matchedRows
         .slice(0, 6)
         .map((r) =>
@@ -567,12 +583,16 @@ export class AiDraftsService {
             : `${r.member_name}（${r.primary_org_name}，尚未生成 ${targetYear} 年度应缴）`,
         )
         .join('；');
+      const truncationNote =
+        omittedCount > 0
+          ? `当前仅展示前 ${matchedRows.length} 条，另有 ${omittedCount} 位未展示，建议补充更具体的会员姓名或完整单位名称缩小检索范围。`
+          : '';
       const missingNote =
         withoutAssessmentRows.length > 0
           ? `其中 ${withoutAssessmentRows.length} 位会员尚未生成 ${targetYear} 年度应缴记录，如需登记沟通请先核实或前往会费台账生成应缴。`
           : '';
       extraWarnings.push(
-        `在会员档案中共匹配到 ${matchedRows.length} 位同名或相近会员：${memberSummaryList}。系统未自动选定应缴记录，请人工核对确认。${missingNote}`,
+        `在会员档案中共匹配到 ${totalMatchedCount} 位同名或相近会员：${memberSummaryList}。系统未自动选定应缴记录，请人工核对确认。${truncationNote}${missingNote}`,
       );
       return { candidates, allowAutoSelect: false, extraWarnings };
     }

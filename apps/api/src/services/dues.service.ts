@@ -134,8 +134,6 @@ interface FullAssessmentListRow extends FinanceAssessmentListRow {
 interface FinanceAssessmentDetailRow extends FinanceAssessmentListRow {
   rule_set_id: string;
   rule_version: number;
-  deferral_reason: string | null;
-  pending_verify_reason: string | null;
   created_at: Date;
 }
 
@@ -145,6 +143,8 @@ interface FullAssessmentDetailRow extends FinanceAssessmentDetailRow {
   membership_status: MembershipStatus;
   archive_no: string | null;
   primary_org_id_snapshot: string;
+  deferral_reason: string | null;
+  pending_verify_reason: string | null;
 }
 
 interface LockedAssessmentRow {
@@ -174,17 +174,17 @@ interface FinancePaymentRow {
   payment_method: PaymentMethod;
   voucher_no: string | null;
   payer_name: string | null;
-  remark: string | null;
   is_split_voucher: boolean;
   is_overpaid_confirmed: boolean;
-  overpaid_reason: string | null;
   status: PaymentStatus;
   recorded_at: Date;
   voided_at: Date | null;
-  void_reason: string | null;
 }
 
 interface FullPaymentRow extends FinancePaymentRow {
+  remark: string | null;
+  overpaid_reason: string | null;
+  void_reason: string | null;
   recorded_by_display_name: string | null;
   voided_by_display_name: string | null;
 }
@@ -1058,6 +1058,7 @@ export class DuesService {
     executor: QueryExecutor,
     assessmentId: string,
   ): Promise<FinanceDuesAssessmentDetailDto> {
+    // R-01: 财务详情查询在 SQL SELECT 阶段即物理不查 deferral_reason / pending_verify_reason
     const res = await executor.query<FinanceAssessmentDetailRow>(
       `SELECT
          da.id,
@@ -1069,11 +1070,9 @@ export class DuesService {
          da.title_name_snapshot,
          to_char(da.due_date_snapshot, 'YYYY-MM-DD') AS due_date_snapshot,
          to_char(da.deferred_due_date, 'YYYY-MM-DD') AS deferred_due_date,
-         da.deferral_reason,
          da.expected_amount_fen::text AS expected_amount_fen,
          COALESCE(dp.paid_amount_fen, 0)::text AS paid_amount_fen,
          da.is_pending_verify,
-         da.pending_verify_reason,
          da.invoice_status,
          da.invoice_no,
          to_char(da.invoice_date, 'YYYY-MM-DD') AS invoice_date,
@@ -1097,6 +1096,7 @@ export class DuesService {
       throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的会费应缴记录');
     }
 
+    // R-01: 财务流水查询在 SQL SELECT 阶段即物理不查 remark / overpaid_reason / void_reason
     const paymentsRes = await executor.query<FinancePaymentRow>(
       `SELECT
          id,
@@ -1105,14 +1105,11 @@ export class DuesService {
          payment_method,
          voucher_no,
          payer_name,
-         remark,
          is_split_voucher,
          is_overpaid_confirmed,
-         overpaid_reason,
          status,
          recorded_at,
-         voided_at,
-         void_reason
+         voided_at
        FROM dues_payments
        WHERE assessment_id = $1
        ORDER BY paid_at DESC, recorded_at DESC, id DESC`,
@@ -1133,14 +1130,12 @@ export class DuesService {
       dueDateSnapshot: row.due_date_snapshot,
       deferredDueDate: row.deferred_due_date,
       effectiveDueDate: derived.effectiveDueDate,
-      deferralReason: row.deferral_reason,
       expectedAmountFen: derived.expectedAmountFen,
       paidAmountFen: derived.paidAmountFen,
       unpaidAmountFen: derived.unpaidAmountFen,
       overpaidAmountFen: derived.overpaidAmountFen,
       status: derived.status,
       isPendingVerify: row.is_pending_verify,
-      pendingVerifyReason: row.pending_verify_reason,
       invoiceStatus: row.invoice_status,
       invoiceNo: row.invoice_no,
       invoiceDate: row.invoice_date,
@@ -1155,14 +1150,11 @@ export class DuesService {
         paymentMethod: p.payment_method,
         voucherNo: p.voucher_no,
         payerName: p.payer_name,
-        remark: p.remark,
         isSplitVoucher: p.is_split_voucher,
         isOverpaidConfirmed: p.is_overpaid_confirmed,
-        overpaidReason: p.overpaid_reason,
         status: p.status,
         recordedAt: p.recorded_at.toISOString(),
         voidedAt: p.voided_at ? p.voided_at.toISOString() : null,
-        voidReason: p.void_reason,
       })),
     });
   }

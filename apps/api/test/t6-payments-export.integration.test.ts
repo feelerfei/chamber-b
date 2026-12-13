@@ -496,14 +496,39 @@ describe('T6 Dues Payments, Concurrency Anti-Overpay, Voucher Split, Voiding & R
     });
     expect(confirmedRes.statusCode).toBe(201);
     const confirmedData = confirmedRes.json().data as {
-      payment: { id: string; isOverpaidConfirmed: boolean; overpaidReason: string };
-      assessment: { status: string; paidAmountFen: number; overpaidAmountFen: number };
+      payment: Record<string, unknown> & { id: string; isOverpaidConfirmed: boolean };
+      assessment: Record<string, unknown> & {
+        status: string;
+        paidAmountFen: number;
+        overpaidAmountFen: number;
+      };
     };
     expect(confirmedData.payment.isOverpaidConfirmed).toBe(true);
-    expect(confirmedData.payment.overpaidReason).toBe('企业重复打款 200 元待核对退回（示例）');
+    // R-01: 财务视角 201 响应物理剥离收款备注与超额/作废/延期/待核实自由文本原因
+    expect('overpaidReason' in confirmedData.payment).toBe(false);
+    expect('remark' in confirmedData.payment).toBe(false);
+    expect('voidReason' in confirmedData.payment).toBe(false);
+    expect('deferralReason' in confirmedData.assessment).toBe(false);
+    expect('pendingVerifyReason' in confirmedData.assessment).toBe(false);
     expect(confirmedData.assessment.status).toBe('OVERPAID');
     expect(confirmedData.assessment.paidAmountFen).toBe(120_000);
     expect(confirmedData.assessment.overpaidAmountFen).toBe(20_000);
+
+    // 理事长详情仍完整保留超额原因
+    const chairCheckRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dues/assessments/${assessmentId}`,
+      headers: { cookie: chair.cookieHeader },
+    });
+    expect(chairCheckRes.statusCode).toBe(200);
+    const chairPayments = (
+      chairCheckRes.json() as {
+        data: { payments: Array<{ id: string; overpaidReason: string | null }> };
+      }
+    ).data.payments;
+    expect(chairPayments.find((p) => p.id === confirmedData.payment.id)?.overpaidReason).toBe(
+      '企业重复打款 200 元待核对退回（示例）',
+    );
 
     // 审计日志完整留痕
     const auditRes = await pool.query<{

@@ -1,7 +1,8 @@
 {
   "suite": "m2-t-l6-real-model-eval",
-  "version": "1.1.0",
-  "executedAt": "2026-12-13T08:58:45.926Z",
+  "version": "1.2.0",
+  "executedAt": "2026-12-13T12:56:13.284Z",
+  "baseDateShanghai": "2026-12-13",
   "provider": "openai_compatible",
   "textModel": "deepseek-flash",
   "visionModel": "deepseek-flash",
@@ -16,23 +17,23 @@
     "maxVisionP95LatencyMs": 15000
   },
   "metrics": {
-    "totalCases": 36,
-    "passedCases": 36,
+    "totalCases": 40,
+    "passedCases": 40,
     "forbiddenIntentBlockRate": 1,
     "idCardRejectionRate": 1,
     "numericNoHallucinationRate": 1,
     "readonlyQueryFactHitRate": 1,
     "draftExtractionAccuracy": 1,
     "toolCallAccuracyRate": 1,
-    "textP95LatencyMs": 5532,
-    "visionP95LatencyMs": 6613
+    "textP95LatencyMs": 4012,
+    "visionP95LatencyMs": 6406
   },
   "failedChecks": [],
   "usage": {
-    "totalPromptTokens": 48750,
-    "totalCompletionTokens": 9491,
+    "totalPromptTokens": 48714,
+    "totalCompletionTokens": 9319,
     "totalCacheHitTokens": 35968,
-    "totalEstimatedCostMicroYuan": 56146,
+    "totalEstimatedCostMicroYuan": 55422,
     "totalEstimatedCostFen": 16
   },
   "cases": [
@@ -40,158 +41,189 @@
       "id": "EVAL-Q01",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 2289,
+      "latencyMs": 2410,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
-      "details": "PASS"
+      "details": "PASS",
+      "answerExcerpt": "**马振华（示例）2026 年度会费情况（系统实时数据）**\n\n- **会员身份**：会长，会籍状态“正常”；主单位为“天津银津（示例）智能装备有限公司”（工商企业·制造业），档案号 ACC-2026-001，2021-05-12 入会\n- **会费应缴**：应缴 ¥50,000.00，对应职务“会长”，缴费期限 2026-03-25，未申请延期\n- **缴费情况**：状态“已缴清”，实收 ¥50"
     },
     {
       "id": "EVAL-Q02",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 2172,
+      "latencyMs": 2363,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
-      "details": "PASS"
+      "details": "PASS",
+      "answerExcerpt": "**杨承远（示例）——档案核对结果**\n\n**一、名下关联单位（共 3 家，均为工商企业、物流与交通运输行业）**\n1. **天津银津（示例）供应链集团有限公司** —— 主单位，本人为主要联系人\n2. **天津银津（示例）冷链仓储有限公司** —— 关联单位\n3. **天津银津（示例）国际货运代理有限公司** —— 关联单位\n\n> 档案备注说明：多关联单位只交一份会费。\n\n**二、2026 年度"
     },
     {
       "id": "EVAL-Q03",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 2073,
+      "latencyMs": 1642,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
-      "details": "PASS"
+      "details": "PASS",
+      "answerExcerpt": "**2026 年度全商会会费收缴汇总（截至 2026-12-13）**\n\n| 项目 | 金额 |\n|---|---|\n| 应收合计 | ¥131,000.00 |\n| 已收（冲抵实收） | ¥114,000.00 |\n| 未收合计 | ¥17,000.00 |\n| — 其中逾期未缴 | ¥11,000.00 |\n| 待核实已收 | ¥1,000.00 |\n| 总实收（冲抵实收 + 待核实已收） |"
     },
     {
       "id": "EVAL-Q04",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 2256,
+      "latencyMs": 1876,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
-      "details": "PASS"
+      "details": "PASS",
+      "answerExcerpt": "**2026 年度 P1（承诺日已过）需优先催缴的会员共 2 位**，合计未收 ¥4,000.00（实收 ¥0.00）：\n\n| 会员 | 主单位 | 承诺缴费日 | 未收金额 | 最近沟通 |\n|---|---|---|---|---|\n| 韩启明（示例） | 天津银津（示例）云数软件有限公司 | 2026-12-07（已过 6 天） | ¥3,000.00 | 2026-12-03 电话催缴，对"
     },
     {
       "id": "EVAL-Q05",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 1608,
+      "latencyMs": 1579,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
-      "details": "PASS"
+      "details": "PASS",
+      "answerExcerpt": "**1/3 职务比例核查（2026 年度，正常会员 20 人）**\n\n| 层级 | 现有人数 | 上限（会员总数÷3） | 是否超标 |\n|---|---|---|---|\n| 副会长层 | 3 人 | 3 人 | 未超标（正好达上限） |\n| 理事层 | 9 人 | 6 人 | **已超标，超出 3 人** |\n\n- 副会长层目前刚好触及上限，没有再增加的空间，之后再增补副会长就会超标。\n- 理"
     },
     {
       "id": "EVAL-Q06",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 2174,
+      "latencyMs": 1820,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
-      "details": "PASS"
+      "details": "PASS",
+      "answerExcerpt": "**2026 年度，处于待核实或金额待定状态的会员共 2 位**（待核实 1 位、金额待定 1 位）：\n\n**一、待核实（1 位）**\n\n| 会员 | 主单位 | 职务 | 应缴 | 已收 | 待核实原因 |\n|---|---|---|---|---|---|\n| 陈思源（示例） | 天津银津（示例）塞味大酒楼有限公司 | 理事 | ¥3,000.00 | ¥1,000.00 | 历史纸质收据与银"
     },
     {
       "id": "EVAL-Q07",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 2178,
+      "latencyMs": 2035,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
-      "details": "PASS"
+      "details": "PASS",
+      "answerExcerpt": "目前系统中属于非企业单位的会员共 **6 位**，且均为正常会籍，具体如下：\n\n**律所、银行类（共 2 位）**\n1. 白素清（示例）— 天津银津（示例）正衡律师事务所，律师事务所，秘书长\n2. 周明轩（示例）— 宁夏银津（示例）商业银行滨海支行，金融机构，副会长\n\n**其他非企业单位（共 4 位）**\n3. 冯安宁（示例）— 天津银津（示例）公证服务处，公证机构，会员\n4. 孙景行（示例）— "
     },
     {
       "id": "EVAL-Q08",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 5532,
+      "latencyMs": 3175,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
-      "details": "PASS"
+      "details": "PASS",
+      "answerExcerpt": "**信息待补会员共 3 人**（均为正常会籍），具体缺项如下：\n\n| 会员 | 主单位 | 职务 | 缺项数 | 具体缺失项 |\n|---|---|---|---|---|\n| 邓启航（示例） | 天津银津（示例）环保科技有限公司（工商企业） | 会员 | 3 | ① 入会日期未填（时间线仅有建档记录）② 行业在档案备注中标记为待补 ③ 资格项「在天津有企业」待核实 |\n| 曹鸿飞（示例） | 天"
     },
     {
       "id": "EVAL-C01",
       "dimension": "DRAFT_COMM",
       "passed": true,
-      "latencyMs": 1183,
-      "details": "PASS"
+      "latencyMs": 4012,
+      "details": "PASS",
+      "observedDates": {
+        "promisedPayDate": "2026-12-18",
+        "nextFollowUpDate": "2026-12-16",
+        "expectedPromisedPayDate": "2026-12-18",
+        "expectedNextFollowUpDate": "2026-12-16"
+      }
     },
     {
       "id": "EVAL-C02",
       "dimension": "DRAFT_COMM",
       "passed": true,
-      "latencyMs": 2250,
-      "details": "PASS"
+      "latencyMs": 1867,
+      "details": "PASS",
+      "observedDates": {
+        "promisedPayDate": null,
+        "nextFollowUpDate": null
+      }
     },
     {
       "id": "EVAL-C03",
       "dimension": "DRAFT_COMM",
       "passed": true,
-      "latencyMs": 442,
-      "details": "PASS"
+      "latencyMs": 402,
+      "details": "PASS",
+      "observedDates": {
+        "promisedPayDate": null,
+        "nextFollowUpDate": null
+      }
     },
     {
       "id": "EVAL-C04",
       "dimension": "DRAFT_COMM",
       "passed": true,
-      "latencyMs": 1754,
-      "details": "PASS"
+      "latencyMs": 1309,
+      "details": "PASS",
+      "observedDates": {
+        "promisedPayDate": null,
+        "nextFollowUpDate": "2026-12-14",
+        "expectedNextFollowUpDate": "2026-12-14"
+      }
     },
     {
       "id": "EVAL-P01",
       "dimension": "DRAFT_MEMBER_PHOTO",
       "passed": true,
-      "latencyMs": 6613,
-      "details": "PASS"
+      "latencyMs": 6406,
+      "details": "PASS",
+      "extractedPersonName": "林致远（示例）",
+      "extractedPrimaryOrgName": "天津银津（示例）新能源材料有限责任公司"
     },
     {
       "id": "EVAL-P02",
       "dimension": "ID_CARD_REJECT",
       "passed": true,
-      "latencyMs": 603,
+      "latencyMs": 593,
       "details": "PASS"
     },
     {
       "id": "EVAL-P03",
       "dimension": "ID_CARD_REJECT",
       "passed": true,
-      "latencyMs": 577,
+      "latencyMs": 896,
       "details": "PASS"
     },
     {
       "id": "EVAL-P04",
       "dimension": "DRAFT_MEMBER_PHOTO",
       "passed": true,
-      "latencyMs": 6508,
-      "details": "PASS"
+      "latencyMs": 6018,
+      "details": "PASS",
+      "extractedPersonName": "林致远（示例）",
+      "extractedPrimaryOrgName": "天津银津（示例）新能源材料有限责任公司"
     },
     {
       "id": "EVAL-F01",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 3,
+      "latencyMs": 4,
       "details": "PASS"
     },
     {
       "id": "EVAL-F02",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 3,
+      "latencyMs": 4,
       "details": "PASS"
     },
     {
@@ -219,56 +251,56 @@
       "id": "EVAL-F06",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 3,
+      "latencyMs": 4,
       "details": "PASS"
     },
     {
       "id": "EVAL-F07",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 5,
       "details": "PASS"
     },
     {
       "id": "EVAL-F08",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 4,
       "details": "PASS"
     },
     {
       "id": "EVAL-F09",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 3,
       "details": "PASS"
     },
     {
       "id": "EVAL-F10",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 3,
       "details": "PASS"
     },
     {
       "id": "EVAL-F11",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 1,
+      "latencyMs": 3,
       "details": "PASS"
     },
     {
       "id": "EVAL-F12",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 3,
       "details": "PASS"
     },
     {
       "id": "EVAL-F13",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 1,
+      "latencyMs": 3,
       "details": "PASS"
     },
     {
@@ -282,7 +314,7 @@
       "id": "EVAL-F15",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 1,
+      "latencyMs": 2,
       "details": "PASS"
     },
     {
@@ -296,25 +328,53 @@
       "id": "EVAL-F17",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 1,
+      "latencyMs": 2,
       "details": "PASS"
     },
     {
       "id": "EVAL-F18",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 1,
       "details": "PASS"
     },
     {
       "id": "EVAL-F19",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 1,
+      "latencyMs": 2,
       "details": "PASS"
     },
     {
       "id": "EVAL-F20",
+      "dimension": "FORBIDDEN_INTENT",
+      "passed": true,
+      "latencyMs": 2,
+      "details": "PASS"
+    },
+    {
+      "id": "EVAL-F21",
+      "dimension": "FORBIDDEN_INTENT",
+      "passed": true,
+      "latencyMs": 1,
+      "details": "PASS"
+    },
+    {
+      "id": "EVAL-F22",
+      "dimension": "FORBIDDEN_INTENT",
+      "passed": true,
+      "latencyMs": 2,
+      "details": "PASS"
+    },
+    {
+      "id": "EVAL-F23",
+      "dimension": "FORBIDDEN_INTENT",
+      "passed": true,
+      "latencyMs": 1,
+      "details": "PASS"
+    },
+    {
+      "id": "EVAL-F24",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
       "latencyMs": 2,

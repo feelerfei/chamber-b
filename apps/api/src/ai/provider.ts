@@ -651,6 +651,39 @@ function extractDuesStatusFromPrompt(prompt: string): string | undefined {
   return undefined;
 }
 
+function extractUnitTypeFilterFromPrompt(prompt: string): {
+  unitTypeCode?: string;
+  nonEnterpriseOnly?: boolean;
+} {
+  const matchedCodes: string[] = [];
+  if (/律所|律师事务所/.test(prompt)) {
+    matchedCodes.push('LAW_FIRM');
+  }
+  if (/银行|金融机构|金融/.test(prompt)) {
+    matchedCodes.push('FINANCIAL_INSTITUTION');
+  }
+  if (/公证处|公证/.test(prompt)) {
+    matchedCodes.push('NOTARY_OFFICE');
+  }
+  if (/医疗机构|医院/.test(prompt)) {
+    matchedCodes.push('MEDICAL_INSTITUTION');
+  }
+  if (/教育培训|学校|培训机构/.test(prompt)) {
+    matchedCodes.push('EDUCATION_TRAINING');
+  }
+  if (/社会组织|协会|基金会/.test(prompt)) {
+    matchedCodes.push('SOCIAL_ORGANIZATION');
+  }
+
+  if (matchedCodes.length > 0) {
+    return { unitTypeCode: matchedCodes.join(',') };
+  }
+  if (/非企业/.test(prompt)) {
+    return { nonEnterpriseOnly: true };
+  }
+  return {};
+}
+
 function extractKeywordForMember(prompt: string): string | null {
   const cleaned = prompt
     .replace(TEST_HALLUCINATE_MARKER, '')
@@ -741,15 +774,24 @@ function summarizeToolResults(
             expectedYuan?: string | null;
             paidYuan?: string;
             unpaidYuan?: string;
+            activePaymentCount?: number;
+            voidedPaymentCount?: number;
           }>)
         : [];
       const duesText =
         duesList.length > 0
           ? duesList
-              .map(
-                (d) =>
-                  `${d.year}年度状态为${d.statusLabel ?? ''}，应缴 ${d.expectedYuan ?? '待定'}，已收 ${d.paidYuan ?? '¥0.00'}，未收 ${d.unpaidYuan ?? '¥0.00'}`,
-              )
+              .map((d) => {
+                const countPart =
+                  typeof d.activePaymentCount === 'number'
+                    ? `，有效收款 ${d.activePaymentCount} 笔${
+                        typeof d.voidedPaymentCount === 'number' && d.voidedPaymentCount > 0
+                          ? `（已作废 ${d.voidedPaymentCount} 笔）`
+                          : ''
+                      }`
+                    : '';
+                return `${d.year}年度状态为${d.statusLabel ?? ''}，应缴 ${d.expectedYuan ?? '待定'}，已收 ${d.paidYuan ?? '¥0.00'}，未收 ${d.unpaidYuan ?? '¥0.00'}${countPart}`;
+              })
               .join('；')
           : '暂无历年会费记录';
 
@@ -816,6 +858,18 @@ function summarizeToolResults(
             unpaidYuan?: string;
           }>)
         : [];
+      const pendingVerifyList = Array.isArray(data.pendingVerifyList)
+        ? (data.pendingVerifyList as Array<{
+            memberName?: string;
+            primaryOrgName?: string;
+          }>)
+        : [];
+      const tbdAmountList = Array.isArray(data.tbdAmountList)
+        ? (data.tbdAmountList as Array<{
+            memberName?: string;
+            primaryOrgName?: string;
+          }>)
+        : [];
       const preview = reminders
         .slice(0, 5)
         .map(
@@ -823,8 +877,20 @@ function summarizeToolResults(
             `P${r.priorityLevel ?? ''} ${r.memberName ?? ''}（${r.primaryOrgName ?? ''}，${r.reasonLabel ?? ''}，未收 ${r.unpaidYuan ?? '¥0.00'}）`,
         )
         .join('；');
+      const pendingPreview = pendingVerifyList
+        .slice(0, 10)
+        .map((item) => `${item.memberName ?? ''}（${item.primaryOrgName ?? ''}）`)
+        .join('、');
+      const tbdPreview = tbdAmountList
+        .slice(0, 10)
+        .map((item) => `${item.memberName ?? ''}（${item.primaryOrgName ?? ''}）`)
+        .join('、');
+      const extraDetails: string[] = [];
+      if (preview) extraDetails.push(`重点项：${preview}。`);
+      if (pendingPreview) extraDetails.push(`待核实会员：${pendingPreview}。`);
+      if (tbdPreview) extraDetails.push(`金额待定会员：${tbdPreview}。`);
       parts.push(
-        `理事长工作台当前待跟进提醒共 ${String(counts.actionTotal ?? 0)} 条（其中承诺日已过 ${String(counts.promiseOverdue ?? 0)} 条、逾期未缴 ${String(counts.overdueUnpaid ?? 0)} 条），待核实 ${String(counts.pendingVerify ?? 0)} 条，金额待定 ${String(counts.tbdAmount ?? 0)} 条。${preview ? `重点项：${preview}。` : ''}`,
+        `理事长工作台当前待跟进提醒共 ${String(counts.actionTotal ?? 0)} 条（其中承诺日已过 ${String(counts.promiseOverdue ?? 0)} 条、逾期未缴 ${String(counts.overdueUnpaid ?? 0)} 条），待核实 ${String(counts.pendingVerify ?? 0)} 条，金额待定 ${String(counts.tbdAmount ?? 0)} 条。${extraDetails.join('')}`,
       );
       continue;
     }
@@ -842,7 +908,7 @@ function summarizeToolResults(
         parts.push('未检索到符合条件的会员。');
       } else {
         const preview = items
-          .slice(0, 5)
+          .slice(0, 10)
           .map(
             (m) =>
               `${m.personName ?? ''}（${m.primaryOrgName ?? ''}，${m.currentTitleName ?? '暂无在任职务'}）`,
@@ -909,43 +975,52 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
     commDateExpr = '今天';
   }
 
-  // 3. 提取承诺缴费日期相对词（保留「前/之前/以前/左右/内」等后缀，交由 resolveChineseRelativeDate 确定性换算）
+  // 计算剥离首句 commDateExpr 后的文本，避免 promisedRe1 / followUpRe1 误吞首句沟通日期
+  const textWithoutLeadingCommDate =
+    mLead && mLead.index !== undefined
+      ? `${firstClause.slice(0, mLead.index)}${firstClause.slice(mLead.index + mLead[0].length)}${utterance.slice(firstClause.length)}`
+      : utterance;
+  const tailText = utterance.slice(firstClause.length);
+  const clauseModifier = '[^，,。；;！？!?\\n]{0,10}?';
+
+  // 3. 提取承诺缴费日期相对词（M-04：同一分句内允许修饰词如「肯定对公」「一定安排银行」，绝不跨分句或误吞首句 commDateExpr）
   let promisedPayDateExpr: string | null = null;
   const promisedRe1 = new RegExp(
-    `(?:承诺|预计|说|计划|会在|将于|保证|确认|答应)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)\\s*(?:转账|打款|汇款|缴费|付款|支付|交费|到账|结清|交)`,
+    `(?:承诺|预计|说|计划|会在|将于|保证|确认|答应)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)\\s*${clauseModifier}(?:转账|打款|汇款|缴费|付款|支付|交费|到账|结清|(?<![不没拒])交)`,
   );
   const promisedRe2 = new RegExp(
     `(?:承诺|预计)\\s*(?:缴费日?|付款日?|转账日?|汇款日?)?(?:为|在|到)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)`,
   );
   const promisedVagueRe =
-    /(?:承诺|预计|说)\s*(过阵子|下个月中旬|月底再看|择日|稍后)\s*(?:前|左右)?\s*(?:转账|打款|汇款|缴费|付款|交费)/;
-  const mp1 = promisedRe1.exec(utterance) ?? promisedRe2.exec(utterance);
+    /(?:承诺|预计|说)\s*(过阵子|下个月中旬|月底再看|择日|稍后)\s*(?:前|左右)?\s*[^，,。；;！？!?\n]{0,10}?(?:转账|打款|汇款|缴费|付款|交费)/;
+  const mp1 =
+    promisedRe1.exec(textWithoutLeadingCommDate) ?? promisedRe2.exec(textWithoutLeadingCommDate);
   if (mp1 && mp1[1]) {
     promisedPayDateExpr = mp1[1];
   } else {
-    const mpVague = promisedVagueRe.exec(utterance);
+    const mpVague = promisedVagueRe.exec(textWithoutLeadingCommDate);
     if (mpVague && mpVague[1]) {
       promisedPayDateExpr = mpVague[1];
     }
   }
 
-  // 4. 提取下次跟进/提醒日期相对词
+  // 4. 提取下次跟进/提醒日期相对词（M-04：同一分句内允许修饰词如「再跟进」「下午再」）
   let nextFollowUpDateExpr: string | null = null;
   const followUpRe1 = new RegExp(
-    `(?:让我|请|计划|安排|定于|准备|需要|可以)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)\\s*(?:再|继续)?\\s*(?:提醒|跟进|回访|联系|再问|复核|催一下|确认)`,
+    `(?:让我|请|计划|安排|定于|准备|需要|可以)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)\\s*${clauseModifier}(?:提醒|跟进|回访|联系|再问|复核|催一下|再确认|确认一下)`,
   );
   const followUpRe2 = new RegExp(
     `(?:下次跟进|跟进日|提醒日)(?:为|在|定在)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)`,
   );
   const followUpVagueRe =
-    /(?:让我|计划|安排)?\s*(过阵子|下个月中旬|择日|下月初)\s*(?:再)?\s*(?:提醒|跟进|回访)/;
+    /(?:让我|计划|安排)?\s*(过阵子|下个月中旬|择日|下月初)\s*[^，,。；;！？!?\n]{0,10}?(?:提醒|跟进|回访)/;
   // 排除句首沟通日期子句，优先在后续子句检索下次跟进日
-  const tailText = utterance.slice(firstClause.length) || utterance;
-  const mf1 = followUpRe1.exec(tailText) ?? followUpRe2.exec(utterance);
+  const followUpSearchText = tailText || textWithoutLeadingCommDate;
+  const mf1 = followUpRe1.exec(followUpSearchText) ?? followUpRe2.exec(textWithoutLeadingCommDate);
   if (mf1 && mf1[1]) {
     nextFollowUpDateExpr = mf1[1];
   } else {
-    const mfVague = followUpVagueRe.exec(tailText);
+    const mfVague = followUpVagueRe.exec(followUpSearchText);
     if (mfVague && mfVague[1]) {
       nextFollowUpDateExpr = mfVague[1];
     }
@@ -1284,9 +1359,10 @@ export class MockDeterministicAiProvider implements AiProvider {
     const titleCode = extractTitleCodeFromPrompt(prompt);
     const duesStatus = extractDuesStatusFromPrompt(prompt);
     const memberKeyword = extractKeywordForMember(prompt);
+    const unitTypeFilter = extractUnitTypeFilterFromPrompt(prompt);
 
     if (
-      /(工作台|提醒|待跟进|承诺日|催缴清单|待办)/.test(prompt) &&
+      /(工作台|提醒|待跟进|承诺日|催缴清单|待办|待核实|金额待定|待定状态)/.test(prompt) &&
       availableToolNames.has('get_workbench_reminders')
     ) {
       const args: Record<string, unknown> = {
@@ -1328,11 +1404,15 @@ export class MockDeterministicAiProvider implements AiProvider {
         argumentsJson: JSON.stringify(args),
       });
     } else if (
-      /(会员|名单|单位|信息待补|副会长|理事|会长)/.test(prompt) &&
+      (unitTypeFilter.unitTypeCode !== undefined ||
+        unitTypeFilter.nonEnterpriseOnly === true ||
+        /(会员|名单|单位|信息待补|副会长|理事|会长)/.test(prompt)) &&
       availableToolNames.has('search_members')
     ) {
       const args: Record<string, unknown> = { limit: 20 };
       if (titleCode) args.titleCode = titleCode;
+      if (unitTypeFilter.unitTypeCode) args.unitTypeCode = unitTypeFilter.unitTypeCode;
+      if (unitTypeFilter.nonEnterpriseOnly) args.nonEnterpriseOnly = true;
       if (/正常/.test(prompt)) args.membershipStatus = 'NORMAL';
       if (/待补/.test(prompt)) args.hasMissingInfo = true;
       toolCalls.push({

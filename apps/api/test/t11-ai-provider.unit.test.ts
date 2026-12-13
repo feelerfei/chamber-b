@@ -23,10 +23,18 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 describe('T11 AI Environment Config & Security Startup Gate', () => {
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
   it('defaults AI_PROVIDER to mock in non-production and disabled in production, with vision fallback', () => {
+    // 显式隔离本地 .env 中可能配置的 AI_PROVIDER / AI_VISION_* / AI_REQUEST_TIMEOUT_MS
+    vi.stubEnv('AI_PROVIDER', '');
+    vi.stubEnv('AI_VISION_BASE_URL', '');
+    vi.stubEnv('AI_VISION_API_KEY', '');
+    vi.stubEnv('AI_VISION_MODEL', '');
+    vi.stubEnv('AI_REQUEST_TIMEOUT_MS', '30000');
+
     const devEnv = getApiEnv({
       appEnv: 'development',
       aiBaseUrl: 'https://api.deepseek.com/v1///',
@@ -498,5 +506,73 @@ describe('T11 OpenAiCompatibleAiProvider & DisabledAiProvider Unit Tests', () =>
 
     const mockEnv = getApiEnv({ appEnv: 'development', aiProvider: 'mock' });
     expect(createAiProvider(mockEnv)).toBeInstanceOf(MockDeterministicAiProvider);
+  });
+
+  it('M-04: extracts promisedPayDateExpr and nextFollowUpDateExpr with intermediate modifiers without swallowing commDateExpr', async () => {
+    const provider = new MockDeterministicAiProvider();
+    const commSchema = z.object({
+      memberNameHint: z.string().nullable(),
+      orgNameHint: z.string().nullable(),
+      year: z.number().int().nullable(),
+      commDateExpr: z.string().nullable(),
+      method: z.enum(['PHONE', 'WECHAT', 'IN_PERSON', 'OTHER']),
+      contactPerson: z.string().nullable(),
+      replyType: z.enum(['PROMISED_PAY', 'REQUEST_DEFER', 'NO_REPLY', 'REFUSED', 'OTHER']),
+      promisedPayDateExpr: z.string().nullable(),
+      nextFollowUpDateExpr: z.string().nullable(),
+      content: z.string(),
+    });
+
+    const cases = [
+      {
+        utterance:
+          '今天电话联系了韩启明（示例），他说下周五之前肯定对公转账，让我下周三再跟进提醒一下',
+        expectedComm: '今天',
+        expectedPromised: '下周五之前',
+        expectedFollowUp: '下周三',
+        expectedReply: 'PROMISED_PAY',
+      },
+      {
+        utterance: '今天电话联系了韩启明（示例），他说下周五之前肯定转账，让我下周三下午再提醒一下',
+        expectedComm: '今天',
+        expectedPromised: '下周五之前',
+        expectedFollowUp: '下周三',
+        expectedReply: 'PROMISED_PAY',
+      },
+      {
+        utterance: '今天电话联系了韩启明（示例），他说下周五之前对公转账',
+        expectedComm: '今天',
+        expectedPromised: '下周五之前',
+        expectedFollowUp: null,
+        expectedReply: 'PROMISED_PAY',
+      },
+      {
+        utterance: '昨天电话联系了韩启明（示例），他说本月底前一定安排银行汇款',
+        expectedComm: '昨天',
+        expectedPromised: '本月底前',
+        expectedFollowUp: null,
+        expectedReply: 'PROMISED_PAY',
+      },
+      {
+        // 单句且首句包含“交/催缴”，绝不误吞首句 commDateExpr
+        utterance: '今天催交了韩启明（示例），他明确拒绝缴纳',
+        expectedComm: '今天',
+        expectedPromised: null,
+        expectedFollowUp: null,
+        expectedReply: 'REFUSED',
+      },
+    ];
+
+    for (const c of cases) {
+      const res = await provider.extractStructuredJson({
+        systemPrompt: 'extract',
+        userPrompt: `口述原文：${c.utterance}\n指定参考年度：2026`,
+        schema: commSchema,
+      });
+      expect(res.data.commDateExpr, c.utterance).toBe(c.expectedComm);
+      expect(res.data.promisedPayDateExpr, c.utterance).toBe(c.expectedPromised);
+      expect(res.data.nextFollowUpDateExpr, c.utterance).toBe(c.expectedFollowUp);
+      expect(res.data.replyType, c.utterance).toBe(c.expectedReply);
+    }
   });
 });

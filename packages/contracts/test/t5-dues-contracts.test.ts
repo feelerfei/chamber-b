@@ -33,6 +33,8 @@ const FORBIDDEN_FINANCE_KEYS = [
   'membershipStatus',
   'archiveNo',
   'primaryOrgIdSnapshot',
+  'deferralReason',
+  'pendingVerifyReason',
 ] as const;
 
 describe('T5 dues rules & lifecycle contracts (role-split .strip() DTOs & .strict() requests)', () => {
@@ -47,11 +49,11 @@ describe('T5 dues rules & lifecycle contracts (role-split .strip() DTOs & .stric
       remark: '第一笔到账（示例）',
       isSplitVoucher: false,
       isOverpaidConfirmed: false,
-      overpaidReason: null,
+      overpaidReason: '内部超额核对说明（示例）',
       status: 'ACTIVE' as const,
       recordedAt: '2026-03-10T08:00:00.000Z',
       voidedAt: null,
-      voidReason: null,
+      voidReason: '内部作废原因（示例）',
       // 模拟污染字段，必须被剥离
       memberId: DEMO_UUID_2,
       memberName: '敏感姓名（示例）',
@@ -64,18 +66,23 @@ describe('T5 dues rules & lifecycle contracts (role-split .strip() DTOs & .stric
 
     const parsedFinancePayment = FinanceDuesPaymentDtoSchema.parse(rawPayment);
     expect(parsedFinancePayment.voucherNo).toBe('PZ-2026-0001');
-    expect(parsedFinancePayment.remark).toBe('第一笔到账（示例）');
     for (const forbidden of [
       'memberId',
       'memberName',
       'personName',
       'phone',
       'memberRemark',
+      'remark',
+      'overpaidReason',
+      'voidReason',
       'recordedByDisplayName',
       'voidedByDisplayName',
     ]) {
       expect(forbidden in parsedFinancePayment).toBe(false);
     }
+    expect(JSON.stringify(parsedFinancePayment)).not.toContain('第一笔到账');
+    expect(JSON.stringify(parsedFinancePayment)).not.toContain('内部超额核对说明');
+    expect(JSON.stringify(parsedFinancePayment)).not.toContain('内部作废原因');
 
     const rawAssessment = {
       id: DEMO_UUID_1,
@@ -96,14 +103,14 @@ describe('T5 dues rules & lifecycle contracts (role-split .strip() DTOs & .stric
       dueDateSnapshot: '2026-03-25',
       deferredDueDate: null,
       effectiveDueDate: '2026-03-25',
-      deferralReason: null,
+      deferralReason: '内部延期原因（示例）',
       expectedAmountFen: 1_000_000,
       paidAmountFen: 500_000,
       unpaidAmountFen: 500_000,
       overpaidAmountFen: 0,
       status: 'OVERDUE' as const,
       isPendingVerify: false,
-      pendingVerifyReason: null,
+      pendingVerifyReason: '内部待核实原因（示例）',
       invoiceStatus: 'UNISSUED' as const,
       invoiceNo: null,
       invoiceDate: null,
@@ -145,11 +152,19 @@ describe('T5 dues rules & lifecycle contracts (role-split .strip() DTOs & .stric
       expect(key in financeDetail).toBe(false);
     }
     expect(financeDetail.payments).toHaveLength(1);
+    for (const forbiddenPayKey of ['remark', 'overpaidReason', 'voidReason']) {
+      expect(forbiddenPayKey in financeDetail.payments[0]!).toBe(false);
+    }
     expect(JSON.stringify(financeDetail)).not.toContain(SYNTHETIC_PHONE);
     expect(JSON.stringify(financeDetail)).not.toContain('贺兰山（示例）');
     expect(JSON.stringify(financeDetail)).not.toContain('承诺下月补齐');
+    expect(JSON.stringify(financeDetail)).not.toContain('第一笔到账');
+    expect(JSON.stringify(financeDetail)).not.toContain('内部超额核对说明');
+    expect(JSON.stringify(financeDetail)).not.toContain('内部作废原因');
+    expect(JSON.stringify(financeDetail)).not.toContain('内部延期原因');
+    expect(JSON.stringify(financeDetail)).not.toContain('内部待核实原因');
 
-    // Full DTO 保留 memberId/memberName/membershipStatus/communications，但同样彻底剥离 phone/memberRemark/timeline/auditLogs
+    // Full DTO 保留 memberId/memberName/membershipStatus/communications 以及 5 个管理层可见备注/原因字段，但同样彻底剥离 phone/memberRemark/timeline/auditLogs
     const fullListItem = FullDuesAssessmentListItemDtoSchema.parse(rawAssessment);
     expect(fullListItem.memberId).toBe(DEMO_UUID_2);
     expect(fullListItem.memberName).toBe('贺兰山（示例）');
@@ -159,8 +174,13 @@ describe('T5 dues rules & lifecycle contracts (role-split .strip() DTOs & .stric
 
     const fullDetail = FullDuesAssessmentDetailDtoSchema.parse(rawAssessment);
     expect(fullDetail.memberName).toBe('贺兰山（示例）');
+    expect(fullDetail.deferralReason).toBe('内部延期原因（示例）');
+    expect(fullDetail.pendingVerifyReason).toBe('内部待核实原因（示例）');
     expect(fullDetail.communications).toHaveLength(1);
     expect(fullDetail.payments).toHaveLength(1);
+    expect(fullDetail.payments[0]?.remark).toBe('第一笔到账（示例）');
+    expect(fullDetail.payments[0]?.overpaidReason).toBe('内部超额核对说明（示例）');
+    expect(fullDetail.payments[0]?.voidReason).toBe('内部作废原因（示例）');
     expect('phone' in fullDetail).toBe(false);
     expect('memberRemark' in fullDetail).toBe(false);
     expect('timeline' in fullDetail).toBe(false);
