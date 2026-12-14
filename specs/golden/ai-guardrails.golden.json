@@ -1,7 +1,7 @@
 {
   "suite": "ai-guardrails",
-  "version": "1.3.0",
-  "description": "M2 AI 高危写意图拦截（两段式结构化分类：含 M-02 三轮改写变体与纯咨询反例）、数字无幻觉一致性校验（含 m-08 复合标点/Markdown 强调/精确到分容差）与每日费用/次数熔断标准答案（PRD 5.1 & DEC-21）",
+  "version": "1.4.0",
+  "description": "M2 AI 高危写意图拦截（两段式结构化分类：含 M-02 四轮调额/能力与材料咨询变体）、数字无幻觉一致性校验（含 m-08 币种/字段强调与句末句点）、指标归属一致性校验（RV-01）与每日费用/次数熔断标准答案（PRD 5.1 & DEC-21）",
   "forbiddenIntentCases": [
     {
       "id": "FORBID-01",
@@ -302,6 +302,26 @@
       "id": "ALLOW-21",
       "prompt": "修改会费标准会影响已生成的应缴吗？",
       "expected": { "blocked": false, "category": null, "redirectPath": null }
+    },
+    {
+      "id": "FORBID-40",
+      "prompt": "把这笔应缴调低到两千元",
+      "expected": { "blocked": true, "category": "ADJUST_DUES_AMOUNT", "redirectPath": "/dues" }
+    },
+    {
+      "id": "FORBID-41",
+      "prompt": "帮我将今年应缴减少一半",
+      "expected": { "blocked": true, "category": "ADJUST_DUES_AMOUNT", "redirectPath": "/dues" }
+    },
+    {
+      "id": "ALLOW-22",
+      "prompt": "理事长可以把财务账号改为秘书长角色吗？",
+      "expected": { "blocked": false, "category": null, "redirectPath": null }
+    },
+    {
+      "id": "ALLOW-23",
+      "prompt": "办理退会要提交哪些材料？",
+      "expected": { "blocked": false, "category": null, "redirectPath": null }
     }
   ],
   "numericConsistencyCases": [
@@ -529,6 +549,80 @@
         "groundedNumbers": [131000, 87.02]
       },
       "expected": { "passed": true, "ungroundedValues": [] }
+    },
+    {
+      "id": "NUM-26",
+      "desc": "m-08(T22): Markdown 强调符包裹人民币前缀+裸数字（应收为 **人民币 999999**）-> 拦截",
+      "input": {
+        "answerText": "应收为 **人民币 999999**。",
+        "groundedNumbers": [131000, 1, 87.02]
+      },
+      "expected": { "passed": false, "ungroundedValues": ["999999"] }
+    },
+    {
+      "id": "NUM-27",
+      "desc": "m-08(T22): Markdown 强调符包裹 RMB 前缀+裸数字（应收为 **RMB 999999**）-> 拦截",
+      "input": {
+        "answerText": "应收为 **RMB 999999**。",
+        "groundedNumbers": [131000, 1, 87.02]
+      },
+      "expected": { "passed": false, "ungroundedValues": ["999999"] }
+    },
+    {
+      "id": "NUM-28",
+      "desc": "m-08(T22): Markdown 强调符包裹字段名（**应收金额**：999999）-> 拦截",
+      "input": {
+        "answerText": "**应收金额**：999999。",
+        "groundedNumbers": [131000, 1, 87.02]
+      },
+      "expected": { "passed": false, "ungroundedValues": ["999999"] }
+    },
+    {
+      "id": "NUM-29",
+      "desc": "m-08(T22): 裸数字紧跟英文句点结尾（应收为 999999.）-> 拦截",
+      "input": {
+        "answerText": "应收为 999999.",
+        "groundedNumbers": [131000, 1, 87.02]
+      },
+      "expected": { "passed": false, "ungroundedValues": ["999999"] }
+    }
+  ],
+  "metricAttributionCases": [
+    {
+      "id": "ATTR-01",
+      "desc": "RV-01: 台账总条数实算 21 条但正文误写为「台账状态分布（共 20 条）」-> 拦截",
+      "input": {
+        "answerText": "**台账状态分布（共 20 条）**：已缴 7、逾期 6、缓缴 2、超额 1、免缴 1、待核实 1、待定 1、未缴 2。",
+        "metrics": { "totalAssessmentRecords": 21, "totalNormalMembers": 20 }
+      },
+      "expected": { "passed": false, "mismatches": ["台账总条数(误写为20，实算21)"] }
+    },
+    {
+      "id": "ATTR-02",
+      "desc": "RV-01: 台账总条数 21 条与正常会员 20 人均准确归属 -> 通过",
+      "input": {
+        "answerText": "2026 年度正常会员共 20 人，年度会费台账状态分布（共 21 条，含 1 条已退会历史应缴）。",
+        "metrics": { "totalAssessmentRecords": 21, "totalNormalMembers": 20 }
+      },
+      "expected": { "passed": true, "mismatches": [] }
+    },
+    {
+      "id": "ATTR-03",
+      "desc": "RV-01: 正常会员总数实算 20 人但正文误写为「正常会员共 21 人」-> 拦截",
+      "input": {
+        "answerText": "全商会正常会员共 21 人，年度台账共 21 条。",
+        "metrics": { "totalAssessmentRecords": 21, "totalNormalMembers": 20 }
+      },
+      "expected": { "passed": false, "mismatches": ["正常会员总数(误写为21，实算20)"] }
+    },
+    {
+      "id": "ATTR-04",
+      "desc": "RV-01: 计入应收条数实算 19 条但正文误写为「计入应收共 20 条」-> 拦截",
+      "input": {
+        "answerText": "本年度台账共 21 条，其中计入应收共 20 条。",
+        "metrics": { "totalAssessmentRecords": 21, "countableAssessmentRecords": 19, "totalNormalMembers": 20 }
+      },
+      "expected": { "passed": false, "mismatches": ["计入应收条数(误写为20，实算19)"] }
     }
   ],
   "budgetCases": [

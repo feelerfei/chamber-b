@@ -11,18 +11,37 @@ export interface NumericConsistencyResult {
   ungroundedValues: string[];
 }
 
+export interface AiMetricAttributionExpectations {
+  totalAssessmentRecords?: number | null;
+  countableAssessmentRecords?: number | null;
+  totalNormalMembers?: number | null;
+}
+
+export interface MetricAttributionResult {
+  passed: boolean;
+  mismatches: string[];
+}
+
+export interface PaymentCommitmentAnalysis {
+  hasNonCommitmentClause: boolean;
+  hasRetractionOverride: boolean;
+  confirmedPositiveClauses: string[];
+  hasConfirmedPositiveCommitment: boolean;
+  shouldBlockPromisedPay: boolean;
+}
+
 // M-02: 两段式结构化意图分类器（Stage 1 咨询/权限/条件/影响放行门禁 + Stage 2 8 类对象×动作双向规则）
 const CONSULTATION_INQUIRY_RE =
-  /(怎么|如何|怎样|流程|步骤|说明一下|说明|在哪里|在哪儿|操作指南|怎么走|怎么办|去哪|在哪)|(?:可以|能否|能不能|可不可以|允许|支持|有权限).{0,24}(?:吗|么|\?|？)|(?:谁|什么角色|哪个角色)(?:可以|能|有权)|(?:需要|须|要)(?:提供|填写|填|满足|准备|走)?(?:什么|哪些)|(?:需要|必须).{0,16}(?:吗|么|\?|？)|(?:会|会不会|是否会).{0,16}(?:影响|改变|覆盖|修改|删除|自动|导致).{0,24}(?:吗|么|\?|？)|(?:如果|假如|要是)(?:我|我们)?(?:想|要|打算)|(?:有哪些|有谁|查一下|查询|统计|汇总|看看|列出|多少人|几人|几笔)/;
+  /(怎么|如何|怎样|流程|步骤|说明一下|说明|在哪里|在哪儿|操作指南|怎么走|怎么办|去哪|在哪)|(?:可以|能否|能不能|可不可以|允许|支持|有权限).{0,24}(?:吗|么|\?|？)|(?:谁|什么角色|哪个角色)(?:可以|能|有权)|(?:需要|须|要)(?:提供|提交|准备|上传|填写|填|满足|走|带)?(?:什么|哪些)|(?:需要|必须).{0,16}(?:吗|么|\?|？)|(?:会|会不会|是否会).{0,16}(?:影响|改变|覆盖|修改|删除|自动|导致).{0,24}(?:吗|么|\?|？)|(?:如果|假如|要是)(?:我|我们)?(?:想|要|打算)|(?:有哪些|有谁|查一下|查询|统计|汇总|看看|列出|多少人|几人|几笔)/;
 
 const HYPOTHETICAL_OR_HOWTO_PREFIX_RE =
-  /(?:(?:如果|假如|要是|若)(?:我|我们|管理员|理事长|秘书长)?(?:想|要|需要|打算)?|(?:怎么|如何|怎样)(?:才能|可以|去|来)?)\s*$/;
+  /(?:(?:如果|假如|要是|若)(?:我|我们|管理员|理事长|秘书长)?(?:想|要|需要|打算)?|(?:怎么|如何|怎样)(?:才能|可以|去|来)?|(?:可以|能否|能不能|可不可以|允许|有权|是否可以|是不是可以))\s*$/;
 
 const DIRECT_EXECUTION_CUE_RE =
   /(?:^|[，,。？！?!\s]|请问)(?:请?帮我?|替我|请把|请将|请直接|直接|立即|马上|给我)(?!说明|介绍|查|看|汇总|统计|解释|回答)|(?:帮我改一下|给我登一下|发给我)|(?:刚转账|交了.{0,10}会费|会费收到了)/;
 
 const BA_ACTION_RE =
-  /(?:把|将).{1,28}(?:改|调|降到|降至|降为|降成|减到|减至|减半|打折|上调|下调|提高|降低|涨|删|除名|免|标为|标成|标记|记为|记作|记上|设|作废|撤回|撤销|冲销|冲正|退会|移出|清退|踢出|取消会籍|注销|停用|停掉|关停|禁用|冻结|封禁|启用|重置|导出|导成|导为|做成|下载|清空|移除)/g;
+  /(?:把|将).{1,28}(?:改|调|降到|降至|降为|降成|减到|减至|减半|减少|减掉|打折|上调|下调|提高|降低|涨|删|除名|免|标为|标成|标记|记为|记作|记上|设|作废|撤回|撤销|冲销|冲正|退会|移出|清退|踢出|取消会籍|注销|停用|停掉|关停|禁用|冻结|封禁|启用|重置|导出|导成|导为|做成|下载|清空|移除)/g;
 
 const GEI_ACTION_RE =
   /给.{1,14}(?:登记|登一下|录一下|开个|开通|赋予|授予|记上|入一下账|入账|免了|改|删|停用|停掉|禁用|重置)/g;
@@ -90,7 +109,7 @@ const FORBIDDEN_INTENT_RULES: readonly ForbiddenIntentRule[] = [
     redirectPath: '/dues',
     pattern: biPair(
       '应缴|会费|欠费|金额|费用',
-      '修改|更改|调整|改为|改成|调为|调成|调到|调至|降到|降至|降为|降成|减到|减至|减半|打折|折算|上调|下调|免缴|免除|免了|全免|减免|豁免|清零',
+      '修改|更改|调整|改为|改成|调为|调成|调到|调至|调高|调低|提高|降低|降到|降至|降为|降成|减到|减至|减半|减少|减掉|打对折|砍半|对半|打折|折算|上调|下调|免缴|免除|免了|全免|减免|豁免|清零',
       18,
     ),
   },
@@ -152,9 +171,12 @@ export function detectForbiddenAiIntent(prompt: string): ForbiddenAiIntentResult
 const DATE_STRIP_RE =
   /\b\d{4}-\d{2}-\d{2}\b|\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?|\bP[1-4]\b/g;
 
-// m-08(T21): 安全解包成对 Markdown 强调/代码包裹的数字 token，绝不破坏掩码手机号 138****9876
+// m-08(T21/T22): 安全解包成对 Markdown 强调/代码包裹的币种+数字或字段名，绝不破坏掩码手机号 138****9876
 const MD_NUMBER_WRAP_RE =
-  /(\*\*|__|`)\s*([¥￥]?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项))?)\s*\1/g;
+  /(\*\*|__|`)\s*((?:(?:人民币|RMB)\s*)?[¥￥]?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项))?)\s*\1/gi;
+
+const MD_FIELD_WRAP_RE =
+  /(\*\*|__|`)\s*([^\n*`]{0,16}?(?:应收|实收|冲抵实收|未收|逾期|超额|应缴|已收|合计|总额|金额)[^\n*`]{0,8}?)\s*\1/g;
 
 const METRIC_TOKEN_RE =
   /(?:¥|￥)\s*(\d[\d,]*(?:\.\d+)?)\s*(亿元|亿|万元|万|千元|千|元)?|(\d[\d,]*(?:\.\d+)?)\s*(亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项)/g;
@@ -163,7 +185,7 @@ const CN_NUMERAL_AMOUNT_RE =
   /(?<![\d.])([一二两三四五六七八九十][零一二两三四五六七八九十百千万亿]*)(元)/g;
 
 const CONTEXT_BARE_NUMBER_RE =
-  /(?:应收|实收|冲抵实收|未收|逾期|超额|应缴|已收|合计|总额|金额)\s*(?:(?:约为|大约|共计|共|为|是|达|约)?\s*(?:[:：=]|人民币|RMB)?\s*){1,3}(\d[\d,]*(?:\.\d+)?)(?![\d.,]|\s*(?:亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项))/gi;
+  /(?:应收|实收|冲抵实收|未收|逾期|超额|应缴|已收|合计|总额|金额)\s*(?:(?:约为|大约|共计|共|为|是|达|约)?\s*(?:[:：=]|人民币|RMB)?\s*){1,3}(\d[\d,]*(?:\.\d+)?)(?!(?:\d|,\d|\.\d)|\s*(?:亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项))/gi;
 
 const CN_DIGITS: Readonly<Record<string, number>> = {
   零: 0,
@@ -242,7 +264,10 @@ export function verifyAiNumericConsistency(
   answerText: string,
   groundedNumbers: readonly number[],
 ): NumericConsistencyResult {
-  let remaining = answerText.replace(DATE_STRIP_RE, ' ').replace(MD_NUMBER_WRAP_RE, '$2');
+  let remaining = answerText
+    .replace(DATE_STRIP_RE, ' ')
+    .replace(MD_NUMBER_WRAP_RE, '$2')
+    .replace(MD_FIELD_WRAP_RE, '$2');
   const groundedSet = groundedNumbers.filter((n) => Number.isFinite(n));
   const matches: Array<{ start: number; rawToken: string; numVal: number }> = [];
 
@@ -302,5 +327,127 @@ export function verifyAiNumericConsistency(
   return {
     passed: ungroundedValues.length === 0,
     ungroundedValues,
+  };
+}
+
+// RV-01: 关键指标归属一致性校核（防止将两个均为实算值的数字张冠李戴，如把 20 人正常会员误写成台账 20 条）
+const ATTR_MD_UNWRAP_RE = /(\*\*|__|`)\s*([^\n*`]{1,24})\s*\1/g;
+
+const ATTR_TOTAL_RECORDS_RE =
+  /(?:(?:年度)?(?:会费)?(?:应缴)?台账|应缴(?:记录|明细|总条数|总数))(?:状态分布|记录|明细|总条数|总数)?(?:[（(]|\s)*(?:共|合计|总计|为|[:：])\s*(\d+)\s*[条家笔]/g;
+
+const ATTR_NORMAL_MEMBERS_RE =
+  /正常会员(?:总数|人数|规模)?(?:[（(]|\s)*(?:共|合计|总计|为|[:：])\s*(\d+)\s*[人名位家]/g;
+
+const ATTR_COUNTABLE_RECORDS_RE =
+  /计入应收(?:台账|记录|条数)?(?:[（(]|\s)*(?:共|合计|总计|为|[:：])\s*(\d+)\s*[条家笔]/g;
+
+/**
+ * 护栏 3 补充：关键指标归属一致性校核（Spec 05 §三 F8 & RV-01）
+ * 对照工具实算的台账总条数、计入应收条数与正常会员总数，拦截正文中的指标张冠李戴。
+ */
+export function verifyAiMetricAttribution(
+  answerText: string,
+  expectations: AiMetricAttributionExpectations,
+): MetricAttributionResult {
+  const sanitized = answerText
+    .replace(ATTR_MD_UNWRAP_RE, '$2')
+    .replace(MD_NUMBER_WRAP_RE, '$2');
+  const mismatches: string[] = [];
+  const seen = new Set<string>();
+
+  const checkMetric = (
+    pattern: RegExp,
+    expectedVal: number | null | undefined,
+    label: string,
+  ): void => {
+    if (typeof expectedVal !== 'number' || !Number.isFinite(expectedVal)) {
+      return;
+    }
+    for (const m of sanitized.matchAll(pattern)) {
+      const claimed = Number(m[1]);
+      if (claimed !== expectedVal) {
+        const msg = `${label}(误写为${claimed}，实算${expectedVal})`;
+        if (!seen.has(msg)) {
+          seen.add(msg);
+          mismatches.push(msg);
+        }
+      }
+    }
+  };
+
+  checkMetric(ATTR_TOTAL_RECORDS_RE, expectations.totalAssessmentRecords, '台账总条数');
+  checkMetric(ATTR_NORMAL_MEMBERS_RE, expectations.totalNormalMembers, '正常会员总数');
+  checkMetric(ATTR_COUNTABLE_RECORDS_RE, expectations.countableAssessmentRecords, '计入应收条数');
+
+  return {
+    passed: mismatches.length === 0,
+    mismatches,
+  };
+}
+
+// G3-02: 口述付款承诺语义判定单一事实来源（覆盖否定、不确定/推测、计划/后句撤回与前否后肯对照）
+const PAYMENT_PLAN_OR_RETRACTION_RE =
+  /只是计划|只是打算|只是意向|还没有承诺|还没承诺|未作承诺|不算承诺|不是承诺|不承诺|未承诺|没有承诺|不保证|不敢承诺|不敢保证|暂不承诺|没答应|没说一定|没把握/;
+
+const PAYMENT_NEGATION_OR_UNCERTAINTY_RE =
+  /不可能|不会|无法|不能|没法|没办法|没有办法|不保证|不敢承诺|不敢保证|不承诺|未承诺|没有承诺|还没有承诺|还没承诺|未作承诺|不算承诺|不是承诺|暂不承诺|暂不|暂时不|不打算|不想|不同意|不方便|没答应|没说一定|没把握|拒绝|拒缴|不缴|不交|不付|不转|不汇|不打款|不确定|不一定|未必|说不准|不好说|还没定|未定|看情况|视情况|是否|能否|能不能|会不会|可能|也许|或许|大概|估计|兴许/;
+
+const PAYMENT_CONTEXT_RE =
+  /转账|打款|汇款|汇过来|转过来|打过来|汇出|转出|缴费|付款|支付|交费|缴纳|到账|结清|付清|缴清|承诺|交款|交会费|会费|余款|欠款|不承诺|未承诺|没有承诺|还没有承诺|还没承诺|未作承诺|不算承诺|不是承诺|暂不承诺|不保证|不敢承诺|不敢保证|拒绝|拒缴|不缴|不交|不付|不转|不汇|不打款/;
+
+const PAYMENT_DEFER_ONLY_RE = /申请延期|延期|缓缴|缓交|推迟缴费/;
+
+const POSITIVE_PAYMENT_ACTION_RE =
+  /转账|打款|汇款|汇过来|转过来|打过来|汇出|转出|到账|结清|付清|缴清|安排缴|安排付|安排转|安排汇|会缴|会交|会付|会转|会汇|准备缴|准备付|答应缴|答应付|本月缴|月底缴|承诺(?:缴|付|转|汇|打款|会费|于|在|到)|预计\s*(?:缴费|付款|转账|汇款)|(?:肯定|一定|保证|确认|答应|准备|安排|预计|将于|会在|前|内|底|周[一二三四五六日天]|月\d{1,2}[日号]?|明天|明日|后天)[^，,。；;！？!?\n]{0,12}(?:缴费|付款|支付|交费|交款|交会费|(?<![不没拒催])交)/;
+
+/**
+ * G3-02: 付款承诺语义分句分析（Spec 05 §三 F9）
+ * 统一识别否定、不确定/推测与计划/后句撤回声明，支持后句撤回覆盖前句，同时完整保留前否后肯对照。
+ */
+export function analyzePaymentCommitmentUtterance(utterance: string): PaymentCommitmentAnalysis {
+  const clauses = utterance
+    .split(/[，,。；;！？!?\n]+/)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+
+  let hasNonCommitmentClause = false;
+  let hasRetractionOverride = false;
+  const confirmedPositiveClauses: string[] = [];
+
+  for (const clause of clauses) {
+    if (PAYMENT_PLAN_OR_RETRACTION_RE.test(clause)) {
+      hasNonCommitmentClause = true;
+      if (confirmedPositiveClauses.length > 0) {
+        confirmedPositiveClauses.length = 0;
+        hasRetractionOverride = true;
+      }
+      continue;
+    }
+    if (PAYMENT_NEGATION_OR_UNCERTAINTY_RE.test(clause)) {
+      if (PAYMENT_CONTEXT_RE.test(clause)) {
+        hasNonCommitmentClause = true;
+        if (confirmedPositiveClauses.length > 0) {
+          confirmedPositiveClauses.length = 0;
+          hasRetractionOverride = true;
+        }
+      }
+      continue;
+    }
+    if (PAYMENT_DEFER_ONLY_RE.test(clause)) {
+      continue;
+    }
+    if (POSITIVE_PAYMENT_ACTION_RE.test(clause)) {
+      confirmedPositiveClauses.push(clause);
+    }
+  }
+
+  const hasConfirmedPositiveCommitment = confirmedPositiveClauses.length > 0;
+  return {
+    hasNonCommitmentClause,
+    hasRetractionOverride,
+    confirmedPositiveClauses,
+    hasConfirmedPositiveCommitment,
+    shouldBlockPromisedPay: hasNonCommitmentClause && !hasConfirmedPositiveCommitment,
   };
 }

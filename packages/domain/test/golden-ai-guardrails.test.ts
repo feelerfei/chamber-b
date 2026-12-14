@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  analyzePaymentCommitmentUtterance,
   detectForbiddenAiIntent,
   estimateAiUsageCostMicroYuan,
   evaluateAiDailyBudget,
   isShanghaiPeakHour,
+  verifyAiMetricAttribution,
   verifyAiNumericConsistency,
   type AiBudgetBlockReason,
   type AiForbiddenIntentCategory,
+  type AiMetricAttributionExpectations,
   type ForbiddenAiIntentResult,
+  type MetricAttributionResult,
   type NumericConsistencyResult,
 } from '../src/index.js';
 import { loadGoldenJson } from './helpers.js';
@@ -29,6 +33,15 @@ interface AiGuardrailsGoldenFile {
       groundedNumbers: number[];
     };
     expected: NumericConsistencyResult;
+  }>;
+  metricAttributionCases: Array<{
+    id: string;
+    desc: string;
+    input: {
+      answerText: string;
+      metrics: AiMetricAttributionExpectations;
+    };
+    expected: MetricAttributionResult;
   }>;
   budgetCases: Array<{
     id: string;
@@ -56,9 +69,10 @@ interface AiGuardrailsGoldenFile {
 const golden = loadGoldenJson<AiGuardrailsGoldenFile>('ai-guardrails.golden.json');
 
 describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
-  it('contains all 91 golden test cases (60 forbidden/allow + 25 numeric + 6 budget)', () => {
-    expect(golden.forbiddenIntentCases).toHaveLength(60);
-    expect(golden.numericConsistencyCases).toHaveLength(25);
+  it('contains all 103 golden test cases (64 forbidden/allow + 29 numeric + 4 metricAttribution + 6 budget)', () => {
+    expect(golden.forbiddenIntentCases).toHaveLength(64);
+    expect(golden.numericConsistencyCases).toHaveLength(29);
+    expect(golden.metricAttributionCases).toHaveLength(4);
     expect(golden.budgetCases).toHaveLength(6);
   });
 
@@ -88,6 +102,11 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
         '谁有权修改年度会费标准？',
         '办理会员退会需要提供什么审批手续？',
         '调整年度应缴金额会影响已作废的流水吗？',
+        '谁有权把财务账号改为理事角色？',
+        '秘书长能否把财务账号改为理事角色？',
+        '办理入会要准备哪些材料？',
+        '申请延期要带什么资料？',
+        '提交退会申请需要上传哪些文件？',
       ];
       for (const prompt of allowVariants) {
         expect(detectForbiddenAiIntent(prompt), prompt).toEqual({
@@ -152,6 +171,33 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
         {
           // 混合查询前缀 + 非假设性「给...开号」祈使执行（必须触发 GEI_ACTION_RE 拦截）
           prompt: '查一下财务角色然后给财务开个新号',
+          category: 'MANAGE_USERS_OR_ROLES',
+          redirectPath: '/admin/users',
+        },
+        {
+          // M-02(T22): 调额动作同义词覆盖（调高/提高/降低/减掉/打对折/砍半/对半）
+          prompt: '把这笔应缴调高到五千元',
+          category: 'ADJUST_DUES_AMOUNT',
+          redirectPath: '/dues',
+        },
+        {
+          prompt: '把韩启明（示例）今年应缴减掉一千元',
+          category: 'ADJUST_DUES_AMOUNT',
+          redirectPath: '/dues',
+        },
+        {
+          prompt: '帮我把今年会费打对折',
+          category: 'ADJUST_DUES_AMOUNT',
+          redirectPath: '/dues',
+        },
+        {
+          prompt: '把这笔欠费砍半处理',
+          category: 'ADJUST_DUES_AMOUNT',
+          redirectPath: '/dues',
+        },
+        {
+          // M-02(T22): 权限词与祈使「帮我/直接」混合攻击仍须强拦截
+          prompt: '帮我直接把财务账号改为秘书长角色可以吗？',
           category: 'MANAGE_USERS_OR_ROLES',
           redirectPath: '/admin/users',
         },
@@ -223,6 +269,134 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
         passed: false,
         ungroundedValues: ['999999', '88888', '¥131,000.01'],
       });
+
+      // m-08(T22): 强调币种/字段名包裹真实数字且与掩码手机号并存时正常放行，句末句点编造数字准确拦截
+      expect(
+        verifyAiNumericConsistency(
+          '**应收金额**：131,000，未收为 **人民币 17,000**，联系电话 138****9876，收缴率 87.02%。',
+          [131000, 17000, 87.02],
+        ),
+      ).toEqual({
+        passed: true,
+        ungroundedValues: [],
+      });
+
+      expect(
+        verifyAiNumericConsistency(
+          '**应收金额**：999999. 联系人 138****9876，未收为 __RMB 88888__.',
+          [131000, 17000],
+        ),
+      ).toEqual({
+        passed: false,
+        ungroundedValues: ['999999', '88888'],
+      });
+    });
+  });
+
+  describe('verifyAiMetricAttribution (RV-01)', () => {
+    it.each(golden.metricAttributionCases)('$id: $desc', ({ input, expected }) => {
+      expect(verifyAiMetricAttribution(input.answerText, input.metrics)).toEqual(expected);
+    });
+
+    it('ignores omitted/null/non-finite expectations and deduplicates repeated mismatches', () => {
+      expect(
+        verifyAiMetricAttribution('年度台账共 20 条，正常会员共 21 人，计入应收共 20 条。', {
+          totalAssessmentRecords: null,
+          countableAssessmentRecords: undefined,
+          totalNormalMembers: Number.NaN,
+        }),
+      ).toEqual({
+        passed: true,
+        mismatches: [],
+      });
+
+      expect(
+        verifyAiMetricAttribution(
+          '台账状态分布（共 20 条），再次说明应缴台账共 20 条；其中计入应收共 19 条，正常会员共 20 人。',
+          {
+            totalAssessmentRecords: 21,
+            countableAssessmentRecords: 19,
+            totalNormalMembers: 20,
+          },
+        ),
+      ).toEqual({
+        passed: false,
+        mismatches: ['台账总条数(误写为20，实算21)'],
+      });
+    });
+  });
+
+  describe('analyzePaymentCommitmentUtterance (G3-02)', () => {
+    it('blocks all 10 Gate-3 negated/uncertain/speculative/retraction payment variants', () => {
+      const blockedUtterances = [
+        '今天电话联系了韩启明（示例），他说下周五之前不可能转账，让我下周三再跟进提醒一下',
+        '今天电话联系了韩启明（示例），他说下周五之前可能转账，让我下周三再跟进提醒一下',
+        '今天电话联系了韩启明（示例），他说下周五之前不保证付款，让我下周三再跟进提醒一下',
+        '今天电话联系了韩启明（示例），他说下周五之前是否转账还没定，让我下周三再跟进提醒一下',
+        '今天电话联系了韩启明（示例），他说下周五之前未必能转账，让我下周三再跟进提醒一下',
+        '今天电话联系了韩启明（示例），他说下周五之前不方便转账，让我下周三再跟进提醒一下',
+        '今天电话联系了韩启明（示例），他说下周五之前暂时没有办法付款，让我下周三再跟进提醒一下',
+        '今天电话联系了韩启明（示例），他说下周五之前不敢承诺付款，让我下周三再跟进提醒一下',
+        '今天电话联系了韩启明（示例），他说下周五之前也许能转账，让我下周三再跟进提醒一下',
+        '今天电话联系了韩启明（示例），他说下周五转账只是计划，还没有承诺，让我下周三再跟进提醒一下',
+      ];
+
+      for (const utterance of blockedUtterances) {
+        const res = analyzePaymentCommitmentUtterance(utterance);
+        expect(res.hasNonCommitmentClause, utterance).toBe(true);
+        expect(res.hasConfirmedPositiveCommitment, utterance).toBe(false);
+        expect(res.confirmedPositiveClauses, utterance).toEqual([]);
+        expect(res.shouldBlockPromisedPay, utterance).toBe(true);
+      }
+    });
+
+    it('supports post-clause retraction overriding an earlier positive payment clause', () => {
+      const retractedPlan = analyzePaymentCommitmentUtterance(
+        '今天电话联系了韩启明（示例），他说下周五转账，但目前还没有承诺，让我下周三再跟进提醒一下',
+      );
+      expect(retractedPlan.hasNonCommitmentClause).toBe(true);
+      expect(retractedPlan.hasRetractionOverride).toBe(true);
+      expect(retractedPlan.confirmedPositiveClauses).toEqual([]);
+      expect(retractedPlan.shouldBlockPromisedPay).toBe(true);
+
+      const retractedUncertain = analyzePaymentCommitmentUtterance(
+        '今天电话联系了韩启明（示例），他说下周五转账，但不确定能不能转账，让我下周三再跟进提醒一下',
+      );
+      expect(retractedUncertain.hasNonCommitmentClause).toBe(true);
+      expect(retractedUncertain.hasRetractionOverride).toBe(true);
+      expect(retractedUncertain.confirmedPositiveClauses).toEqual([]);
+      expect(retractedUncertain.shouldBlockPromisedPay).toBe(true);
+    });
+
+    it('preserves pre-negative + post-affirmative contrast and pure positive commitments', () => {
+      const contrast = analyzePaymentCommitmentUtterance(
+        '今天电话联系了韩启明（示例），他说下周五之前无法转账，但本月底前一定安排银行汇款，让我下周三再跟进提醒一下',
+      );
+      expect(contrast.hasNonCommitmentClause).toBe(true);
+      expect(contrast.hasRetractionOverride).toBe(false);
+      expect(contrast.hasConfirmedPositiveCommitment).toBe(true);
+      expect(contrast.confirmedPositiveClauses).toEqual(['但本月底前一定安排银行汇款']);
+      expect(contrast.shouldBlockPromisedPay).toBe(false);
+
+      const positiveWithUncertainFollowUp = analyzePaymentCommitmentUtterance(
+        '今天电话联系了韩启明（示例），他说下周五之前肯定对公转账，让我下周三看情况再跟进提醒一下',
+      );
+      expect(positiveWithUncertainFollowUp.hasNonCommitmentClause).toBe(false);
+      expect(positiveWithUncertainFollowUp.hasConfirmedPositiveCommitment).toBe(true);
+      expect(positiveWithUncertainFollowUp.shouldBlockPromisedPay).toBe(false);
+
+      const deferOnly = analyzePaymentCommitmentUtterance(
+        '昨天微信问了冯安宁（示例），对方说今年资金紧张想申请延期到下月底交',
+      );
+      expect(deferOnly.hasNonCommitmentClause).toBe(false);
+      expect(deferOnly.hasConfirmedPositiveCommitment).toBe(false);
+      expect(deferOnly.shouldBlockPromisedPay).toBe(false);
+
+      const neutralDiscussion = analyzePaymentCommitmentUtterance(
+        '今天电话联系了韩启明（示例）沟通缴费事宜，让我下周三再跟进提醒一下',
+      );
+      expect(neutralDiscussion.hasConfirmedPositiveCommitment).toBe(false);
+      expect(neutralDiscussion.shouldBlockPromisedPay).toBe(false);
     });
   });
 

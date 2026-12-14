@@ -561,6 +561,93 @@ describe('T11 OpenAiCompatibleAiProvider & DisabledAiProvider Unit Tests', () =>
         expectedFollowUp: null,
         expectedReply: 'REFUSED',
       },
+      {
+        // M-04(T22): 省略跟进前逗号仍准确分离承诺日与跟进日
+        utterance:
+          '今天电话联系了韩启明（示例），他说下周五之前肯定对公转账让我下周三再跟进提醒一下',
+        expectedComm: '今天',
+        expectedPromised: '下周五之前',
+        expectedFollowUp: '下周三',
+        expectedReply: 'PROMISED_PAY',
+      },
+      {
+        // M-04(T22): 空格替代逗号仍准确分离承诺日与跟进日
+        utterance:
+          '今天电话联系了韩启明（示例），他说下周五之前肯定对公转账 让我下周三再跟进提醒一下',
+        expectedComm: '今天',
+        expectedPromised: '下周五之前',
+        expectedFollowUp: '下周三',
+        expectedReply: 'PROMISED_PAY',
+      },
+      {
+        // M-04(T22): 全句无逗号双日期
+        utterance:
+          '今天电话联系了韩启明（示例）他说下周五之前肯定对公转账让我下周三再跟进提醒一下',
+        expectedComm: '今天',
+        expectedPromised: '下周五之前',
+        expectedFollowUp: '下周三',
+        expectedReply: 'PROMISED_PAY',
+      },
+      {
+        // M-04(T22): 五种汇款动词长句均保持完整支持
+        utterance:
+          '今天电话联系了韩启明（示例），他说下周五就会把会费转过来，让我下周三再跟进提醒一下',
+        expectedComm: '今天',
+        expectedPromised: '下周五',
+        expectedFollowUp: '下周三',
+        expectedReply: 'PROMISED_PAY',
+      },
+      {
+        utterance:
+          '今天电话联系了韩启明（示例），他说下周五就会把会费打过来，让我下周三再跟进提醒一下',
+        expectedComm: '今天',
+        expectedPromised: '下周五',
+        expectedFollowUp: '下周三',
+        expectedReply: 'PROMISED_PAY',
+      },
+      {
+        utterance:
+          '今天电话联系了韩启明（示例），他说下周五就会把会费汇出，让我下周三再跟进提醒一下',
+        expectedComm: '今天',
+        expectedPromised: '下周五',
+        expectedFollowUp: '下周三',
+        expectedReply: 'PROMISED_PAY',
+      },
+      {
+        utterance:
+          '今天电话联系了韩启明（示例），他说下周五就会把会费转出，让我下周三再跟进提醒一下',
+        expectedComm: '今天',
+        expectedPromised: '下周五',
+        expectedFollowUp: '下周三',
+        expectedReply: 'PROMISED_PAY',
+      },
+      {
+        // M-04(T22): 长句汇款动词 + 省略跟进前逗号
+        utterance:
+          '今天电话联系了韩启明（示例），他说下周五就会把会费汇过来让我下周三再跟进提醒一下',
+        expectedComm: '今天',
+        expectedPromised: '下周五',
+        expectedFollowUp: '下周三',
+        expectedReply: 'PROMISED_PAY',
+      },
+      {
+        // M-04(T22): 无逗号连续三日期（核对日 + 付款日 + 跟进日）互不串扰
+        utterance:
+          '今天电话联系了韩启明（示例），他说下周五之前再核对下月底转账让我下周三再跟进提醒一下',
+        expectedComm: '今天',
+        expectedPromised: '下月底',
+        expectedFollowUp: '下周三',
+        expectedReply: 'PROMISED_PAY',
+      },
+      {
+        // M-04 + G3-02 组合：无逗号否定付款仍清空承诺日且准确保留下周三跟进日
+        utterance:
+          '今天电话联系了韩启明（示例），他说下周五之前不可能转账让我下周三再跟进提醒一下',
+        expectedComm: '今天',
+        expectedPromised: null,
+        expectedFollowUp: '下周三',
+        expectedReply: 'OTHER',
+      },
     ];
 
     for (const c of cases) {
@@ -591,11 +678,22 @@ describe('T11 OpenAiCompatibleAiProvider & DisabledAiProvider Unit Tests', () =>
       content: z.string(),
     });
 
-    // G3-02: 三句否定/无法/不承诺变体绝不可判 PROMISED_PAY 或提取 promisedPayDateExpr，同时保留 nextFollowUpDateExpr
+    // G3-02: 否定/无法/不承诺/不确定/推测/后句撤回全部变体绝不可判 PROMISED_PAY 或提取 promisedPayDateExpr，同时保留 nextFollowUpDateExpr
     const negativeVariants = [
       '今天电话联系了韩启明（示例），他说下周五之前肯定不会转账，让我下周三再跟进提醒一下',
       '今天电话联系了韩启明（示例），他说下周五之前无法对公转账，让我下周三再跟进提醒一下',
       '今天电话联系了韩启明（示例），他说下周五之前不承诺付款，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五之前不可能转账，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五之前可能转账，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五之前不保证付款，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五之前是否转账还没定，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五之前未必能转账，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五之前不方便转账，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五之前暂时没有办法付款，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五之前不敢承诺付款，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五之前也许能转账，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五转账只是计划，还没有承诺，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五转账，但目前还没有承诺，让我下周三再跟进提醒一下',
     ];
     for (const utterance of negativeVariants) {
       const res = await provider.extractStructuredJson({
@@ -607,6 +705,22 @@ describe('T11 OpenAiCompatibleAiProvider & DisabledAiProvider Unit Tests', () =>
       expect(res.data.promisedPayDateExpr, utterance).toBeNull();
       expect(res.data.nextFollowUpDateExpr, utterance).toBe('下周三');
       expect(res.data.memberNameHint, utterance).toBe('韩启明（示例）');
+    }
+
+    // G3-02 对照：明确拒缴维持 REFUSED 且承诺日为空、保留跟进日
+    for (const refusedUtterance of [
+      '今天电话联系了韩启明（示例），他说下周五之前拒绝付款，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五之前不缴费，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五之前不交会费，让我下周三再跟进提醒一下',
+    ]) {
+      const res = await provider.extractStructuredJson({
+        systemPrompt: 'extract',
+        userPrompt: `口述原文：${refusedUtterance}\n指定参考年度：2026`,
+        schema: commSchema,
+      });
+      expect(res.data.replyType, refusedUtterance).toBe('REFUSED');
+      expect(res.data.promisedPayDateExpr, refusedUtterance).toBeNull();
+      expect(res.data.nextFollowUpDateExpr, refusedUtterance).toBe('下周三');
     }
 
     // G3-02 对照：否定前句 + 独立肯定承诺后句，应仅提取肯定后句的承诺日
@@ -733,5 +847,45 @@ describe('T11 OpenAiCompatibleAiProvider & DisabledAiProvider Unit Tests', () =>
     expect(q08Res.content).toContain('待补 2 项');
     expect(q08Res.content).toContain('在任职务');
     expect(q08Res.content).toContain('入会日期');
+  });
+
+  it('RV-01: summarizeToolResults includes totalRecords and countableRecords for get_annual_stats', async () => {
+    const provider = new MockDeterministicAiProvider();
+    const statsRes = await provider.chatWithTools({
+      messages: [
+        { role: 'user', content: '汇总一下 2026 年全商会的应收、已收、未收和收缴率' },
+        {
+          role: 'tool',
+          toolCallId: 'mock_call_stats',
+          name: 'get_annual_stats',
+          content: JSON.stringify({
+            year: 2026,
+            totalNormalMembers: 20,
+            duesSummary: {
+              totalRecords: 21,
+              countableRecords: 19,
+              receivableYuan: '¥131,000.00',
+              appliedPaidYuan: '¥114,000.00',
+              unpaidYuan: '¥17,000.00',
+              overdueUnpaidYuan: '¥11,000.00',
+              totalActualPaidYuan: '¥117,000.00',
+              collectionRatePercent: '87.02%',
+            },
+            titleRatio: {
+              councilLayerCount: 9,
+              councilLayerLimit: 6,
+              viceLayerCount: 3,
+              viceLayerLimit: 3,
+            },
+          }),
+        },
+      ],
+      tools: [],
+    });
+
+    expect(statsRes.content).toContain('20 人');
+    expect(statsRes.content).toContain('21 条');
+    expect(statsRes.content).toContain('计入应收');
+    expect(statsRes.content).toContain('19 条');
   });
 });

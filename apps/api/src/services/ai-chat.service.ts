@@ -20,7 +20,9 @@ import {
   detectForbiddenAiIntent,
   getShanghaiTodayDate,
   maskPhonesInText,
+  verifyAiMetricAttribution,
   verifyAiNumericConsistency,
+  type AiMetricAttributionExpectations,
 } from '@chamber/domain';
 import type { Pool, PoolClient } from 'pg';
 import {
@@ -189,6 +191,43 @@ export function sanitizeAiAnswerText(rawText: string): string {
   return cleaned || '已获取系统实算数据，请直接查看下方事实卡片与原始记录链接。';
 }
 
+function mergeMetricExpectations(
+  list: readonly AiMetricAttributionExpectations[],
+): AiMetricAttributionExpectations | null {
+  if (list.length === 0) {
+    return null;
+  }
+  const pickUnambiguous = (
+    key: keyof AiMetricAttributionExpectations,
+  ): number | undefined => {
+    const vals = new Set<number>();
+    for (const item of list) {
+      const v = item[key];
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        vals.add(v);
+      }
+    }
+    if (vals.size === 1) {
+      return [...vals][0];
+    }
+    return undefined;
+  };
+
+  const merged: AiMetricAttributionExpectations = {
+    totalAssessmentRecords: pickUnambiguous('totalAssessmentRecords'),
+    countableAssessmentRecords: pickUnambiguous('countableAssessmentRecords'),
+    totalNormalMembers: pickUnambiguous('totalNormalMembers'),
+  };
+  if (
+    merged.totalAssessmentRecords === undefined &&
+    merged.countableAssessmentRecords === undefined &&
+    merged.totalNormalMembers === undefined
+  ) {
+    return null;
+  }
+  return merged;
+}
+
 export function buildSystemPrompt(today: string): string {
   return [
     `你是“天津市宁夏商会会员管理与服务系统”的内部只读 AI 助手。当前北京时间日期为 ${today}。`,
@@ -199,7 +238,7 @@ export function buildSystemPrompt(today: string): string {
     '4. 严禁编造、猜测或自行推算工具返回数据中不存在的任何金额、人数、条数或百分比，切勿自行把多条记录口算加总成工具未返回的数字；',
     '5. 保持回答客观清晰，方便理事长与秘书长快速核对并跳转原始记录；',
     '6. 严禁在回答正文中输出任何 UUID、数据库内部编号或 /members/...、/dues/assessments/... 等内部链接路径（系统会自动在回答下方渲染可点击的原始记录引用链接）；',
-    '7. 业务口径表述须严谨准确：说明单位数量时须明确区分「主单位」与「关联单位」数量；说明年度会费「总实收」构成时须完整表述为「冲抵实收 + 超额 + 待核实已收」；说明职务 1/3 比例时须写清理事层上限以正常会员总数为分母、副会长层上限以理事层人数为分母。',
+    '7. 业务口径表述须严谨准确：说明单位数量时须明确区分「主单位」与「关联单位」数量；说明年度会费「总实收」构成时须完整表述为「冲抵实收 + 超额 + 待核实已收」；说明职务 1/3 比例时须写清理事层上限以正常会员总数为分母、副会长层上限以理事层人数为分母；说明年度台账状态分布与台账总条数时必须使用 duesSummary.totalRecords，不得与正常会员总数 totalNormalMembers 混用。',
   ].join('\n');
 }
 
@@ -513,6 +552,7 @@ export class AiChatService {
     const factCards: AiFactCardDto[] = [];
     const rawCitations: AiCitationDto[] = [];
     const groundedNumbers: number[] = [];
+    const metricExpectationsList: AiMetricAttributionExpectations[] = [];
     // T19: 记录同轮 query_dues_assessments 按相同筛选维度下互斥 status 的真实 total，用于精确锚定多状态并集条数而不放松编造数字拦截
     const distinctStatusDuesTotals = new Map<string, Map<string, number>>();
 
@@ -555,6 +595,9 @@ export class AiChatService {
           factCards.push(...execOutput.factCards);
           rawCitations.push(...execOutput.citations);
           groundedNumbers.push(...execOutput.groundedNumbers);
+          if (execOutput.metricExpectations) {
+            metricExpectationsList.push(execOutput.metricExpectations);
+          }
 
           if (tc.name === 'query_dues_assessments') {
             const status = execOutput.argsSummary.status;
@@ -621,11 +664,25 @@ export class AiChatService {
     const citations = dedupeCitations(rawCitations);
     const sanitizedAnswerText = sanitizeAiAnswerText(rawAnswerText);
 
-    // 5. 护栏 3：数字无幻觉一致性校核（Spec 05 §三 F8）
-    const numericCheck = verifyAiNumericConsistency(sanitizedAnswerText, groundedNumbers);
+    // 5. 护栏 3：数字无幻觉一致性与关键指标归属校核（Spec 05 §三 F8 & RV-01）
+    const rawNumericCheck = verifyAiNumericConsistency(sanitizedAnswerText, groundedNumbers);
+    const mergedExpectations = mergeMetricExpectations(metricExpectationsList);
+    const attributionCheck = mergedExpectations
+      ? verifyAiMetricAttribution(sanitizedAnswerText, mergedExpectations)
+      : { passed: true, mismatches: [] };
+    const mergedUngroundedValues = [...rawNumericCheck.ungroundedValues];
+    for (const mismatch of attributionCheck.mismatches) {
+      if (!mergedUngroundedValues.includes(mismatch)) {
+        mergedUngroundedValues.push(mismatch);
+      }
+    }
+    const numericCheck: AiNumericCheckDto = {
+      passed: rawNumericCheck.passed && attributionCheck.passed,
+      ungroundedValues: mergedUngroundedValues,
+    };
     const finalAnswerText = numericCheck.passed
       ? sanitizedAnswerText
-      : `${sanitizedAnswerText}\n\n⚠️【数字核对提示】系统检测到回复文本存在未在实算结果中锚定的数字（${numericCheck.ungroundedValues.join('、')}），请以系统实算事实卡片及原始业务记录为准。`;
+      : `${sanitizedAnswerText}\n\n⚠️【数字核对提示】系统检测到回复文本存在未在实算结果中锚定的数字或指标归属异常（${numericCheck.ungroundedValues.join('、')}），请以系统实算事实卡片及原始业务记录为准。`;
 
     // 6. 持久化对话、用量与审计日志
     const client = await this.pool.connect();

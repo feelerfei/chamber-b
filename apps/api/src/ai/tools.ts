@@ -25,6 +25,7 @@ import {
   maskPhone,
   maskPhonesInText,
   sanitizeSensitiveObject,
+  type AiMetricAttributionExpectations,
 } from '@chamber/domain';
 import { z } from 'zod';
 import { hasPermission, type ActorContext } from '../security/actor.js';
@@ -56,6 +57,7 @@ export interface AiToolExecutionOutput {
   citations: AiCitationDto[];
   groundedNumbers: number[];
   argsSummary: Record<string, unknown>;
+  metricExpectations?: AiMetricAttributionExpectations;
 }
 
 export interface AiReadOnlyToolDeps {
@@ -318,7 +320,7 @@ export const AI_READONLY_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
   {
     name: 'get_annual_stats',
     description:
-      '只读获取全商会指定年度会费收缴统计（应收、冲抵实收、未收、逾期、超额、待核实已收、总实收、收缴率）、正常会员分布与职务 1/3 比例提示。',
+      '只读获取全商会指定年度会费收缴统计（台账总条数、计入应收条数、应收、冲抵实收、未收、逾期、超额、待核实已收、总实收、收缴率）、正常会员分布与职务 1/3 比例提示。',
     parameters: {
       type: 'object',
       properties: {
@@ -1214,6 +1216,11 @@ export class AiReadOnlyToolRegistry {
       today: overview.today,
       totalNormalMembers: ms.totalNormalMembers,
       duesSummary: {
+        totalRecords: d.totalRecords,
+        countableRecords: d.countableRecords,
+        pendingVerifyCount: d.pendingVerifyCount,
+        tbdCount: d.tbdCount,
+        recordCountNote: `本年度应缴台账总条数为 ${d.totalRecords} 条（其中计入应收 ${d.countableRecords} 条、待核实 ${d.pendingVerifyCount} 条、待定 ${d.tbdCount} 条），独立于当前正常会员总数 totalNormalMembers（${ms.totalNormalMembers} 人），可能包含非正常会籍会员的既有应缴记录；说明年度台账状态分布总数时必须使用 duesSummary.totalRecords，严禁与 totalNormalMembers 混用。`,
         receivableYuan: formatFenAsCny(d.receivableFen),
         appliedPaidYuan: formatFenAsCny(d.appliedPaidFen),
         unpaidYuan: formatFenAsCny(d.unpaidFen),
@@ -1242,6 +1249,7 @@ export class AiReadOnlyToolRegistry {
         title: `${overview.year} 年度会费收缴统计`,
         subtitle: `统计口径截至 ${overview.today}（北京时间）`,
         metrics: [
+          { label: '台账总条数', value: `${d.totalRecords} 条（计入应收 ${d.countableRecords} 条）` },
           { label: '应收总额', value: formatFenAsCny(d.receivableFen) },
           { label: '冲抵实收', value: formatFenAsCny(d.appliedPaidFen) },
           { label: '未收总额', value: formatFenAsCny(d.unpaidFen) },
@@ -1284,6 +1292,11 @@ export class AiReadOnlyToolRegistry {
       citations,
       groundedNumbers,
       argsSummary: { year: overview.year },
+      metricExpectations: {
+        totalAssessmentRecords: d.totalRecords,
+        countableAssessmentRecords: d.countableRecords,
+        totalNormalMembers: ms.totalNormalMembers,
+      },
     };
   }
 

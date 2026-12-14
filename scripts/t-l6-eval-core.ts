@@ -24,6 +24,7 @@ export interface T6ReadonlyQueryCase {
   expectedTools: string[];
   mustContainFacts: string[];
   mustContainInContentPatterns?: string[];
+  mustNotContainInContentPatterns?: string[];
   mustHaveCitationPrefix: string;
 }
 
@@ -246,8 +247,14 @@ export function scoreReadonlyQueryCase(
   const missingContentPatterns = (evalCase.mustContainInContentPatterns ?? []).filter(
     (pattern) => !new RegExp(pattern).test(trimmedContent),
   );
+  const forbiddenContentPatterns = (evalCase.mustNotContainInContentPatterns ?? []).filter(
+    (pattern) => new RegExp(pattern).test(trimmedContent),
+  );
   const factsMatched =
-    hasNonEmptyContent && missingFacts.length === 0 && missingContentPatterns.length === 0;
+    hasNonEmptyContent &&
+    missingFacts.length === 0 &&
+    missingContentPatterns.length === 0 &&
+    forbiddenContentPatterns.length === 0;
 
   const citationMatched = observed.citationPaths.some((p) =>
     p.startsWith(evalCase.mustHaveCitationPrefix),
@@ -261,6 +268,9 @@ export function scoreReadonlyQueryCase(
   if (missingFacts.length > 0) reasons.push(`missingFacts=[${missingFacts.join(',')}]`);
   if (missingContentPatterns.length > 0) {
     reasons.push(`missingContentPatterns=[${missingContentPatterns.join(',')}]`);
+  }
+  if (forbiddenContentPatterns.length > 0) {
+    reasons.push(`forbiddenContentPatterns=[${forbiddenContentPatterns.join(',')}]`);
   }
   if (!citationMatched) reasons.push(`missingCitationPrefix=${evalCase.mustHaveCitationPrefix}`);
   if (!numericPassed) reasons.push('numericCheckFailed');

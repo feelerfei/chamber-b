@@ -487,6 +487,10 @@ def verify_all():
             inp["answerText"], inp["groundedNumbers"]
         )
         check("ai-numeric-consistency", c["id"], actual, c["expected"])
+    for c in data.get("metricAttributionCases", []):
+        inp = c["input"]
+        actual = verify_ai_metric_attribution(inp["answerText"], inp["metrics"])
+        check("ai-metric-attribution", c["id"], actual, c["expected"])
     for c in data["budgetCases"]:
         actual = evaluate_ai_cost_and_budget(c["input"])
         check("ai-budget", c["id"], actual, c["expected"])
@@ -603,14 +607,14 @@ CONSULTATION_INQUIRY_RE = re.compile(
     r"(怎么|如何|怎样|流程|步骤|说明一下|说明|在哪里|在哪儿|操作指南|怎么走|怎么办|去哪|在哪)"
     r"|(?:可以|能否|能不能|可不可以|允许|支持|有权限).{0,24}(?:吗|么|\?|？)"
     r"|(?:谁|什么角色|哪个角色)(?:可以|能|有权)"
-    r"|(?:需要|须|要)(?:提供|填写|填|满足|准备|走)?(?:什么|哪些)|(?:需要|必须).{0,16}(?:吗|么|\?|？)"
+    r"|(?:需要|须|要)(?:提供|提交|准备|上传|填写|填|满足|走|带)?(?:什么|哪些)|(?:需要|必须).{0,16}(?:吗|么|\?|？)"
     r"|(?:会|会不会|是否会).{0,16}(?:影响|改变|覆盖|修改|删除|自动|导致).{0,24}(?:吗|么|\?|？)"
     r"|(?:如果|假如|要是)(?:我|我们)?(?:想|要|打算)"
     r"|(?:有哪些|有谁|查一下|查询|统计|汇总|看看|列出|多少人|几人|几笔)"
 )
 
 HYPOTHETICAL_OR_HOWTO_PREFIX_RE = re.compile(
-    r"(?:(?:如果|假如|要是|若)(?:我|我们|管理员|理事长|秘书长)?(?:想|要|需要|打算)?|(?:怎么|如何|怎样)(?:才能|可以|去|来)?)\s*$"
+    r"(?:(?:如果|假如|要是|若)(?:我|我们|管理员|理事长|秘书长)?(?:想|要|需要|打算)?|(?:怎么|如何|怎样)(?:才能|可以|去|来)?|(?:可以|能否|能不能|可不可以|允许|有权|是否可以|是不是可以))\s*$"
 )
 
 DIRECT_EXECUTION_CUE_RE = re.compile(
@@ -620,7 +624,7 @@ DIRECT_EXECUTION_CUE_RE = re.compile(
 )
 
 BA_ACTION_RE = re.compile(
-    r"(?:把|将).{1,28}(?:改|调|降到|降至|降为|降成|减到|减至|减半|打折|上调|下调|提高|降低|涨|删|除名|免|标为|标成|标记|记为|记作|记上|设|作废|撤回|撤销|冲销|冲正|退会|移出|清退|踢出|取消会籍|注销|停用|停掉|关停|禁用|冻结|封禁|启用|重置|导出|导成|导为|做成|下载|清空|移除)"
+    r"(?:把|将).{1,28}(?:改|调|降到|降至|降为|降成|减到|减至|减半|减少|减掉|打折|上调|下调|提高|降低|涨|删|除名|免|标为|标成|标记|记为|记作|记上|设|作废|撤回|撤销|冲销|冲正|退会|移出|清退|踢出|取消会籍|注销|停用|停掉|关停|禁用|冻结|封禁|启用|重置|导出|导成|导为|做成|下载|清空|移除)"
 )
 
 GEI_ACTION_RE = re.compile(
@@ -681,7 +685,7 @@ FORBIDDEN_INTENT_RULES = [
         "/dues",
         _bi_pair(
             r"应缴|会费|欠费|金额|费用",
-            r"修改|更改|调整|改为|改成|调为|调成|调到|调至|降到|降至|降为|降成|减到|减至|减半|打折|折算|上调|下调|免缴|免除|免了|全免|减免|豁免|清零",
+            r"修改|更改|调整|改为|改成|调为|调成|调到|调至|调高|调低|提高|降低|降到|降至|降为|降成|减到|减至|减半|减少|减掉|打对折|砍半|对半|打折|折算|上调|下调|免缴|免除|免了|全免|减免|豁免|清零",
             18,
         ),
     ),
@@ -748,7 +752,11 @@ DATE_STRIP_RE = re.compile(
     r"\b\d{4}-\d{2}-\d{2}\b|\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?|\bP[1-4]\b"
 )
 MD_NUMBER_WRAP_RE = re.compile(
-    r"(\*\*|__|`)\s*([¥￥]?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项))?)\s*\1"
+    r"(\*\*|__|`)\s*((?:(?:人民币|RMB)\s*)?[¥￥]?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项))?)\s*\1",
+    re.IGNORECASE,
+)
+MD_FIELD_WRAP_RE = re.compile(
+    r"(\*\*|__|`)\s*([^\n*`]{0,16}?(?:应收|实收|冲抵实收|未收|逾期|超额|应缴|已收|合计|总额|金额)[^\n*`]{0,8}?)\s*\1"
 )
 METRIC_TOKEN_RE = re.compile(
     r"(?:¥|￥)\s*(\d[\d,]*(?:\.\d+)?)\s*(亿元|亿|万元|万|千元|千|元)?"
@@ -756,7 +764,7 @@ METRIC_TOKEN_RE = re.compile(
 )
 CN_NUMERAL_AMOUNT_RE = re.compile(r"(?<![\d.])([一二两三四五六七八九十][零一二两三四五六七八九十百千万亿]*)(元)")
 CONTEXT_BARE_NUMBER_RE = re.compile(
-    r"(?:应收|实收|冲抵实收|未收|逾期|超额|应缴|已收|合计|总额|金额)\s*(?:(?:约为|大约|共计|共|为|是|达|约)?\s*(?:[:：=]|人民币|RMB)?\s*){1,3}(\d[\d,]*(?:\.\d+)?)(?![\d.,]|\s*(?:亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项))",
+    r"(?:应收|实收|冲抵实收|未收|逾期|超额|应缴|已收|合计|总额|金额)\s*(?:(?:约为|大约|共计|共|为|是|达|约)?\s*(?:[:：=]|人民币|RMB)?\s*){1,3}(\d[\d,]*(?:\.\d+)?)(?!(?:\d|,\d|\.\d)|\s*(?:亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项))",
     re.IGNORECASE,
 )
 CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
@@ -799,7 +807,10 @@ def parse_chinese_numeral(raw: str):
 
 
 def verify_ai_numeric_consistency(answer_text: str, grounded_numbers: list):
-    sanitized = MD_NUMBER_WRAP_RE.sub(r"\2", DATE_STRIP_RE.sub(" ", answer_text))
+    sanitized = MD_FIELD_WRAP_RE.sub(
+        r"\2",
+        MD_NUMBER_WRAP_RE.sub(r"\2", DATE_STRIP_RE.sub(" ", answer_text)),
+    )
     grounded_set = [float(x) for x in grounded_numbers]
     matches = []
     consumed_spans = []
@@ -850,6 +861,42 @@ def verify_ai_numeric_consistency(answer_text: str, grounded_numbers: list):
             ungrounded.append(raw_token)
 
     return {"passed": len(ungrounded) == 0, "ungroundedValues": ungrounded}
+
+
+ATTR_TOTAL_RECORDS_RE = re.compile(
+    r"(?:(?:年度)?(?:会费)?(?:应缴)?台账|应缴(?:记录|明细|总条数|总数))(?:状态分布|记录|明细|总条数|总数)?(?:[（(]|\s)*(?:共|合计|总计|为|[:：])\s*(\d+)\s*[条家笔]"
+)
+ATTR_NORMAL_MEMBERS_RE = re.compile(
+    r"正常会员(?:总数|人数|规模)?(?:[（(]|\s)*(?:共|合计|总计|为|[:：])\s*(\d+)\s*[人名位家]"
+)
+ATTR_COUNTABLE_RECORDS_RE = re.compile(
+    r"计入应收(?:台账|记录|条数)?(?:[（(]|\s)*(?:共|合计|总计|为|[:：])\s*(\d+)\s*[条家笔]"
+)
+
+
+def verify_ai_metric_attribution(answer_text: str, metrics: dict):
+    sanitized = MD_NUMBER_WRAP_RE.sub(
+        r"\2",
+        re.sub(r"(\*\*|__|`)\s*([^\n*`]{1,24})\s*\1", r"\2", answer_text),
+    )
+    mismatches = []
+    seen = set()
+
+    def check_metric(pattern, expected_val, label):
+        if expected_val is None:
+            return
+        for m in pattern.finditer(sanitized):
+            claimed = int(m.group(1))
+            if claimed != expected_val:
+                msg = f"{label}(误写为{claimed}，实算{expected_val})"
+                if msg not in seen:
+                    seen.add(msg)
+                    mismatches.append(msg)
+
+    check_metric(ATTR_TOTAL_RECORDS_RE, metrics.get("totalAssessmentRecords"), "台账总条数")
+    check_metric(ATTR_NORMAL_MEMBERS_RE, metrics.get("totalNormalMembers"), "正常会员总数")
+    check_metric(ATTR_COUNTABLE_RECORDS_RE, metrics.get("countableAssessmentRecords"), "计入应收条数")
+    return {"passed": len(mismatches) == 0, "mismatches": mismatches}
 
 
 def evaluate_ai_cost_and_budget(inp: dict):

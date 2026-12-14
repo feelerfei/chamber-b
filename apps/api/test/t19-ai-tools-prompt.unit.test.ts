@@ -66,6 +66,9 @@ describe('T19 AI tools & prompts regression unit tests', () => {
     expect(systemPrompt).toMatch(/主单位.*关联单位/);
     expect(systemPrompt).toMatch(/冲抵实收.*超额.*待核实已收/);
     expect(systemPrompt).toMatch(/副会长层.*理事层/);
+    // RV-01: 要求说明年度台账状态分布时使用 duesSummary.totalRecords，不得与 totalNormalMembers 混用
+    expect(systemPrompt).toContain('duesSummary.totalRecords');
+    expect(systemPrompt).toContain('totalNormalMembers');
   });
 
   it('requires buildPhotoSystemPrompt to strictly preserve original text including parentheses suffixes', () => {
@@ -82,6 +85,7 @@ describe('T19 AI tools & prompts regression unit tests', () => {
     expect(commPrompt).toContain('PROMISED_PAY');
     expect(commPrompt).toContain('promisedPayDateExpr');
     expect(commPrompt).toMatch(/否定|无法|不承诺/);
+    expect(commPrompt).toMatch(/不确定.*推测|推测.*计划/);
     expect(commPrompt).toContain('contactPerson');
     expect(commPrompt).toContain('memberNameHint');
   });
@@ -680,5 +684,90 @@ describe('T19 AI tools & prompts regression unit tests', () => {
       { maskPhoneForLlm: true },
     );
     expect('missingFieldBreakdown' in cleanOut.llmPayload).toBe(false);
+  });
+
+  it('RV-01: get_annual_stats exposes totalRecords/countableRecords/pendingVerifyCount/tbdCount/recordCountNote, factCards[0] totalRecords metric, and metricExpectations', async () => {
+    const registry = new AiReadOnlyToolRegistry({
+      membersService: {} as AiReadOnlyToolDeps['membersService'],
+      duesService: {} as AiReadOnlyToolDeps['duesService'],
+      workbenchService: {} as AiReadOnlyToolDeps['workbenchService'],
+      statsService: {
+        getOverview: vi.fn().mockResolvedValue({
+          year: 2026,
+          today: '2026-12-14',
+          duesSummary: {
+            totalRecords: 21,
+            countableRecords: 19,
+            receivableFen: 13_100_000,
+            appliedPaidFen: 11_400_000,
+            unpaidFen: 1_700_000,
+            overdueFen: 1_100_000,
+            overpaidFen: 200_000,
+            pendingVerifyCount: 1,
+            pendingVerifyPaidFen: 100_000,
+            tbdCount: 1,
+            totalPaidFen: 11_700_000,
+            collectionRateBasisPoints: 8702,
+            collectionRateDisplay: '87.02%',
+            statusCounts: {
+              PAID: 7,
+              OVERDUE: 6,
+              DEFERRED: 2,
+              OVERPAID: 1,
+              EXEMPT: 1,
+              PENDING_VERIFY: 1,
+              TBD: 1,
+              UNPAID: 2,
+            },
+            byTitle: [],
+          },
+          memberStructure: {
+            totalNormalMembers: 20,
+            missingUnitTypeCount: 1,
+            missingIndustryCount: 2,
+            byTitle: [],
+            byUnitType: [],
+            byIndustry: [],
+          },
+          titleRatio: {
+            ratioDivisor: 3,
+            totalNormalMembers: 20,
+            viceLayerCount: 3,
+            viceLayerLimit: 3,
+            viceLayerExceeded: false,
+            councilLayerCount: 9,
+            councilLayerLimit: 6,
+            councilLayerExceeded: true,
+          },
+        }),
+      } as unknown as AiReadOnlyToolDeps['statsService'],
+    });
+
+    const out = await registry.execute(
+      'get_annual_stats',
+      JSON.stringify({ year: 2026 }),
+      { ...CHAIR_ACTOR, permissions: ['stats:read', 'ai:use'] },
+      { maskPhoneForLlm: true },
+    );
+
+    const duesSummary = out.llmPayload.duesSummary as Record<string, unknown>;
+    expect(duesSummary.totalRecords).toBe(21);
+    expect(duesSummary.countableRecords).toBe(19);
+    expect(duesSummary.pendingVerifyCount).toBe(1);
+    expect(duesSummary.tbdCount).toBe(1);
+    expect(typeof duesSummary.recordCountNote).toBe('string');
+    expect(String(duesSummary.recordCountNote)).toContain('21');
+    expect(String(duesSummary.recordCountNote)).toContain('totalNormalMembers');
+
+    expect(out.factCards[0]?.metrics).toContainEqual({
+      label: '台账总条数',
+      value: '21 条（计入应收 19 条）',
+    });
+
+    expect(out.metricExpectations).toEqual({
+      totalAssessmentRecords: 21,
+      countableAssessmentRecords: 19,
+      totalNormalMembers: 20,
+    });
   });
 });

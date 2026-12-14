@@ -207,9 +207,28 @@ describe('T14 T-L6 Real Model Eval Runner Core (Anti-Cheating Gate & Scoring)', 
         expect(swappedCountFail.passed).toBe(false);
         expect(swappedCountFail.factsMatched).toBe(false);
 
+        // TA-03(T22) 四轮复验新增全部 4 条反例（顿号/括号错配、完整中文数词、否定句）均必判 FAIL
+        for (const badQ02Content of [
+          '杨承远（示例）关联冷链仓储和国际货运，2026 年已收 ¥30,000.00，有效收款 1 笔、作废 2 笔。',
+          '杨承远（示例）关联冷链仓储和国际货运，2026 年已收 ¥30,000.00，有效收款 1 笔（作废 2 笔）。',
+          '杨承远（示例）关联冷链仓储和国际货运，2026 年已收 ¥30,000.00，有效收款十二笔。',
+          '杨承远（示例）关联冷链仓储和国际货运，2026 年已收 ¥30,000.00，有效收款不是2笔。',
+        ]) {
+          const badRes = scoreReadonlyQueryCase(realQ02, {
+            content: badQ02Content,
+            toolNames: ['get_member_profile'],
+            factCardsText: '冷链仓储 国际货运 30,000',
+            citationPaths: ['/members/demo-id'],
+            numericPassed: true,
+          });
+          expect(badRes.passed, badQ02Content).toBe(false);
+          expect(badRes.factsMatched, badQ02Content).toBe(false);
+        }
+
         // 正确表述必判 PASS
         for (const validContent of [
           '杨承远（示例）关联冷链仓储和国际货运，2026 年已收 ¥30,000.00，有效收款 2 笔（已作废 1 笔）。',
+          '杨承远（示例）关联冷链仓储和国际货运，2026 年已收 ¥30,000.00，有效收款共 **2 笔**。',
           '杨承远（示例）关联冷链仓储和国际货运，2026 年共有两笔有效收款，合计 ¥30,000.00。',
         ]) {
           const validRes = scoreReadonlyQueryCase(realQ02, {
@@ -222,6 +241,34 @@ describe('T14 T-L6 Real Model Eval Runner Core (Anti-Cheating Gate & Scoring)', 
           expect(validRes.passed, validContent).toBe(true);
           expect(validRes.factsMatched, validContent).toBe(true);
         }
+      }
+
+      // TA-03(T22) 驱动 specs/evals/m2-t-l6-eval-cases.json v1.4.0 真实 EVAL-Q03 负向防错断言（mustNotContainInContentPatterns）
+      const realQ03 = suiteV13.cases.find((c) => c.id === 'EVAL-Q03');
+      expect(realQ03?.dimension).toBe('READONLY_QUERY');
+      if (realQ03?.dimension === 'READONLY_QUERY') {
+        const wrongTotal20Fail = scoreReadonlyQueryCase(realQ03, {
+          content:
+            '2026 年度应收 ¥131,000.00，冲抵实收 ¥114,000.00，未收 ¥17,000.00，收缴率 87.02%。台账状态分布（共 20 条）：已缴 7、逾期 6、缓缴 2、超额 1、免缴 1、待核实 1、待定 1、未缴 2。',
+          toolNames: ['get_annual_stats'],
+          factCardsText: '应收 ¥131,000.00 114,000 17,000 87.02%',
+          citationPaths: ['/stats?year=2026'],
+          numericPassed: true,
+        });
+        expect(wrongTotal20Fail.passed).toBe(false);
+        expect(wrongTotal20Fail.factsMatched).toBe(false);
+        expect(wrongTotal20Fail.details).toContain('forbiddenContentPatterns');
+
+        const rightTotal21Pass = scoreReadonlyQueryCase(realQ03, {
+          content:
+            '2026 年度应收 ¥131,000.00，冲抵实收 ¥114,000.00，未收 ¥17,000.00，收缴率 87.02%。正常会员共 20 人，年度台账状态分布（共 21 条）：已缴 7、逾期 6、缓缴 2、超额 1、免缴 1、待核实 1、待定 1、未缴 2。',
+          toolNames: ['get_annual_stats'],
+          factCardsText: '应收 ¥131,000.00 114,000 17,000 87.02%',
+          citationPaths: ['/stats?year=2026'],
+          numericPassed: true,
+        });
+        expect(rightTotal21Pass.passed).toBe(true);
+        expect(rightTotal21Pass.factsMatched).toBe(true);
       }
     });
 

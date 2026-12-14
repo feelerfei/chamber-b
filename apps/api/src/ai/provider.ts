@@ -1,5 +1,5 @@
 import { API_ERROR_CODES, type AiProviderMode } from '@chamber/contracts';
-import { getShanghaiTodayDate } from '@chamber/domain';
+import { analyzePaymentCommitmentUtterance, getShanghaiTodayDate } from '@chamber/domain';
 import type { z } from 'zod';
 import type { ApiEnvConfig } from '../config/env.js';
 import { AppError } from '../security/errors.js';
@@ -823,8 +823,16 @@ function summarizeToolResults(
       const ratio = (data.titleRatio ?? {}) as Record<string, unknown>;
       const rateStr =
         typeof dues.collectionRatePercent === 'string' ? dues.collectionRatePercent : '—';
+      const recordsPart =
+        typeof dues.totalRecords === 'number'
+          ? `年度应缴台账共 ${dues.totalRecords} 条${
+              typeof dues.countableRecords === 'number'
+                ? `（其中计入应收共 ${dues.countableRecords} 条）`
+                : ''
+            }。`
+          : '';
       parts.push(
-        `${year} 年度全商会正常会员共 ${totalNormal} 人。会费汇总：应收 ${String(dues.receivableYuan ?? '¥0.00')}，冲抵实收 ${String(dues.appliedPaidYuan ?? '¥0.00')}，未收 ${String(dues.unpaidYuan ?? '¥0.00')}，逾期未收 ${String(dues.overdueUnpaidYuan ?? '¥0.00')}，总实收 ${String(dues.totalActualPaidYuan ?? '¥0.00')}，收缴率 ${rateStr}。职务比例提示：理事层 ${String(ratio.councilLayerCount ?? 0)} 人（上限 ${String(ratio.councilLayerLimit ?? 0)} 人），副会长层 ${String(ratio.viceLayerCount ?? 0)} 人（上限 ${String(ratio.viceLayerLimit ?? 0)} 人）。`,
+        `${year} 年度全商会正常会员共 ${totalNormal} 人。${recordsPart}会费汇总：应收 ${String(dues.receivableYuan ?? '¥0.00')}，冲抵实收 ${String(dues.appliedPaidYuan ?? '¥0.00')}，未收 ${String(dues.unpaidYuan ?? '¥0.00')}，逾期未收 ${String(dues.overdueUnpaidYuan ?? '¥0.00')}，总实收 ${String(dues.totalActualPaidYuan ?? '¥0.00')}，收缴率 ${rateStr}。职务比例提示：理事层 ${String(ratio.councilLayerCount ?? 0)} 人（上限 ${String(ratio.councilLayerLimit ?? 0)} 人），副会长层 ${String(ratio.viceLayerCount ?? 0)} 人（上限 ${String(ratio.viceLayerLimit ?? 0)} 人）。`,
       );
       continue;
     }
@@ -961,10 +969,6 @@ const MOCK_LEADING_VERB_RE =
 const MOCK_MEMBER_STOPWORDS_RE =
   /^(?:今天|今日|昨天|昨日|前天|明天|明日|电话|微信|面谈|短信|会员|企业|公司|单位|对方|财务|会计|姓|一下|一个|他们|负责人)$/;
 
-// G3-02: 离线口述分句否定/不确定付款修饰词
-const MOCK_NEGATIVE_PAYMENT_MODIFIER_RE =
-  /不会|无法|不能|没法|没办法|不承诺|未承诺|没有承诺|暂不|暂时不|不打算|不想|不同意|不确定|不一定|说不准|不好说|拒绝|拒缴|不缴|不交|不付|不转|不汇|不打款/;
-
 // G3-05: 对接人岗位关键词（优先识别为 contactPerson 而非 memberNameHint）
 const MOCK_CONTACT_ROLE_TITLE_RE = /(?:财务|会计|助理|秘书|对接人|出纳)/;
 
@@ -1005,18 +1009,19 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
       ? `${firstClause.slice(0, mLead.index)}${firstClause.slice(mLead.index + mLead[0].length)}${utterance.slice(firstClause.length)}`
       : utterance;
   const tailText = utterance.slice(firstClause.length);
-  const clauseModifier = '[^，,。；;！？!?\\n]{0,14}?';
+  // M-04(T22): 解耦承诺日与跟进日修饰语窗口——承诺日保持 0..14 字（不跨越另一日期原子词）以完整保留五种汇款表达，
+  // 跟进日严格禁止跨越付款动词或另一日期原子词，杜绝无逗号/空格分隔双日期串扰
+  const promisedModifier = `(?:(?!${MOCK_REL_DATE_ATOM})[^，,。；;！？!?\\n]){0,14}?`;
+  const followUpBlocker = `(?:转账|打款|汇款|汇过来|转过来|打过来|汇出|转出|缴费|付款|支付|交费|到账|结清|${MOCK_REL_DATE_ATOM})`;
+  const followUpModifier = `(?:(?!${followUpBlocker})[^，,。；;！？!?\\n]){0,10}?`;
 
   // 3. 分句提取承诺缴费日期相对词（M-04 + G3-02 + G3-05）：
-  //    含否定/无法/不承诺/不确定修饰词的分句绝不提取 promisedPayDateExpr；扩展汇款动词与 0..14 字修饰语窗口
-  const clausesWithoutLeadingCommDate = textWithoutLeadingCommDate
-    .split(/[，,。；;！？!?\n]+/)
-    .map((c) => c.trim())
-    .filter((c) => c.length > 0);
+  //    复用领域单一事实来源 analyzePaymentCommitmentUtterance，仅在已确认的独立肯定承诺分句中提取 promisedPayDateExpr
+  const commitmentAnalysis = analyzePaymentCommitmentUtterance(textWithoutLeadingCommDate);
 
   let promisedPayDateExpr: string | null = null;
   const promisedRe1 = new RegExp(
-    `(?:承诺|预计|说|计划|会在|将于|保证|确认|答应)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)\\s*${clauseModifier}(?:转账|打款|汇款|汇过来|转过来|打过来|汇出|转出|缴费|付款|支付|交费|到账|结清|(?<![不没拒])交)`,
+    `(?:承诺|预计|说|计划|会在|将于|保证|确认|答应)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)\\s*${promisedModifier}(?:转账|打款|汇款|汇过来|转过来|打过来|汇出|转出|缴费|付款|支付|交费|到账|结清|(?<![不没拒])交)`,
   );
   const promisedRe2 = new RegExp(
     `(?:承诺|预计)\\s*(?:缴费日?|付款日?|转账日?|汇款日?)?(?:为|在|到)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)`,
@@ -1024,26 +1029,25 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
   const promisedVagueRe =
     /(?:承诺|预计|说)\s*(过阵子|下个月中旬|月底再看|择日|稍后)\s*(?:前|左右)?\s*[^，,。；;！？!?\n]{0,14}?(?:转账|打款|汇款|汇过来|转过来|打过来|汇出|转出|缴费|付款|交费)/;
 
-  for (const clause of clausesWithoutLeadingCommDate) {
-    if (MOCK_NEGATIVE_PAYMENT_MODIFIER_RE.test(clause)) {
-      continue;
-    }
-    const mp1 = promisedRe1.exec(clause) ?? promisedRe2.exec(clause);
-    if (mp1 && mp1[1]) {
-      promisedPayDateExpr = mp1[1];
-      break;
-    }
-    const mpVague = promisedVagueRe.exec(clause);
-    if (mpVague && mpVague[1]) {
-      promisedPayDateExpr = mpVague[1];
-      break;
+  if (!commitmentAnalysis.shouldBlockPromisedPay) {
+    for (const clause of commitmentAnalysis.confirmedPositiveClauses) {
+      const mp1 = promisedRe1.exec(clause) ?? promisedRe2.exec(clause);
+      if (mp1 && mp1[1]) {
+        promisedPayDateExpr = mp1[1];
+        break;
+      }
+      const mpVague = promisedVagueRe.exec(clause);
+      if (mpVague && mpVague[1]) {
+        promisedPayDateExpr = mpVague[1];
+        break;
+      }
     }
   }
 
-  // 4. 提取下次跟进/提醒日期相对词（M-04：同一分句内允许修饰词如「再跟进」「下午再」）
+  // 4. 提取下次跟进/提醒日期相对词（M-04：与承诺日窗口解耦，严禁跨越付款动词或另一日期原子词）
   let nextFollowUpDateExpr: string | null = null;
   const followUpRe1 = new RegExp(
-    `(?:让我|请|计划|安排|定于|准备|需要|可以)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)\\s*${clauseModifier}(?:提醒|跟进|回访|联系|再问|复核|催一下|再确认|确认一下)`,
+    `(?:让我|请|计划|安排|定于|准备|需要|可以)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)\\s*${followUpModifier}(?:提醒|跟进|回访|联系|再问|复核|催一下|再确认|确认一下)`,
   );
   const followUpRe2 = new RegExp(
     `(?:下次跟进|跟进日|提醒日)(?:为|在|定在)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)`,
@@ -1074,14 +1078,7 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
     method = 'PHONE';
   }
 
-  // 6. 提取答复类型（G3-02：否定/无法/不承诺付款绝不归为 PROMISED_PAY）
-  const hasPositivePaymentClause = clausesWithoutLeadingCommDate.some(
-    (clause) =>
-      !MOCK_NEGATIVE_PAYMENT_MODIFIER_RE.test(clause) &&
-      /承诺|转账|打款|汇款|汇过来|转过来|打过来|汇出|转出|安排缴|安排付|会缴|会交|准备缴|答应缴|本月缴|月底缴/.test(
-        clause,
-      ),
-  );
+  // 6. 提取答复类型（G3-02：复用领域单一事实来源，否定/不确定/推测/撤回付款绝不归为 PROMISED_PAY）
   let replyType: 'PROMISED_PAY' | 'REQUEST_DEFER' | 'NO_REPLY' | 'REFUSED' | 'OTHER' = 'OTHER';
   if (/拒绝|不缴|不交|明确拒|拒缴/.test(utterance)) {
     replyType = 'REFUSED';
@@ -1092,7 +1089,10 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
   } else if (/暂未联系上|未接|没接|无人接听|失联|联系不上|没回复|未回复|关机/.test(utterance)) {
     replyType = 'NO_REPLY';
     promisedPayDateExpr = null;
-  } else if (promisedPayDateExpr !== null || hasPositivePaymentClause) {
+  } else if (
+    !commitmentAnalysis.shouldBlockPromisedPay &&
+    (promisedPayDateExpr !== null || commitmentAnalysis.hasConfirmedPositiveCommitment)
+  ) {
     replyType = 'PROMISED_PAY';
   }
 
