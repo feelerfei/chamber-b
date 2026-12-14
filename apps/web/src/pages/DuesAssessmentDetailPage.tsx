@@ -1610,9 +1610,13 @@ export function DuesAssessmentDetailPage() {
                       该凭证号（{payVoucherSplitPrompt.voucherNo}）已用于以下有效收款：
                     </div>
                     <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                      {payVoucherSplitPrompt.existingUsages.map((usage) => (
+                      {payVoucherSplitPrompt.existingUsages.map((usage, idx) => (
                         <div
-                          key={usage.paymentId}
+                          key={
+                            isFullVoucherUsage(usage)
+                              ? usage.paymentId
+                              : `${usage.year}-${usage.primaryOrgNameSnapshot}-${usage.paidAt}-${usage.amountFen}-${usage.paymentMethod}-${usage.payerName ?? ''}-${idx}`
+                          }
                           className="rounded-md border border-amber-200 bg-white px-2.5 py-2 text-[11px] space-y-0.5"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-1">

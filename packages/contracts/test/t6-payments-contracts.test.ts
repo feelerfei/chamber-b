@@ -130,7 +130,7 @@ describe('T6 dues payments, voiding, voucher split & export contracts', () => {
     ).toBe(false);
   });
 
-  it('strictly strips memberName/memberId/phone from FinanceVoucherUsageDtoSchema while keeping memberName in FullVoucherUsageDtoSchema', () => {
+  it('G3-03: strictly strips paymentId/assessmentId/memberName/memberId/phone from FinanceVoucherUsageDtoSchema (6 keys only) while keeping paymentId/assessmentId/memberName in FullVoucherUsageDtoSchema', () => {
     const rawUsage = {
       paymentId: DEMO_UUID_1,
       assessmentId: DEMO_UUID_2,
@@ -152,15 +152,15 @@ describe('T6 dues payments, voiding, voucher split & export contracts', () => {
     const financeUsage = FinanceVoucherUsageDtoSchema.parse(rawUsage);
     expect(Object.keys(financeUsage).sort()).toEqual([
       'amountFen',
-      'assessmentId',
       'paidAt',
       'payerName',
-      'paymentId',
       'paymentMethod',
       'primaryOrgNameSnapshot',
       'year',
     ]);
     for (const forbidden of [
+      'paymentId',
+      'assessmentId',
       'memberName',
       'memberId',
       'personName',
@@ -172,8 +172,12 @@ describe('T6 dues payments, voiding, voucher split & export contracts', () => {
     }
     expect(JSON.stringify(financeUsage)).not.toContain('贺敏感姓名');
     expect(JSON.stringify(financeUsage)).not.toContain(SYNTHETIC_PHONE);
+    expect(JSON.stringify(financeUsage)).not.toContain(DEMO_UUID_1);
+    expect(JSON.stringify(financeUsage)).not.toContain(DEMO_UUID_2);
 
     const fullUsage = FullVoucherUsageDtoSchema.parse(rawUsage);
+    expect(fullUsage.paymentId).toBe(DEMO_UUID_1);
+    expect(fullUsage.assessmentId).toBe(DEMO_UUID_2);
     expect(fullUsage.memberName).toBe('贺敏感姓名（示例）');
     expect('phone' in fullUsage).toBe(false);
     expect('memberRemark' in fullUsage).toBe(false);

@@ -1248,6 +1248,7 @@ export class MembersService {
     input: UpdateMemberRequest,
   ): Promise<MemberDetailDto> {
     requirePermission(actor, 'members:write');
+    assertNonAiChannel(actor);
     if (!isUuid(memberId)) {
       throw new AppError(400, API_ERROR_CODES.VALIDATION_ERROR, '无效的会员标识');
     }
@@ -1600,6 +1601,7 @@ export class MembersService {
     input: ChangeMemberTitleRequest,
   ): Promise<MemberDetailDto> {
     requirePermission(actor, 'members:write');
+    assertNonAiChannel(actor);
     if (!isUuid(memberId)) {
       throw new AppError(400, API_ERROR_CODES.VALIDATION_ERROR, '无效的会员标识');
     }
@@ -1722,6 +1724,7 @@ export class MembersService {
     input: UpdateQualificationRequest,
   ): Promise<MemberDetailDto> {
     requirePermission(actor, 'members:write');
+    assertNonAiChannel(actor);
     if (!isUuid(memberId)) {
       throw new AppError(400, API_ERROR_CODES.VALIDATION_ERROR, '无效的会员标识');
     }
@@ -1851,6 +1854,7 @@ export class MembersService {
     input: UpsertMemberOrganizationRequest,
   ): Promise<MemberDetailDto> {
     requirePermission(actor, 'members:write');
+    assertNonAiChannel(actor);
     if (!isUuid(memberId)) {
       throw new AppError(400, API_ERROR_CODES.VALIDATION_ERROR, '无效的会员标识');
     }
@@ -2037,6 +2041,7 @@ export class MembersService {
     orgId: string,
   ): Promise<MemberDetailDto> {
     requirePermission(actor, 'members:write');
+    assertNonAiChannel(actor);
     if (!isUuid(memberId) || !isUuid(orgId)) {
       throw new AppError(400, API_ERROR_CODES.VALIDATION_ERROR, '无效的会员或单位标识');
     }
@@ -2119,6 +2124,7 @@ export class MembersService {
     input: AddOrganizationContactRequest,
   ): Promise<MemberDetailDto> {
     requirePermission(actor, 'members:write');
+    assertNonAiChannel(actor);
     if (!isUuid(memberId) || !isUuid(orgId)) {
       throw new AppError(400, API_ERROR_CODES.VALIDATION_ERROR, '无效的会员或单位标识');
     }
@@ -2209,6 +2215,7 @@ export class MembersService {
     contactId: string,
   ): Promise<MemberDetailDto> {
     requirePermission(actor, 'members:write');
+    assertNonAiChannel(actor);
     if (!isUuid(memberId) || !isUuid(orgId) || !isUuid(contactId)) {
       throw new AppError(400, API_ERROR_CODES.VALIDATION_ERROR, '无效的标识参数');
     }
@@ -2292,6 +2299,7 @@ export class MembersService {
     },
   ): Promise<MemberDetailDto> {
     requirePermission(actor, 'members:write');
+    assertNonAiChannel(actor);
     if (!isUuid(memberId)) {
       throw new AppError(400, API_ERROR_CODES.VALIDATION_ERROR, '无效的会员标识');
     }

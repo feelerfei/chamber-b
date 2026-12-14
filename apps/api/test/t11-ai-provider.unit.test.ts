@@ -575,4 +575,163 @@ describe('T11 OpenAiCompatibleAiProvider & DisabledAiProvider Unit Tests', () =>
       expect(res.data.replyType, c.utterance).toBe(c.expectedReply);
     }
   });
+
+  it('G3-02 & G3-05: protects negated/uncertain payment phrases, disambiguates contactPerson vs memberNameHint (EVAL-C04), and supports remittance verbs', async () => {
+    const provider = new MockDeterministicAiProvider();
+    const commSchema = z.object({
+      memberNameHint: z.string().nullable(),
+      orgNameHint: z.string().nullable(),
+      year: z.number().int().nullable(),
+      commDateExpr: z.string().nullable(),
+      method: z.enum(['PHONE', 'WECHAT', 'IN_PERSON', 'OTHER']),
+      contactPerson: z.string().nullable(),
+      replyType: z.enum(['PROMISED_PAY', 'REQUEST_DEFER', 'NO_REPLY', 'REFUSED', 'OTHER']),
+      promisedPayDateExpr: z.string().nullable(),
+      nextFollowUpDateExpr: z.string().nullable(),
+      content: z.string(),
+    });
+
+    // G3-02: 三句否定/无法/不承诺变体绝不可判 PROMISED_PAY 或提取 promisedPayDateExpr，同时保留 nextFollowUpDateExpr
+    const negativeVariants = [
+      '今天电话联系了韩启明（示例），他说下周五之前肯定不会转账，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五之前无法对公转账，让我下周三再跟进提醒一下',
+      '今天电话联系了韩启明（示例），他说下周五之前不承诺付款，让我下周三再跟进提醒一下',
+    ];
+    for (const utterance of negativeVariants) {
+      const res = await provider.extractStructuredJson({
+        systemPrompt: 'extract',
+        userPrompt: `口述原文：${utterance}\n指定参考年度：2026`,
+        schema: commSchema,
+      });
+      expect(res.data.replyType, utterance).toBe('OTHER');
+      expect(res.data.promisedPayDateExpr, utterance).toBeNull();
+      expect(res.data.nextFollowUpDateExpr, utterance).toBe('下周三');
+      expect(res.data.memberNameHint, utterance).toBe('韩启明（示例）');
+    }
+
+    // G3-02 对照：否定前句 + 独立肯定承诺后句，应仅提取肯定后句的承诺日
+    const contrastRes = await provider.extractStructuredJson({
+      systemPrompt: 'extract',
+      userPrompt:
+        '口述原文：今天电话联系了韩启明（示例），他说下周五之前无法转账，但本月底前一定安排银行汇款，让我下周三再跟进提醒一下\n指定参考年度：2026',
+      schema: commSchema,
+    });
+    expect(contrastRes.data.replyType).toBe('PROMISED_PAY');
+    expect(contrastRes.data.promisedPayDateExpr).toBe('本月底前');
+    expect(contrastRes.data.nextFollowUpDateExpr).toBe('下周三');
+
+    // G3-05: EVAL-C04 对接人与被催缴会员区分
+    const c04Res = await provider.extractStructuredJson({
+      systemPrompt: 'extract',
+      userPrompt:
+        '口述原文：今天给赵财务（示例）发微信催缴赵文博（示例）的余款，暂时没回复，安排明天再跟进\n指定参考年度：2026',
+      schema: commSchema,
+    });
+    expect(c04Res.data.contactPerson).toBe('赵财务（示例）');
+    expect(c04Res.data.memberNameHint).toBe('赵文博（示例）');
+    expect(c04Res.data.method).toBe('WECHAT');
+    expect(c04Res.data.replyType).toBe('NO_REPLY');
+    expect(c04Res.data.promisedPayDateExpr).toBeNull();
+    expect(c04Res.data.nextFollowUpDateExpr).toBe('明天');
+
+    // G3-05: 汇款动词扩展（下周五就会把会费汇过来）
+    const remitRes = await provider.extractStructuredJson({
+      systemPrompt: 'extract',
+      userPrompt:
+        '口述原文：今天电话联系了韩启明（示例），他说下周五就会把会费汇过来，让我下周三再跟进提醒一下\n指定参考年度：2026',
+      schema: commSchema,
+    });
+    expect(remitRes.data.replyType).toBe('PROMISED_PAY');
+    expect(remitRes.data.promisedPayDateExpr).toBe('下周五');
+    expect(remitRes.data.nextFollowUpDateExpr).toBe('下周三');
+
+    // M-04 对照：前分句核对日不误充当承诺日，仅提取后分句「下月底转账」
+    const checkThenPayRes = await provider.extractStructuredJson({
+      systemPrompt: 'extract',
+      userPrompt:
+        '口述原文：今天电话联系了韩启明（示例），他说下周五之前再核对，下月底转账，让我下周三再跟进提醒一下\n指定参考年度：2026',
+      schema: commSchema,
+    });
+    expect(checkThenPayRes.data.replyType).toBe('PROMISED_PAY');
+    expect(checkThenPayRes.data.promisedPayDateExpr).toBe('下月底');
+    expect(checkThenPayRes.data.nextFollowUpDateExpr).toBe('下周三');
+  });
+
+  it('G3-04: summarizeToolResults includes invoice/certificate status for get_member_profile and missingFieldLabels for search_members', async () => {
+    const provider = new MockDeterministicAiProvider();
+
+    const q01Res = await provider.chatWithTools({
+      messages: [
+        { role: 'user', content: '查一下马振华（示例）2026 年的会费缴费、开票和发证情况' },
+        {
+          role: 'tool',
+          toolCallId: 'mock_call_profile',
+          name: 'get_member_profile',
+          content: JSON.stringify({
+            found: true,
+            personName: '马振华（示例）',
+            primaryOrgName: '天津银津（示例）实业集团有限公司',
+            currentTitleName: '会长',
+            affiliatedOrganizations: [],
+            annualDues: [
+              {
+                year: 2026,
+                statusLabel: '已缴清',
+                expectedYuan: '¥50,000.00',
+                paidYuan: '¥50,000.00',
+                unpaidYuan: '¥0.00',
+                activePaymentCount: 1,
+                voidedPaymentCount: 0,
+                invoiceStatusLabel: '已开票',
+                certificateStatusLabel: '已发证',
+              },
+            ],
+            recentCommunications: [],
+          }),
+        },
+      ],
+      tools: [],
+    });
+    expect(q01Res.content).toContain('已开票');
+    expect(q01Res.content).toContain('已发证');
+
+    const q08Res = await provider.chatWithTools({
+      messages: [
+        { role: 'user', content: '查一下信息待补的会员名单，看看缺了哪些项' },
+        {
+          role: 'tool',
+          toolCallId: 'mock_call_members',
+          name: 'search_members',
+          content: JSON.stringify({
+            total: 2,
+            returnedCount: 2,
+            items: [
+              {
+                personName: '邓启航（示例）',
+                primaryOrgName: '天津银津（示例）商贸有限公司',
+                currentTitleName: '会员',
+                missingInfoCount: 3,
+                missingFieldLabels: ['主单位类型', '主单位所属行业', '档案编号'],
+              },
+              {
+                personName: '曹鸿飞（示例）',
+                primaryOrgName: '天津银津（示例）物流有限公司',
+                currentTitleName: '暂无在任职务',
+                missingInfoCount: 2,
+                missingFieldLabels: ['在任职务', '入会日期'],
+              },
+            ],
+          }),
+        },
+      ],
+      tools: [],
+    });
+    expect(q08Res.content).toContain('待补 3 项');
+    expect(q08Res.content).toContain('主单位类型');
+    expect(q08Res.content).toContain('主单位所属行业');
+    expect(q08Res.content).toContain('档案编号');
+    expect(q08Res.content).toContain('待补 2 项');
+    expect(q08Res.content).toContain('在任职务');
+    expect(q08Res.content).toContain('入会日期');
+  });
 });

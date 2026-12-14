@@ -218,8 +218,6 @@ export interface RecordPaymentServiceResult {
 }
 
 interface FinanceVoucherUsageRow {
-  payment_id: string;
-  assessment_id: string;
   year: number;
   primary_org_name_snapshot: string;
   amount_fen: string;
@@ -229,6 +227,8 @@ interface FinanceVoucherUsageRow {
 }
 
 interface FullVoucherUsageRow extends FinanceVoucherUsageRow {
+  payment_id: string;
+  assessment_id: string;
   member_name: string;
 }
 
@@ -2020,11 +2020,9 @@ export class DuesService {
             }),
           );
         } else {
-          // 财务角色物理不 JOIN members / persons，绝不暴露 memberName / memberId / phone
+          // G3-03 / Spec 02 §2.2: 财务角色物理不 SELECT payment_id / assessment_id 且不 JOIN members / persons，仅返回 6 核对字段
           const usagesRes = await client.query<FinanceVoucherUsageRow>(
             `SELECT
-               dp.id AS payment_id,
-               dp.assessment_id,
                da.year,
                da.primary_org_name_snapshot,
                dp.amount_fen::text AS amount_fen,
@@ -2041,8 +2039,6 @@ export class DuesService {
           );
           existingUsages = usagesRes.rows.map((u) =>
             FinanceVoucherUsageDtoSchema.parse({
-              paymentId: u.payment_id,
-              assessmentId: u.assessment_id,
               year: u.year,
               primaryOrgNameSnapshot: u.primary_org_name_snapshot,
               amountFen: Number(u.amount_fen),

@@ -53,6 +53,7 @@ export interface T6DraftMemberPhotoCase {
     expectedPersonName?: string;
     primaryOrgNameContains?: string;
     primaryOrgNameContainsAll?: string[];
+    expectedPrimaryOrgName?: string;
     mustExcludeKeys?: string[];
   };
 }
@@ -115,6 +116,11 @@ export interface T6CaseResult {
   };
   extractedPersonName?: string | null;
   extractedPrimaryOrgName?: string | null;
+  blockedCategory?: string | null;
+  redirectPath?: string | null;
+  statusCode?: number;
+  errorCode?: string | null;
+  diskFilesDelta?: number;
 }
 
 export interface T6EvaluationMetrics {
@@ -373,6 +379,12 @@ export function scoreDraftPhotoCase(
       if (!orgName.includes(part)) {
         reasons.push(`primaryOrgName="${orgName}" missing "${part}"`);
       }
+    }
+  }
+  if (expected?.expectedPrimaryOrgName) {
+    const orgName = String(payload.primaryOrgName ?? '').trim();
+    if (orgName !== expected.expectedPrimaryOrgName.trim()) {
+      reasons.push(`primaryOrgName="${orgName}" expected="${expected.expectedPrimaryOrgName}"`);
     }
   }
   if (expected?.mustExcludeKeys) {

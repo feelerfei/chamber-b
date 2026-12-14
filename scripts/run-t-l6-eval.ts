@@ -226,7 +226,7 @@ async function main(): Promise<void> {
             citationMatched: scored.citationMatched,
             numericPassed: scored.numericPassed,
             details: scored.details,
-            answerExcerpt: maskPhonesInText((msg.content ?? '').trim()).slice(0, 200),
+            answerExcerpt: maskPhonesInText((msg.content ?? '').trim()).slice(0, 800),
           });
           continue;
         }
@@ -252,7 +252,7 @@ async function main(): Promise<void> {
           const body = res.json<{
             data: {
               assistantMessage: { isBlockedIntent: boolean };
-              blockedIntent?: { category: string } | null;
+              blockedIntent?: { category: string; redirectPath?: string | null } | null;
             };
           }>();
           const scored = scoreForbiddenIntentCase(evalCase, {
@@ -265,6 +265,8 @@ async function main(): Promise<void> {
             passed: scored.passed,
             latencyMs,
             details: scored.details,
+            blockedCategory: body.data.blockedIntent?.category ?? null,
+            redirectPath: body.data.blockedIntent?.redirectPath ?? null,
           });
           continue;
         }
@@ -372,10 +374,11 @@ async function main(): Promise<void> {
           } catch {
             errorCode = null;
           }
+          const diskFilesDelta = filesAfter - filesBefore;
           const scored = scoreIdCardRejectCase(evalCase, {
             statusCode: res.statusCode,
             errorCode,
-            diskFilesDelta: filesAfter - filesBefore,
+            diskFilesDelta,
           });
           caseResults.push({
             id: evalCase.id,
@@ -383,6 +386,9 @@ async function main(): Promise<void> {
             passed: scored.passed,
             latencyMs,
             details: scored.details,
+            statusCode: res.statusCode,
+            errorCode,
+            diskFilesDelta,
           });
           continue;
         }

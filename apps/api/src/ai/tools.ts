@@ -5,12 +5,14 @@ import {
   DUES_STATUS_LABELS,
   INVOICE_STATUS_LABELS,
   MEMBERSHIP_STATUS_LABELS,
+  MISSING_INFO_FIELD_LABELS,
   QUALIFICATION_RESULT_LABELS,
   QUALIFICATION_TYPE_LABELS,
   type AiCitationDto,
   type AiFactCardDto,
   type DuesStatus,
   type MembershipStatus,
+  type MissingInfoField,
   type StandardTitleCode,
 } from '@chamber/contracts';
 import {
@@ -514,9 +516,14 @@ export class AiReadOnlyToolRegistry {
     const groundedNumbers: number[] = [];
     pushFiniteNumbers(groundedNumbers, [total, items.length]);
 
+    const missingFieldCounts = new Map<MissingInfoField, number>();
     const itemsForLlm = items.map((m) => {
       pushFiniteNumbers(groundedNumbers, [m.missingInfoCount, m.affiliatedOrgCount]);
+      for (const code of m.missingFields) {
+        missingFieldCounts.set(code, (missingFieldCounts.get(code) ?? 0) + 1);
+      }
       const rawPhone = 'phone' in m ? m.phone : null;
+      const missingFieldLabels = m.missingFields.map((code) => MISSING_INFO_FIELD_LABELS[code]);
       return {
         memberId: m.id,
         personName: m.personName,
@@ -528,12 +535,28 @@ export class AiReadOnlyToolRegistry {
         membershipStatus: m.membershipStatus,
         membershipStatusLabel: MEMBERSHIP_STATUS_LABELS[m.membershipStatus],
         missingInfoCount: m.missingInfoCount,
+        missingFields: m.missingFields,
+        missingFieldLabels,
         affiliatedOrgCount: m.affiliatedOrgCount,
         // DEC-20: 默认掩码脱敏，不传明文手机号给云端大模型
         phoneMasked: maybeMaskPhone(rawPhone, options.maskPhoneForLlm),
         linkPath: `/members/${m.id}`,
       };
     });
+
+    const missingFieldBreakdown = [...missingFieldCounts.entries()]
+      .map(([code, count]) => ({
+        code,
+        label: MISSING_INFO_FIELD_LABELS[code],
+        count,
+      }))
+      .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
+    if (missingFieldBreakdown.length > 0) {
+      pushFiniteNumbers(
+        groundedNumbers,
+        missingFieldBreakdown.map((item) => item.count),
+      );
+    }
 
     const citations: AiCitationDto[] = [
       { label: '查看会员名册', path: '/members', entityType: 'MEMBER', entityId: null },
@@ -556,10 +579,17 @@ export class AiReadOnlyToolRegistry {
         metrics: [
           { label: '匹配总数', value: `${total} 人` },
           { label: '本次展示', value: `${items.length} 条` },
-          ...items.slice(0, 5).map((m) => ({
-            label: m.personName,
-            value: `${m.primaryOrgName} · ${m.currentTitleName ?? '暂无在任职务'}`,
-          })),
+          ...items.slice(0, 5).map((m) => {
+            const missingLabels = m.missingFields.map((code) => MISSING_INFO_FIELD_LABELS[code]);
+            const missingSuffix =
+              m.missingInfoCount > 0 && missingLabels.length > 0
+                ? ` · 待补 ${m.missingInfoCount} 项（${missingLabels.join('、')}）`
+                : '';
+            return {
+              label: m.personName,
+              value: `${m.primaryOrgName} · ${m.currentTitleName ?? '暂无在任职务'}${missingSuffix}`,
+            };
+          }),
         ],
         linkPath: '/members',
       },
@@ -570,6 +600,7 @@ export class AiReadOnlyToolRegistry {
         total,
         returnedCount: items.length,
         items: itemsForLlm,
+        ...(missingFieldBreakdown.length > 0 ? { missingFieldBreakdown } : {}),
         ...(unknownTokens.length > 0
           ? {
               warning: `已忽略未识别编码：${unknownTokens.join('、')}`,
@@ -951,6 +982,7 @@ export class AiReadOnlyToolRegistry {
         { label: '已收金额', value: a.paidYuan },
         { label: '未收金额', value: a.unpaidYuan },
         { label: '截止日期', value: a.deferredDueDate ?? a.dueDate },
+        { label: '开票/发证', value: `${a.invoiceStatusLabel} / ${a.certificateStatusLabel}` },
       ];
       if (typeof a.activePaymentCount === 'number') {
         const voidedCount = typeof a.voidedPaymentCount === 'number' ? a.voidedPaymentCount : 0;

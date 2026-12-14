@@ -776,6 +776,8 @@ function summarizeToolResults(
             unpaidYuan?: string;
             activePaymentCount?: number;
             voidedPaymentCount?: number;
+            invoiceStatusLabel?: string;
+            certificateStatusLabel?: string;
           }>)
         : [];
       const duesText =
@@ -790,7 +792,12 @@ function summarizeToolResults(
                           : ''
                       }`
                     : '';
-                return `${d.year}年度状态为${d.statusLabel ?? ''}，应缴 ${d.expectedYuan ?? '待定'}，已收 ${d.paidYuan ?? '¥0.00'}，未收 ${d.unpaidYuan ?? '¥0.00'}${countPart}`;
+                const invoiceCertItems = [d.invoiceStatusLabel, d.certificateStatusLabel].filter(
+                  (v): v is string => typeof v === 'string' && v.trim().length > 0,
+                );
+                const invoiceCertPart =
+                  invoiceCertItems.length > 0 ? `，开票/发证：${invoiceCertItems.join('、')}` : '';
+                return `${d.year}年度状态为${d.statusLabel ?? ''}，应缴 ${d.expectedYuan ?? '待定'}，已收 ${d.paidYuan ?? '¥0.00'}，未收 ${d.unpaidYuan ?? '¥0.00'}${countPart}${invoiceCertPart}`;
               })
               .join('；')
           : '暂无历年会费记录';
@@ -902,6 +909,8 @@ function summarizeToolResults(
             personName?: string;
             primaryOrgName?: string;
             currentTitleName?: string;
+            missingInfoCount?: number;
+            missingFieldLabels?: string[];
           }>)
         : [];
       if (total === 0) {
@@ -909,10 +918,18 @@ function summarizeToolResults(
       } else {
         const preview = items
           .slice(0, 10)
-          .map(
-            (m) =>
-              `${m.personName ?? ''}（${m.primaryOrgName ?? ''}，${m.currentTitleName ?? '暂无在任职务'}）`,
-          )
+          .map((m) => {
+            const missingLabels = Array.isArray(m.missingFieldLabels)
+              ? m.missingFieldLabels.filter((v): v is string => typeof v === 'string' && v.length > 0)
+              : [];
+            const missingCount =
+              typeof m.missingInfoCount === 'number' ? m.missingInfoCount : missingLabels.length;
+            const missingPart =
+              missingCount > 0 && missingLabels.length > 0
+                ? `，待补 ${missingCount} 项：${missingLabels.join('、')}`
+                : '';
+            return `${m.personName ?? ''}（${m.primaryOrgName ?? ''}，${m.currentTitleName ?? '暂无在任职务'}${missingPart}）`;
+          })
           .join('；');
         parts.push(`共检索到 ${total} 名会员：${preview}。`);
       }
@@ -943,6 +960,13 @@ const MOCK_LEADING_VERB_RE =
 
 const MOCK_MEMBER_STOPWORDS_RE =
   /^(?:今天|今日|昨天|昨日|前天|明天|明日|电话|微信|面谈|短信|会员|企业|公司|单位|对方|财务|会计|姓|一下|一个|他们|负责人)$/;
+
+// G3-02: 离线口述分句否定/不确定付款修饰词
+const MOCK_NEGATIVE_PAYMENT_MODIFIER_RE =
+  /不会|无法|不能|没法|没办法|不承诺|未承诺|没有承诺|暂不|暂时不|不打算|不想|不同意|不确定|不一定|说不准|不好说|拒绝|拒缴|不缴|不交|不付|不转|不汇|不打款/;
+
+// G3-05: 对接人岗位关键词（优先识别为 contactPerson 而非 memberNameHint）
+const MOCK_CONTACT_ROLE_TITLE_RE = /(?:财务|会计|助理|秘书|对接人|出纳)/;
 
 function stripUtteranceWrapper(userPrompt: string): string {
   const markerIdx = userPrompt.indexOf('口述原文：');
@@ -981,26 +1005,38 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
       ? `${firstClause.slice(0, mLead.index)}${firstClause.slice(mLead.index + mLead[0].length)}${utterance.slice(firstClause.length)}`
       : utterance;
   const tailText = utterance.slice(firstClause.length);
-  const clauseModifier = '[^，,。；;！？!?\\n]{0,10}?';
+  const clauseModifier = '[^，,。；;！？!?\\n]{0,14}?';
 
-  // 3. 提取承诺缴费日期相对词（M-04：同一分句内允许修饰词如「肯定对公」「一定安排银行」，绝不跨分句或误吞首句 commDateExpr）
+  // 3. 分句提取承诺缴费日期相对词（M-04 + G3-02 + G3-05）：
+  //    含否定/无法/不承诺/不确定修饰词的分句绝不提取 promisedPayDateExpr；扩展汇款动词与 0..14 字修饰语窗口
+  const clausesWithoutLeadingCommDate = textWithoutLeadingCommDate
+    .split(/[，,。；;！？!?\n]+/)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+
   let promisedPayDateExpr: string | null = null;
   const promisedRe1 = new RegExp(
-    `(?:承诺|预计|说|计划|会在|将于|保证|确认|答应)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)\\s*${clauseModifier}(?:转账|打款|汇款|缴费|付款|支付|交费|到账|结清|(?<![不没拒])交)`,
+    `(?:承诺|预计|说|计划|会在|将于|保证|确认|答应)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)\\s*${clauseModifier}(?:转账|打款|汇款|汇过来|转过来|打过来|汇出|转出|缴费|付款|支付|交费|到账|结清|(?<![不没拒])交)`,
   );
   const promisedRe2 = new RegExp(
     `(?:承诺|预计)\\s*(?:缴费日?|付款日?|转账日?|汇款日?)?(?:为|在|到)?\\s*(${MOCK_REL_DATE_ATOM}(?:之前|以前|以内|之内|左右|前|内)?)`,
   );
   const promisedVagueRe =
-    /(?:承诺|预计|说)\s*(过阵子|下个月中旬|月底再看|择日|稍后)\s*(?:前|左右)?\s*[^，,。；;！？!?\n]{0,10}?(?:转账|打款|汇款|缴费|付款|交费)/;
-  const mp1 =
-    promisedRe1.exec(textWithoutLeadingCommDate) ?? promisedRe2.exec(textWithoutLeadingCommDate);
-  if (mp1 && mp1[1]) {
-    promisedPayDateExpr = mp1[1];
-  } else {
-    const mpVague = promisedVagueRe.exec(textWithoutLeadingCommDate);
+    /(?:承诺|预计|说)\s*(过阵子|下个月中旬|月底再看|择日|稍后)\s*(?:前|左右)?\s*[^，,。；;！？!?\n]{0,14}?(?:转账|打款|汇款|汇过来|转过来|打过来|汇出|转出|缴费|付款|交费)/;
+
+  for (const clause of clausesWithoutLeadingCommDate) {
+    if (MOCK_NEGATIVE_PAYMENT_MODIFIER_RE.test(clause)) {
+      continue;
+    }
+    const mp1 = promisedRe1.exec(clause) ?? promisedRe2.exec(clause);
+    if (mp1 && mp1[1]) {
+      promisedPayDateExpr = mp1[1];
+      break;
+    }
+    const mpVague = promisedVagueRe.exec(clause);
     if (mpVague && mpVague[1]) {
       promisedPayDateExpr = mpVague[1];
+      break;
     }
   }
 
@@ -1038,24 +1074,32 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
     method = 'PHONE';
   }
 
-  // 6. 提取答复类型
+  // 6. 提取答复类型（G3-02：否定/无法/不承诺付款绝不归为 PROMISED_PAY）
+  const hasPositivePaymentClause = clausesWithoutLeadingCommDate.some(
+    (clause) =>
+      !MOCK_NEGATIVE_PAYMENT_MODIFIER_RE.test(clause) &&
+      /承诺|转账|打款|汇款|汇过来|转过来|打过来|汇出|转出|安排缴|安排付|会缴|会交|准备缴|答应缴|本月缴|月底缴/.test(
+        clause,
+      ),
+  );
   let replyType: 'PROMISED_PAY' | 'REQUEST_DEFER' | 'NO_REPLY' | 'REFUSED' | 'OTHER' = 'OTHER';
   if (/拒绝|不缴|不交|明确拒|拒缴/.test(utterance)) {
     replyType = 'REFUSED';
+    promisedPayDateExpr = null;
   } else if (/延期|缓缴|缓交|推迟缴费|申请延/.test(utterance)) {
     replyType = 'REQUEST_DEFER';
+    promisedPayDateExpr = null;
   } else if (/暂未联系上|未接|没接|无人接听|失联|联系不上|没回复|未回复|关机/.test(utterance)) {
     replyType = 'NO_REPLY';
-  } else if (
-    promisedPayDateExpr !== null ||
-    /承诺|转账|打款|汇款|安排缴|安排付|会缴|会交|准备缴|答应缴|本月缴|月底缴/.test(utterance)
-  ) {
+    promisedPayDateExpr = null;
+  } else if (promisedPayDateExpr !== null || hasPositivePaymentClause) {
     replyType = 'PROMISED_PAY';
   }
 
-  // 7. 提取单位线索与会员姓名线索
+  // 7. 提取单位线索、对接人与会员姓名线索（G3-05：区分对接人与被催缴会员）
   let orgNameHint: string | null = null;
   let memberNameHint: string | null = null;
+  let contactPerson: string | null = null;
 
   const sampleOrgMatch =
     /([\u4e00-\u9fa5A-Za-z0-9]{2,30}(?:有限责任公司|股份有限公司|有限公司|集团|研究院|事务所|中心|医院|学校)（示例）)/.exec(
@@ -1079,21 +1123,71 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
     }
   }
 
-  const samplePersonAfterVerb =
-    /(?:联系了?|致电|打给|拜访了?|走访了?|面谈了?|问了?|跟|给|和|向|找到)\s*([\u4e00-\u9fa5A-Za-z0-9]{2,12}（示例）)/.exec(
+  // G3-05: 优先识别「给/向/跟/联系 <对接人> ... 催缴/催收/提醒/核对 <会员> 的?(?:会费|余款|欠款|年费|缴费)」
+  const contactAndMemberMatch =
+    /(?:给|向|跟|联系了?|发微信给|发消息给|致电)\s*([\u4e00-\u9fa5A-Za-z0-9]{2,14}(?:（示例）)?)\s*[^，,。；;\n]{0,16}?(?:催缴|催收|提醒|核对)\s*([\u4e00-\u9fa5A-Za-z0-9]{2,14}(?:（示例）)?)(?=的?(?:会费|余款|欠款|年费|缴费|应缴))/.exec(
       utterance,
     );
-  const samplePersonMatch =
-    samplePersonAfterVerb ?? /([\u4e00-\u9fa5A-Za-z0-9]{2,24}（示例）)/.exec(utterance);
-  if (samplePersonMatch && samplePersonMatch[1]) {
-    const cleaned = samplePersonMatch[1].replace(MOCK_LEADING_VERB_RE, '').trim();
-    const coreWithoutSample = cleaned.replace(/（示例）$/, '');
-    if (
-      cleaned &&
-      cleaned !== orgNameHint &&
-      !MOCK_ORG_SUFFIX_RE.test(coreWithoutSample)
-    ) {
-      memberNameHint = cleaned;
+  if (contactAndMemberMatch && contactAndMemberMatch[1] && contactAndMemberMatch[2]) {
+    const rawContact = contactAndMemberMatch[1].replace(MOCK_LEADING_VERB_RE, '').trim();
+    const rawTarget = contactAndMemberMatch[2].replace(MOCK_LEADING_VERB_RE, '').trim();
+    const targetCore = rawTarget.replace(/（示例）$/, '');
+    if (rawContact) {
+      contactPerson = rawContact;
+    }
+    if (rawTarget && rawTarget !== orgNameHint && !MOCK_ORG_SUFFIX_RE.test(targetCore)) {
+      memberNameHint = rawTarget;
+    }
+  }
+
+  if (!memberNameHint) {
+    // 若存在「催缴/催收/提醒/核对 <会员> 的会费/余款」，优先提取被催缴会员
+    const dunningMemberMatch =
+      /(?:催缴|催收|提醒|核对)\s*([\u4e00-\u9fa5A-Za-z0-9]{2,14}(?:（示例）)?)(?=的?(?:会费|余款|欠款|年费|缴费|应缴))/.exec(
+        utterance,
+      );
+    if (dunningMemberMatch && dunningMemberMatch[1]) {
+      const cleanedTarget = dunningMemberMatch[1].replace(MOCK_LEADING_VERB_RE, '').trim();
+      const targetCore = cleanedTarget.replace(/（示例）$/, '');
+      if (cleanedTarget && cleanedTarget !== orgNameHint && !MOCK_ORG_SUFFIX_RE.test(targetCore)) {
+        memberNameHint = cleanedTarget;
+      }
+    }
+  }
+
+  if (!memberNameHint) {
+    const samplePersonAfterVerb =
+      /(?:联系了?|致电|打给|拜访了?|走访了?|面谈了?|问了?|跟|给|和|向|找到)\s*([\u4e00-\u9fa5A-Za-z0-9]{2,12}（示例）)/.exec(
+        utterance,
+      );
+    const allSamplePersons = [...utterance.matchAll(/([\u4e00-\u9fa5A-Za-z0-9]{2,24}（示例）)/g)]
+      .map((m) => (m[1] ?? '').replace(MOCK_LEADING_VERB_RE, '').trim())
+      .filter((name) => {
+        const core = name.replace(/（示例）$/, '');
+        return name.length > 0 && name !== orgNameHint && !MOCK_ORG_SUFFIX_RE.test(core);
+      });
+
+    const firstAfterVerb = samplePersonAfterVerb?.[1]
+      ?.replace(MOCK_LEADING_VERB_RE, '')
+      .trim();
+    if (firstAfterVerb && MOCK_CONTACT_ROLE_TITLE_RE.test(firstAfterVerb)) {
+      if (!contactPerson) {
+        contactPerson = firstAfterVerb;
+      }
+      const nonRoleMember = allSamplePersons.find(
+        (name) => name !== firstAfterVerb && !MOCK_CONTACT_ROLE_TITLE_RE.test(name),
+      );
+      if (nonRoleMember) {
+        memberNameHint = nonRoleMember;
+      }
+    } else if (firstAfterVerb) {
+      const coreWithoutSample = firstAfterVerb.replace(/（示例）$/, '');
+      if (firstAfterVerb !== orgNameHint && !MOCK_ORG_SUFFIX_RE.test(coreWithoutSample)) {
+        memberNameHint = firstAfterVerb;
+      }
+    } else if (allSamplePersons.length > 0) {
+      const nonRoleMember = allSamplePersons.find((name) => !MOCK_CONTACT_ROLE_TITLE_RE.test(name));
+      memberNameHint = nonRoleMember ?? allSamplePersons[0] ?? null;
     }
   }
 
@@ -1125,7 +1219,13 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
             !MOCK_MEMBER_STOPWORDS_RE.test(candidate) &&
             !MOCK_ORG_SUFFIX_RE.test(candidate)
           ) {
-            memberNameHint = candidate;
+            if (MOCK_CONTACT_ROLE_TITLE_RE.test(candidate)) {
+              if (!contactPerson) {
+                contactPerson = candidate;
+              }
+            } else {
+              memberNameHint = candidate;
+            }
           }
         }
       }
@@ -1133,14 +1233,16 @@ function parseMockCommunicationUtterance(userPrompt: string): Record<string, unk
   }
 
   // 8. 提取联系人
-  let contactPerson: string | null = null;
-  const contactRoleMatch = /(?:的财务|的会计|的助理|的秘书|联系人)\s*([\u4e00-\u9fa5]{2,4}(?:（示例）)?)/.exec(
-    utterance,
-  );
-  if (contactRoleMatch && contactRoleMatch[1]) {
-    contactPerson = contactRoleMatch[1].trim();
-  } else if (memberNameHint && memberNameHint.length >= 2) {
-    contactPerson = memberNameHint;
+  if (!contactPerson) {
+    const contactRoleMatch =
+      /(?:的财务|的会计|的助理|的秘书|联系人)\s*([\u4e00-\u9fa5]{2,4}(?:（示例）)?)/.exec(
+        utterance,
+      );
+    if (contactRoleMatch && contactRoleMatch[1]) {
+      contactPerson = contactRoleMatch[1].trim();
+    } else if (memberNameHint && memberNameHint.length >= 2) {
+      contactPerson = memberNameHint;
+    }
   }
 
   return {

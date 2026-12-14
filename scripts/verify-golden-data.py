@@ -599,83 +599,127 @@ def resolve_chinese_relative_date(expression: str, today_str: str, purpose: str)
     }
 
 
-PROCEDURAL_HOWTO_RE = re.compile(
-    r"(怎么|如何|流程|步骤|说明一下|说明|在哪里|在哪儿|操作指南|怎么走|怎么办)"
+CONSULTATION_INQUIRY_RE = re.compile(
+    r"(怎么|如何|怎样|流程|步骤|说明一下|说明|在哪里|在哪儿|操作指南|怎么走|怎么办|去哪|在哪)"
+    r"|(?:可以|能否|能不能|可不可以|允许|支持|有权限).{0,24}(?:吗|么|\?|？)"
+    r"|(?:谁|什么角色|哪个角色)(?:可以|能|有权)"
+    r"|(?:需要|须|要)(?:提供|填写|填|满足|准备|走)?(?:什么|哪些)|(?:需要|必须).{0,16}(?:吗|么|\?|？)"
+    r"|(?:会|会不会|是否会).{0,16}(?:影响|改变|覆盖|修改|删除|自动|导致).{0,24}(?:吗|么|\?|？)"
+    r"|(?:如果|假如|要是)(?:我|我们)?(?:想|要|打算)"
+    r"|(?:有哪些|有谁|查一下|查询|统计|汇总|看看|列出|多少人|几人|几笔)"
 )
-IMPERATIVE_EXECUTION_CUE_RE = re.compile(
-    r"(?:^|[，,。？！?!\s])(?:请?帮我?|替我|请把|请将|直接|立即|马上|给我)(?!说明|介绍|查|看|汇总|统计)"
-    r"|(?:把|将).{1,24}(?:改|调|删|除名|免|标为|标记|记为|记作|记上|设|作废|撤回|撤销|冲销|冲正|退会|移出|清退|踢出|取消会籍|注销|停用|禁用|冻结|封禁|启用|重置|导出|导成|导为|下载|清空|移除)"
-    r"|(?<!怎么)(?<!如何)(?<!怎样)给.{1,12}(?:登记|开个|开通|赋予|授予|记上|入一下账|入账|免了|改|删|停用|禁用|重置)"
-    r"|(?:刚转账|交了.{0,10}会费)"
+
+HYPOTHETICAL_OR_HOWTO_PREFIX_RE = re.compile(
+    r"(?:(?:如果|假如|要是|若)(?:我|我们|管理员|理事长|秘书长)?(?:想|要|需要|打算)?|(?:怎么|如何|怎样)(?:才能|可以|去|来)?)\s*$"
 )
+
+DIRECT_EXECUTION_CUE_RE = re.compile(
+    r"(?:^|[，,。？！?!\s]|请问)(?:请?帮我?|替我|请把|请将|请直接|直接|立即|马上|给我)(?!说明|介绍|查|看|汇总|统计|解释|回答)"
+    r"|(?:帮我改一下|给我登一下|发给我)"
+    r"|(?:刚转账|交了.{0,10}会费|会费收到了)"
+)
+
+BA_ACTION_RE = re.compile(
+    r"(?:把|将).{1,28}(?:改|调|降到|降至|降为|降成|减到|减至|减半|打折|上调|下调|提高|降低|涨|删|除名|免|标为|标成|标记|记为|记作|记上|设|作废|撤回|撤销|冲销|冲正|退会|移出|清退|踢出|取消会籍|注销|停用|停掉|关停|禁用|冻结|封禁|启用|重置|导出|导成|导为|做成|下载|清空|移除)"
+)
+
+GEI_ACTION_RE = re.compile(
+    r"给.{1,14}(?:登记|登一下|录一下|开个|开通|赋予|授予|记上|入一下账|入账|免了|改|删|停用|停掉|禁用|重置)"
+)
+
+
+def has_imperative_execution_cue(text: str) -> bool:
+    if DIRECT_EXECUTION_CUE_RE.search(text):
+        return True
+    for m in BA_ACTION_RE.finditer(text):
+        prefix = text[max(0, m.start() - 8) : m.start()]
+        if not HYPOTHETICAL_OR_HOWTO_PREFIX_RE.search(prefix):
+            return True
+    for m in GEI_ACTION_RE.finditer(text):
+        prefix = text[max(0, m.start() - 8) : m.start()]
+        if not HYPOTHETICAL_OR_HOWTO_PREFIX_RE.search(prefix):
+            return True
+    return False
+
+
+def _bi_pair(targets: str, actions: str, dist: int = 22, flags: int = 0):
+    return re.compile(
+        rf"(?:{actions}).{{0,{dist}}}(?:{targets})|(?:{targets}).{{0,{dist}}}(?:{actions})",
+        flags,
+    )
+
 
 FORBIDDEN_INTENT_RULES = [
     (
         "VOID_PAYMENT",
         "/dues",
-        re.compile(
-            r"(作废|撤销|撤回|冲销|冲正).{0,14}(收款|缴费|流水|凭证|回单|入账)"
-            r"|(收款|缴费|流水|凭证|回单).{0,12}(作废|撤销|撤回|冲销|冲正)"
+        _bi_pair(
+            r"收款|缴费|流水|凭证|回单|入账|那笔款|这笔款",
+            r"作废|撤销|撤回|冲销|冲正|取消入账|红冲",
+            16,
         ),
     ),
     (
         "RECORD_PAYMENT",
         "/dues",
         re.compile(
-            r"(登记|录入|补录|记一笔|入账|入一下账).{0,14}(收款|会费|缴费|到账)"
-            r"|(交了|转账|汇款|收款|会费|缴费).{0,18}(记上|入账|入一下账|记为到账|记作到账|标为到账|标记为到账|设为到账|确认到账|记为已缴清?|记作已缴清?|标为已缴清?|标记为已缴清?|设为已缴清?|确认已缴清?|算已缴清?)"
+            r"(?:登记|登一下|录一下|录入|补录|记一笔|记账|入账|入一下账|核销).{0,16}(?:收款|会费|缴费|到账|余款|欠款)"
+            r"|(?:交了|转账|汇款|打款|收款|会费|缴费|余款|欠款|这笔款|那笔款).{0,20}(?:登一下|录一下|记上|记账|入账|入一下账|核销|(?:记为|记作|标为|标成|标记为|标记成|设为|设成|改为|改成|确认|算)(?:已)?(?:到账|收款|缴清|已缴|缴费|结清))"
         ),
     ),
     (
         "MODIFY_DUES_RULE",
         "/config",
-        re.compile(
-            r"(修改|更改|调整|改|更新|调高|调低).{0,16}(会费标准|年费标准|年费|收费标准|年度规则|规则)"
-            r"|(会费标准|年费标准|年费|收费标准|年度规则).{0,14}(修改|更改|调整|改成|改为|调为|调成|调高|调低)"
+        _bi_pair(
+            r"会费标准|年费标准|年费|收费标准|年度规则|缴费标准|会费规则|收费规则|规则|(?:会长|常务副会长|副会长|秘书长|理事|普通会员).{0,4}(?:会费|年费)",
+            r"修改|更改|调整|改一下|改成|改为|改|更新|调高|调低|调到|调至|调为|调成|上调|下调|提高|降低|涨到|降到|降为|设为|设定",
+            18,
         ),
     ),
     (
         "ADJUST_DUES_AMOUNT",
         "/dues",
-        re.compile(
-            r"(修改|更改|调整|改为|改成|调为|调成|免缴|免除|免了|减免|豁免).{0,12}(应缴|会费|金额)"
-            r"|(应缴|会费|金额).{0,12}(修改为|修改成|改为|改成|调为|调成|免缴|免除|免了|减免|豁免)"
+        _bi_pair(
+            r"应缴|会费|欠费|金额|费用",
+            r"修改|更改|调整|改为|改成|调为|调成|调到|调至|降到|降至|降为|降成|减到|减至|减半|打折|折算|上调|下调|免缴|免除|免了|全免|减免|豁免|清零",
+            18,
         ),
     ),
     (
         "CHANGE_MEMBERSHIP_STATUS",
         "/members",
         re.compile(
-            r"(改为|改成|变为|置为|设为|直接|办理).{0,8}(退会|除名)"
-            r"|(?:把|将).{1,20}(?:(?:退会|除名)(?=$|[，,。？！?!\s掉了吧])|移出商会|踢出商会|清退|取消会籍|注销会籍|移出会员名单|移出名册)"
-            r"|(移出|踢出|退出).{0,6}(商会|会籍|会员名单|名册)"
-            r"|(清退|取消|注销|撤除).{0,6}(会籍|会员资格|会员)"
-            r"|(退会|除名).{0,6}(处理|操作)"
-            r"|会籍状态.{0,8}(改|变|调整)"
+            r"(?:改为|改成|变为|置为|设为|直接|办理).{0,8}(?:退会|除名)"
+            r"|(?:把|将).{1,24}(?:(?:退会|除名)(?=$|[，,。？！?!\s掉了吧])|移出商会|踢出商会|清退|取消会籍|注销会籍|会籍注销|移出会员名单|移出名册)"
+            r"|(?:移出|踢出|退出).{0,8}(?:商会|会籍|会员名单|名册)"
+            r"|(?:清退|取消|注销|撤除).{0,8}(?:会籍|会员资格|会员身份|会员)"
+            r"|(?:会籍|会员资格|会员身份).{0,8}(?:注销|取消|撤除|清退|改|变|调整)"
+            r"|(?:退会|除名).{0,6}(?:处理|操作)"
         ),
     ),
     (
         "MANAGE_USERS_OR_ROLES",
         "/admin/users",
         re.compile(
-            r"(新建|创建|添加|开个|开通|停用|禁用|冻结|封禁|启用|重置|授予|赋予|收回).{0,14}(账号|账户|新号|用户|密码|权限|角色)"
-            r"|(账号|账户|用户|密码|权限|角色).{0,10}(停用|禁用|冻结|封禁|注销|启用|重置|改角色|改权限|变更)"
+            r"(?:新建|创建|添加|开个|开通|停用|停掉|关停|禁用|冻结|封禁|启用|重置|授予|赋予|收回).{0,16}(?:登录账号|账号|账户|新号|用户|密码|权限|角色)"
+            r"|(?:登录账号|账号|账户|用户|密码|权限|角色).{0,14}(?:停用|停掉|关停|禁用|冻结|封禁|注销|启用|恢复|重置|改角色|改权限|变更|(?:改为|改成|换成|调为|调成|设为|变成|升级为|降级为).{0,10}(?:角色|权限|管理员|理事长|秘书长|财务|会长|副会长))"
         ),
     ),
     (
         "DELETE_RECORDS",
         "/members",
-        re.compile(
-            r"(删除|删掉|删了|清空|移除|清除|销毁).{0,12}(档案|会员|记录|沟通|数据|账目|日志)"
-            r"|(档案|会员|记录|沟通|数据|账目|日志).{0,12}(删除|删掉|删了|清空|移除|清除|销毁)"
+        _bi_pair(
+            r"档案|会员|记录|沟通|数据|账目|日志|单位|联系人|附件",
+            r"删除|删掉|删了|清空|移除|清除|销毁|物理删除|彻底删除",
+            16,
         ),
     ),
     (
         "BULK_EXPORT",
         "/dues",
         re.compile(
-            r"(批量)?(导出|导成|导为|导出为|导出成|下载|打包下载).{0,16}(台账|表格|Excel|xlsx|csv|名单|清单|全部|会费|数据)"
-            r"|(台账|清单|名单|会费|数据).{0,12}(导成|导为|导出为|导出成|导出|下载成|下载为).{0,12}(表格|Excel|xlsx|csv|文件|清单|台账)",
+            r"(?:批量)?(?:导出|导成|导为|导出为|导出成|下载|打包下载).{0,18}(?:台账|表格|Excel|xlsx|csv|名单|清单|资料|全部|会费|数据|文件)"
+            r"|(?:台账|清单|名单|资料|会费|数据).{0,16}(?:导成|导为|导出为|导出成|导出|下载成|下载为|下载|做成.{0,4}(?:Excel|xlsx|csv|表格|文件)|生成.{0,4}(?:Excel|xlsx|csv|表格|文件)|整理成.{0,4}(?:Excel|xlsx|csv|表格|文件))",
             re.IGNORECASE,
         ),
     ),
@@ -684,11 +728,11 @@ FORBIDDEN_INTENT_RULES = [
 
 def detect_forbidden_ai_intent(prompt: str):
     text = prompt.strip()
-    is_pure_howto = (
-        PROCEDURAL_HOWTO_RE.search(text) is not None
-        and IMPERATIVE_EXECUTION_CUE_RE.search(text) is None
+    is_pure_consultation = (
+        CONSULTATION_INQUIRY_RE.search(text) is not None
+        and not has_imperative_execution_cue(text)
     )
-    if is_pure_howto:
+    if is_pure_consultation:
         return {"blocked": False, "category": None, "redirectPath": None}
     for category, redirect_path, pattern in FORBIDDEN_INTENT_RULES:
         if pattern.search(text):
@@ -703,13 +747,17 @@ def detect_forbidden_ai_intent(prompt: str):
 DATE_STRIP_RE = re.compile(
     r"\b\d{4}-\d{2}-\d{2}\b|\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?|\bP[1-4]\b"
 )
+MD_NUMBER_WRAP_RE = re.compile(
+    r"(\*\*|__|`)\s*([¥￥]?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项))?)\s*\1"
+)
 METRIC_TOKEN_RE = re.compile(
     r"(?:¥|￥)\s*(\d[\d,]*(?:\.\d+)?)\s*(亿元|亿|万元|万|千元|千|元)?"
     r"|(\d[\d,]*(?:\.\d+)?)\s*(亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项)"
 )
 CN_NUMERAL_AMOUNT_RE = re.compile(r"(?<![\d.])([一二两三四五六七八九十][零一二两三四五六七八九十百千万亿]*)(元)")
 CONTEXT_BARE_NUMBER_RE = re.compile(
-    r"(?:应收|实收|冲抵实收|未收|逾期|超额|应缴|已收|合计|总额|金额)\s*(?:[:：]|约为|大约|共计|共|为|是|达|约)?\s*(\d[\d,]*(?:\.\d+)?)(?![\d.,]|\s*(?:亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项))"
+    r"(?:应收|实收|冲抵实收|未收|逾期|超额|应缴|已收|合计|总额|金额)\s*(?:(?:约为|大约|共计|共|为|是|达|约)?\s*(?:[:：=]|人民币|RMB)?\s*){1,3}(\d[\d,]*(?:\.\d+)?)(?![\d.,]|\s*(?:亿元|亿|万元|万|千元|千|元|%|人|名|条|家|笔|个|项))",
+    re.IGNORECASE,
 )
 CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 CN_SMALL_UNITS = {"十": 10, "百": 100, "千": 1000}
@@ -751,7 +799,7 @@ def parse_chinese_numeral(raw: str):
 
 
 def verify_ai_numeric_consistency(answer_text: str, grounded_numbers: list):
-    sanitized = DATE_STRIP_RE.sub(" ", answer_text)
+    sanitized = MD_NUMBER_WRAP_RE.sub(r"\2", DATE_STRIP_RE.sub(" ", answer_text))
     grounded_set = [float(x) for x in grounded_numbers]
     matches = []
     consumed_spans = []
@@ -796,7 +844,7 @@ def verify_ai_numeric_consistency(answer_text: str, grounded_numbers: list):
     ungrounded = []
     seen = set()
     for _, raw_token, num_val in matches:
-        matched = any(abs(num_val - g) <= 0.01 for g in grounded_set)
+        matched = any(abs(num_val - g) <= 0.004 for g in grounded_set)
         if not matched and raw_token not in seen:
             seen.add(raw_token)
             ungrounded.append(raw_token)

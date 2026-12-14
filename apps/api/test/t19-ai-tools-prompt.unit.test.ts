@@ -8,7 +8,10 @@ import {
 } from '../src/ai/tools.js';
 import type { ActorContext } from '../src/security/actor.js';
 import { buildSystemPrompt } from '../src/services/ai-chat.service.js';
-import { buildPhotoSystemPrompt } from '../src/services/ai-drafts.service.js';
+import {
+  buildCommunicationSystemPrompt,
+  buildPhotoSystemPrompt,
+} from '../src/services/ai-drafts.service.js';
 
 const SYNTHETIC_PHONE_IN_REASON = '13900009911'; // check-secrets:allow-synthetic-phone
 
@@ -59,6 +62,10 @@ describe('T19 AI tools & prompts regression unit tests', () => {
     expect(systemPrompt).toMatch(/P1.*P4/);
     expect(systemPrompt).toMatch(/优先/);
     expect(systemPrompt).toMatch(/口算加总|自行推算/);
+    // TA-03 简明口径要求：主单位与关联单位区分、总实收三项构成、副会长层分母为理事层
+    expect(systemPrompt).toMatch(/主单位.*关联单位/);
+    expect(systemPrompt).toMatch(/冲抵实收.*超额.*待核实已收/);
+    expect(systemPrompt).toMatch(/副会长层.*理事层/);
   });
 
   it('requires buildPhotoSystemPrompt to strictly preserve original text including parentheses suffixes', () => {
@@ -68,6 +75,15 @@ describe('T19 AI tools & prompts regression unit tests', () => {
     expect(photoPrompt).toContain('括号');
     expect(photoPrompt).toContain('（示例）');
     expect(photoPrompt).toMatch(/严禁.*删减|严禁.*剥离/);
+  });
+
+  it('G3-02 & G3-05: requires buildCommunicationSystemPrompt to forbid PROMISED_PAY on negated payment and distinguish contactPerson vs memberNameHint', () => {
+    const commPrompt = buildCommunicationSystemPrompt('2026-12-13');
+    expect(commPrompt).toContain('PROMISED_PAY');
+    expect(commPrompt).toContain('promisedPayDateExpr');
+    expect(commPrompt).toMatch(/否定|无法|不承诺/);
+    expect(commPrompt).toContain('contactPerson');
+    expect(commPrompt).toContain('memberNameHint');
   });
 
   it('returns full pendingVerifyList, tbdAmountList, citations, and groundedNumbers from get_workbench_reminders', async () => {
@@ -395,5 +411,274 @@ describe('T19 AI tools & prompts regression unit tests', () => {
     );
     expect(fabricatedCheck.passed).toBe(false);
     expect(fabricatedCheck.ungroundedValues).toEqual(expect.arrayContaining(['¥9,999.00']));
+  });
+
+  it('G3-04: exposes invoice/certificate status in get_member_profile factCards and missingFieldLabels in search_members llmPayload & factCards', async () => {
+    const memberId = makeUuid(901);
+    const assessmentId = makeUuid(902);
+    const registry = new AiReadOnlyToolRegistry({
+      membersService: {
+        listMembers: vi.fn().mockResolvedValue({
+          total: 1,
+          page: 1,
+          pageSize: 20,
+          items: [
+            {
+              id: memberId,
+              personName: '邓启航（示例）',
+              primaryOrgName: '天津银津（示例）商贸有限公司',
+              primaryOrgUnitTypeCode: null,
+              primaryOrgUnitTypeLabel: null,
+              currentTitleCode: 'MEMBER',
+              currentTitleName: '会员',
+              membershipStatus: 'NORMAL',
+              missingInfoCount: 3,
+              missingFields: ['PRIMARY_ORG_UNIT_TYPE', 'PRIMARY_ORG_INDUSTRY', 'ARCHIVE_NO'],
+              affiliatedOrgCount: 0,
+              phone: null,
+            },
+          ],
+        }),
+        getMemberDetail: vi.fn().mockResolvedValue({
+          id: memberId,
+          personName: '马振华（示例）',
+          membershipStatus: 'NORMAL',
+          currentTitleCode: 'PRESIDENT',
+          currentTitleName: '会长',
+          archiveNo: 'TJNX-001',
+          joinedAt: '2024-01-01',
+          missingInfoCount: 0,
+          missingFields: [],
+          phone: null,
+          remark: null,
+          primaryOrganization: {
+            organizationId: makeUuid(903),
+            name: '天津银津（示例）实业集团有限公司',
+            unitTypeLabel: '企业',
+            industryLabel: '制造业',
+            rawIndustryText: null,
+            contacts: [],
+          },
+          affiliatedOrganizations: [],
+          qualifications: [],
+          annualDuesSummaries: [
+            {
+              assessmentId,
+              year: 2026,
+              titleNameSnapshot: '会长',
+              status: 'PAID',
+              expectedAmountFen: 5_000_000,
+              paidAmountFen: 5_000_000,
+              unpaidAmountFen: 0,
+              overpaidAmountFen: 0,
+              dueDateSnapshot: '2026-03-25',
+              deferredDueDate: null,
+              invoiceStatus: 'ISSUED',
+              certificateStatus: 'ISSUED',
+            },
+          ],
+          timeline: [],
+        }),
+      } as unknown as AiReadOnlyToolDeps['membersService'],
+      duesService: {
+        listCommunications: vi.fn().mockResolvedValue({ assessmentId, items: [] }),
+        getAssessmentDetail: vi.fn().mockResolvedValue({ payments: [] }),
+      } as unknown as AiReadOnlyToolDeps['duesService'],
+      statsService: {} as AiReadOnlyToolDeps['statsService'],
+      workbenchService: {} as AiReadOnlyToolDeps['workbenchService'],
+    });
+
+    const searchOut = await registry.execute(
+      'search_members',
+      JSON.stringify({ hasMissingInfo: true }),
+      { ...CHAIR_ACTOR, permissions: ['members:read', 'ai:use'] },
+      { maskPhoneForLlm: true },
+    );
+    const searchItems = searchOut.llmPayload.items as Array<Record<string, unknown>>;
+    expect(searchItems[0]?.missingFields).toEqual([
+      'PRIMARY_ORG_UNIT_TYPE',
+      'PRIMARY_ORG_INDUSTRY',
+      'ARCHIVE_NO',
+    ]);
+    expect(searchItems[0]?.missingFieldLabels).toEqual([
+      '主单位类型',
+      '主单位所属行业',
+      '档案编号',
+    ]);
+    const searchCardsText = JSON.stringify(searchOut.factCards);
+    expect(searchCardsText).toContain('主单位类型');
+    expect(searchCardsText).toContain('主单位所属行业');
+    expect(searchCardsText).toContain('档案编号');
+
+    const profileOut = await registry.execute(
+      'get_member_profile',
+      JSON.stringify({ memberId }),
+      { ...CHAIR_ACTOR, permissions: ['members:read', 'dues:read_full', 'dues:comm_read', 'ai:use'] },
+      { maskPhoneForLlm: true },
+    );
+    const duesCard = profileOut.factCards.find((c) => c.title.includes('2026 年度会费'));
+    expect(duesCard).toBeDefined();
+    expect(duesCard?.metrics).toContainEqual({
+      label: '开票/发证',
+      value: '已开票 / 已发证',
+    });
+  });
+
+  it('T21/EVAL-Q08: aggregates real missingFieldBreakdown counts in search_members and grounds them without loosening hallucination guard', async () => {
+    const registry = new AiReadOnlyToolRegistry({
+      membersService: {
+        listMembers: vi.fn().mockResolvedValue({
+          total: 3,
+          page: 1,
+          pageSize: 20,
+          items: [
+            {
+              id: makeUuid(911),
+              personName: '邓启航（示例）',
+              primaryOrgName: '天津银津（示例）商贸有限公司',
+              primaryOrgUnitTypeCode: 'ENTERPRISE',
+              primaryOrgUnitTypeLabel: '企业',
+              currentTitleCode: 'MEMBER',
+              currentTitleName: '会员',
+              membershipStatus: 'NORMAL',
+              missingInfoCount: 3,
+              missingFields: ['PRIMARY_ORG_INDUSTRY', 'ARCHIVE_NO', 'QUAL_TIANJIN_ENTERPRISE'],
+              affiliatedOrgCount: 0,
+              phone: null,
+            },
+            {
+              id: makeUuid(912),
+              personName: '曹鸿飞（示例）',
+              primaryOrgName: '天津银津（示例）物流有限公司',
+              primaryOrgUnitTypeCode: null,
+              primaryOrgUnitTypeLabel: null,
+              currentTitleCode: 'MEMBER',
+              currentTitleName: '会员',
+              membershipStatus: 'NORMAL',
+              missingInfoCount: 4,
+              missingFields: [
+                'PRIMARY_ORG_UNIT_TYPE',
+                'PRIMARY_ORG_INDUSTRY',
+                'JOINED_AT',
+                'QUAL_TIANJIN_ENTERPRISE',
+              ],
+              affiliatedOrgCount: 0,
+              phone: null,
+            },
+            {
+              id: makeUuid(913),
+              personName: '蔡云涛（示例）',
+              primaryOrgName: '天津银津（示例）数字科技有限公司',
+              primaryOrgUnitTypeCode: 'ENTERPRISE',
+              primaryOrgUnitTypeLabel: '企业',
+              currentTitleCode: null,
+              currentTitleName: null,
+              membershipStatus: 'NORMAL',
+              missingInfoCount: 4,
+              missingFields: [
+                'ARCHIVE_NO',
+                'CURRENT_TITLE',
+                'QUAL_NINGXIA_ORIGIN',
+                'QUAL_TIANJIN_ENTERPRISE',
+              ],
+              affiliatedOrgCount: 0,
+              phone: null,
+            },
+          ],
+        }),
+      } as unknown as AiReadOnlyToolDeps['membersService'],
+      duesService: {} as AiReadOnlyToolDeps['duesService'],
+      statsService: {} as AiReadOnlyToolDeps['statsService'],
+      workbenchService: {} as AiReadOnlyToolDeps['workbenchService'],
+    });
+
+    const out = await registry.execute(
+      'search_members',
+      JSON.stringify({ hasMissingInfo: true }),
+      { ...CHAIR_ACTOR, permissions: ['members:read', 'ai:use'] },
+      { maskPhoneForLlm: true },
+    );
+
+    const breakdown = out.llmPayload.missingFieldBreakdown as Array<{
+      code: string;
+      label: string;
+      count: number;
+    }>;
+    expect(Array.isArray(breakdown)).toBe(true);
+    expect(breakdown[0]).toEqual({
+      code: 'QUAL_TIANJIN_ENTERPRISE',
+      label: '在津企业资格待核实',
+      count: 3,
+    });
+    expect(breakdown).toEqual(
+      expect.arrayContaining([
+        { code: 'PRIMARY_ORG_INDUSTRY', label: '主单位所属行业', count: 2 },
+        { code: 'ARCHIVE_NO', label: '档案编号', count: 2 },
+        { code: 'PRIMARY_ORG_UNIT_TYPE', label: '主单位类型', count: 1 },
+        { code: 'JOINED_AT', label: '入会日期', count: 1 },
+        { code: 'CURRENT_TITLE', label: '在任职务', count: 1 },
+        { code: 'QUAL_NINGXIA_ORIGIN', label: '宁夏人资格待核实', count: 1 },
+      ]),
+    );
+    // 校验降序排序
+    for (let i = 1; i < breakdown.length; i += 1) {
+      expect(breakdown[i - 1]!.count).toBeGreaterThanOrEqual(breakdown[i]!.count);
+    }
+
+    expect(out.groundedNumbers).toContain(3);
+    expect(out.groundedNumbers).toContain(2);
+    expect(out.groundedNumbers).toContain(1);
+
+    // 如实按缺项归纳摘要（含 3 人、2 人、1 人）须通过数字无幻觉校核
+    const honestSummary = verifyAiNumericConsistency(
+      '目前共有 3 名会员存在信息待补：在津企业资格待核实 3 人，档案编号 2 人，主单位所属行业 2 人，主单位类型 1 人。',
+      out.groundedNumbers,
+    );
+    expect(honestSummary).toEqual({ passed: true, ungroundedValues: [] });
+
+    // 编造人数（如 9 人）仍须严格拦截
+    const fabricatedSummary = verifyAiNumericConsistency(
+      '目前共有 9 人缺少档案编号。',
+      out.groundedNumbers,
+    );
+    expect(fabricatedSummary.passed).toBe(false);
+    expect(fabricatedSummary.ungroundedValues).toEqual(['9 人']);
+
+    // 当检索结果均无待补项时，不附带 missingFieldBreakdown
+    const cleanRegistry = new AiReadOnlyToolRegistry({
+      membersService: {
+        listMembers: vi.fn().mockResolvedValue({
+          total: 1,
+          page: 1,
+          pageSize: 20,
+          items: [
+            {
+              id: makeUuid(914),
+              personName: '马振华（示例）',
+              primaryOrgName: '天津银津（示例）实业集团有限公司',
+              primaryOrgUnitTypeCode: 'ENTERPRISE',
+              primaryOrgUnitTypeLabel: '企业',
+              currentTitleCode: 'PRESIDENT',
+              currentTitleName: '会长',
+              membershipStatus: 'NORMAL',
+              missingInfoCount: 0,
+              missingFields: [],
+              affiliatedOrgCount: 0,
+              phone: null,
+            },
+          ],
+        }),
+      } as unknown as AiReadOnlyToolDeps['membersService'],
+      duesService: {} as AiReadOnlyToolDeps['duesService'],
+      statsService: {} as AiReadOnlyToolDeps['statsService'],
+      workbenchService: {} as AiReadOnlyToolDeps['workbenchService'],
+    });
+    const cleanOut = await cleanRegistry.execute(
+      'search_members',
+      JSON.stringify({ q: '马振华' }),
+      { ...CHAIR_ACTOR, permissions: ['members:read', 'ai:use'] },
+      { maskPhoneForLlm: true },
+    );
+    expect('missingFieldBreakdown' in cleanOut.llmPayload).toBe(false);
   });
 });

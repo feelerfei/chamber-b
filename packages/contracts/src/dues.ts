@@ -444,11 +444,9 @@ export const VoidDuesPaymentRequestSchema = z
 export type VoidDuesPaymentRequest = z.infer<typeof VoidDuesPaymentRequestSchema>;
 
 // 跨应缴凭证号拆分冲突的已用记录 DTO：按角色严格分拆 .strip()
-// 财务专用 DTO 严禁包含 memberName / memberId / personName / phone / remark
+// G3-03 / Spec 02 §2.2: 财务专用 DTO 严格收敛为 6 个核对字段，物理移除 paymentId / assessmentId / memberName 等
 export const FinanceVoucherUsageDtoSchema = z
   .object({
-    paymentId: z.string().uuid(),
-    assessmentId: z.string().uuid(),
     year: YearSchema,
     primaryOrgNameSnapshot: z.string(),
     amountFen: AmountFenPositiveSchema,
@@ -461,6 +459,8 @@ export const FinanceVoucherUsageDtoSchema = z
 export type FinanceVoucherUsageDto = z.infer<typeof FinanceVoucherUsageDtoSchema>;
 
 export const FullVoucherUsageDtoSchema = FinanceVoucherUsageDtoSchema.extend({
+  paymentId: z.string().uuid(),
+  assessmentId: z.string().uuid(),
   memberName: z.string(),
 }).strip();
 

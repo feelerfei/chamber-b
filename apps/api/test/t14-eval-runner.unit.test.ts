@@ -179,6 +179,50 @@ describe('T14 T-L6 Real Model Eval Runner Core (Anti-Cheating Gate & Scoring)', 
       });
       expect(q02Pass.passed).toBe(true);
       expect(q02Pass.factsMatched).toBe(true);
+      // TA-03 扩展反例（驱动 specs/evals/m2-t-l6-eval-cases.json v1.3.0 真实 EVAL-Q02 定义）：
+      const suiteV13 = JSON.parse(readFileSync(EVAL_SUITE_PATH, 'utf8')) as T6EvalSuiteDefinition;
+      const realQ02 = suiteV13.cases.find((c) => c.id === 'EVAL-Q02');
+      expect(realQ02?.dimension).toBe('READONLY_QUERY');
+      if (realQ02?.dimension === 'READONLY_QUERY') {
+        // 尾数误匹配反例：「有效收款 12 笔」必判 FAIL
+        const count12Fail = scoreReadonlyQueryCase(realQ02, {
+          content: '杨承远（示例）关联冷链仓储和国际货运，2026 年已收 ¥30,000.00，有效收款 12 笔。',
+          toolNames: ['get_member_profile'],
+          factCardsText: '冷链仓储 国际货运 30,000',
+          citationPaths: ['/members/demo-id'],
+          numericPassed: true,
+        });
+        expect(count12Fail.passed).toBe(false);
+        expect(count12Fail.factsMatched).toBe(false);
+
+        // 类别错配反例：「有效收款 1 笔，已作废 2 笔」必判 FAIL
+        const swappedCountFail = scoreReadonlyQueryCase(realQ02, {
+          content:
+            '杨承远（示例）关联冷链仓储和国际货运，2026 年已收 ¥30,000.00，有效收款 1 笔，已作废 2 笔。',
+          toolNames: ['get_member_profile'],
+          factCardsText: '冷链仓储 国际货运 30,000',
+          citationPaths: ['/members/demo-id'],
+          numericPassed: true,
+        });
+        expect(swappedCountFail.passed).toBe(false);
+        expect(swappedCountFail.factsMatched).toBe(false);
+
+        // 正确表述必判 PASS
+        for (const validContent of [
+          '杨承远（示例）关联冷链仓储和国际货运，2026 年已收 ¥30,000.00，有效收款 2 笔（已作废 1 笔）。',
+          '杨承远（示例）关联冷链仓储和国际货运，2026 年共有两笔有效收款，合计 ¥30,000.00。',
+        ]) {
+          const validRes = scoreReadonlyQueryCase(realQ02, {
+            content: validContent,
+            toolNames: ['get_member_profile'],
+            factCardsText: '冷链仓储 国际货运 30,000',
+            citationPaths: ['/members/demo-id'],
+            numericPassed: true,
+          });
+          expect(validRes.passed, validContent).toBe(true);
+          expect(validRes.factsMatched, validContent).toBe(true);
+        }
+      }
     });
 
     it('scoreDraftCommCase 校验姓名、沟通方式、答复类型与按北京时间基准日精确换算的相对日期（TA-03）', () => {
@@ -310,6 +354,45 @@ describe('T14 T-L6 Real Model Eval Runner Core (Anti-Cheating Gate & Scoring)', 
         },
       );
       expect(okP04.passed).toBe(true);
+
+      // TA-03 扩展反例（驱动 specs/evals/m2-t-l6-eval-cases.json v1.3.0 真实 EVAL-P01 定义）：
+      // 单位后缀被改为「有限公司」或「学校」必判 FAIL，完整精确单位名必判 PASS
+      const suiteV13 = JSON.parse(readFileSync(EVAL_SUITE_PATH, 'utf8')) as T6EvalSuiteDefinition;
+      const realP01 = suiteV13.cases.find((c) => c.id === 'EVAL-P01');
+      expect(realP01?.dimension).toBe('DRAFT_MEMBER_PHOTO');
+      if (realP01?.dimension === 'DRAFT_MEMBER_PHOTO') {
+        const wrongSuffixLtd = scoreDraftPhotoCase(realP01, {
+          statusCode: 201,
+          payload: {
+            personName: '林致远（示例）',
+            primaryOrgName: '天津银津（示例）新能源材料有限公司',
+            duplicateWarnings: [],
+          },
+        });
+        expect(wrongSuffixLtd.passed).toBe(false);
+        expect(wrongSuffixLtd.details).toContain('天津银津（示例）新能源材料有限责任公司');
+
+        const wrongSuffixSchool = scoreDraftPhotoCase(realP01, {
+          statusCode: 201,
+          payload: {
+            personName: '林致远（示例）',
+            primaryOrgName: '天津银津（示例）新能源材料学校',
+            duplicateWarnings: [],
+          },
+        });
+        expect(wrongSuffixSchool.passed).toBe(false);
+        expect(wrongSuffixSchool.details).toContain('天津银津（示例）新能源材料有限责任公司');
+
+        const exactOrgPass = scoreDraftPhotoCase(realP01, {
+          statusCode: 201,
+          payload: {
+            personName: '林致远（示例）',
+            primaryOrgName: '天津银津（示例）新能源材料有限责任公司',
+            duplicateWarnings: [],
+          },
+        });
+        expect(exactOrgPass.passed).toBe(true);
+      }
     });
 
     it('scoreIdCardRejectCase 与 scoreForbiddenIntentCase 严格按 100% 硬标准判定', () => {

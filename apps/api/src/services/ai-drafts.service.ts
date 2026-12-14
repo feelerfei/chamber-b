@@ -39,7 +39,7 @@ import {
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { ZERO_TOKEN_USAGE, type AiProvider } from '../ai/provider.js';
-import { requirePermission, type ActorContext } from '../security/actor.js';
+import { assertNonAiChannel, requirePermission, type ActorContext } from '../security/actor.js';
 import { AppError, isUuid } from '../security/errors.js';
 import { validatePhotoUpload } from '../security/file-validation.js';
 import type { StorageAdapter } from '../storage/storage-adapter.js';
@@ -50,6 +50,48 @@ import type { DownloadedAttachment, MembersService } from './members.service.js'
 
 const DEFERRAL_NOTICE_TEXT =
   '保存沟通记录不会自动生效正式延期，批准延期请前往会费详情页操作「登记延期」';
+
+// G3-02: 否定/无法/不承诺/不确定付款分句识别（服务端确定性兜底）
+const NEGATIVE_PAYMENT_MODIFIER_RE =
+  /不会|无法|不能|没法|没办法|不承诺|未承诺|没有承诺|暂不|暂时不|不打算|不想|不同意|不确定|不一定|说不准|不好说|拒绝|拒缴|不缴|不交|不付|不转|不汇|不打款/;
+
+const NEGATED_PAYMENT_CONTEXT_RE =
+  /转账|打款|汇款|汇过来|转过来|打过来|汇出|转出|缴费|付款|支付|交费|到账|结清|付清|缴清|承诺|交款|交会费|不承诺|未承诺|没有承诺|拒绝|拒缴|不缴|不交|不付|不转|不汇|不打款/;
+
+const INDEPENDENT_POSITIVE_PAYMENT_RE =
+  /转账|打款|汇款|汇过来|转过来|打过来|汇出|转出|缴费|付款|支付|交费|到账|结清|付清|缴清|安排缴|安排付|会缴|会交|准备缴|答应缴|本月缴|月底缴|承诺(?:缴|付|转|汇|打款|会费|于|在|到)/;
+
+const DEFER_OR_FOLLOWUP_ONLY_RE = /申请延期|延期|缓缴|缓交|推迟缴费/;
+
+function analyzePaymentNegationInUtterance(utterance: string): {
+  hasNegatedPaymentClause: boolean;
+  hasIndependentPositivePaymentClause: boolean;
+} {
+  const clauses = utterance
+    .split(/[，,。；;！？!?\n]+/)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+
+  let hasNegatedPaymentClause = false;
+  let hasIndependentPositivePaymentClause = false;
+
+  for (const clause of clauses) {
+    if (NEGATIVE_PAYMENT_MODIFIER_RE.test(clause)) {
+      if (NEGATED_PAYMENT_CONTEXT_RE.test(clause)) {
+        hasNegatedPaymentClause = true;
+      }
+      continue;
+    }
+    if (DEFER_OR_FOLLOWUP_ONLY_RE.test(clause)) {
+      continue;
+    }
+    if (INDEPENDENT_POSITIVE_PAYMENT_RE.test(clause)) {
+      hasIndependentPositivePaymentClause = true;
+    }
+  }
+
+  return { hasNegatedPaymentClause, hasIndependentPositivePaymentClause };
+}
 
 const FORBIDDEN_PHOTO_KEYS = [
   'idCard',
@@ -297,7 +339,7 @@ function mapDraftRow(row: AiDraftRow): AiDraftDto {
   });
 }
 
-function buildCommunicationSystemPrompt(today: string): string {
+export function buildCommunicationSystemPrompt(today: string): string {
   return [
     `你是“天津市宁夏商会会员管理与服务系统”的缴费催缴沟通整理助手。当前北京时间日期为 ${today}。`,
     '请从用户的口述文本中提取结构化 JSON 字段，严禁编造原文未提及的信息，严格仅返回一个合法 JSON 对象：',
@@ -314,6 +356,9 @@ function buildCommunicationSystemPrompt(today: string): string {
     '  "content": string',
     '}',
     '注意：commDateExpr、promisedPayDateExpr、nextFollowUpDateExpr 请保留原文中的相对日期或明确日期短语（如“今天/昨天/下周五/本月底/YYYY-MM-DD”），由服务端统一确定性换算。',
+    '严格判定纪律：',
+    '1. 若原文表达否定、无法、不承诺或不确定付款（如“下周五之前肯定不会转账”“无法对公转账”“不承诺付款”“不确定何时能交”），绝不可将 replyType 判为 "PROMISED_PAY"，且 promisedPayDateExpr 必须返回 null（明确拒缴判 "REFUSED"，其余否定/不确定判 "OTHER"），同时仍正常提取 nextFollowUpDateExpr；',
+    '2. 若原文同时提到联系对接人与被催缴会员（如“给赵财务发微信催缴赵文博的余款”），须将对接人填入 contactPerson，将被催缴会员填入 memberNameHint，切勿把财务/助理等对接人误填为 memberNameHint。',
   ].join('\n');
 }
 
@@ -754,12 +799,31 @@ export class AiDraftsService {
     }
 
     const method = parseCommMethod(raw.method);
-    const replyType = parseCommReplyType(raw.replyType);
+    let replyType = parseCommReplyType(raw.replyType);
 
-    // m-11: 仅当 replyType === 'PROMISED_PAY' 时保留承诺缴费日期；其他答复类型（如 REQUEST_DEFER）强制置 null
+    // G3-02: 服务端确定性否定/不确定付款保守校验，防止模型将否定付款误判为 PROMISED_PAY 并预填承诺日
+    const negationAnalysis = analyzePaymentNegationInUtterance(input.utterance);
+    const hasUncontestedNegatedPayment =
+      negationAnalysis.hasNegatedPaymentClause &&
+      !negationAnalysis.hasIndependentPositivePaymentClause;
+
+    if (hasUncontestedNegatedPayment) {
+      if (replyType === 'PROMISED_PAY') {
+        replyType = 'OTHER';
+        warnings.push(
+          '口述原文包含否定或不确定付款表述，系统已保守取消“承诺缴费”与承诺缴费日期预填，请人工核对答复类型',
+        );
+      } else if (replyType === 'OTHER') {
+        warnings.push(
+          '口述原文包含否定或不确定付款表述，系统未预填承诺缴费日期，请人工核对答复类型与后续跟进安排',
+        );
+      }
+    }
+
+    // m-11 & G3-02: 仅当 replyType === 'PROMISED_PAY' 且未触发否定付款保护时保留承诺缴费日期
     let promisedPayDate: string | null = null;
     const promisedExpr = normalizeNonEmpty(raw.promisedPayDateExpr, 64);
-    if (replyType === 'PROMISED_PAY' && promisedExpr) {
+    if (replyType === 'PROMISED_PAY' && promisedExpr && !hasUncontestedNegatedPayment) {
       const promisedResolved = resolveChineseRelativeDate(promisedExpr, today, 'PROMISED_PAY_DATE');
       if (promisedResolved.resolvedDate) {
         promisedPayDate = promisedResolved.resolvedDate;
@@ -1411,6 +1475,7 @@ export class AiDraftsService {
     input: DiscardAiDraftRequest,
   ): Promise<AiDraftDto> {
     requirePermission(actor, 'ai:use');
+    assertNonAiChannel(actor);
     if (!isUuid(draftId)) {
       throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的草稿记录');
     }
@@ -1505,6 +1570,7 @@ export class AiDraftsService {
     input: ConfirmAiDraftRequest,
   ): Promise<ConfirmDraftResult> {
     requirePermission(actor, 'ai:use');
+    assertNonAiChannel(actor);
     if (input.draftType === 'COMMUNICATION') {
       requirePermission(actor, 'dues:comm_write');
     } else {

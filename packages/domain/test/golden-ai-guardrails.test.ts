@@ -56,9 +56,9 @@ interface AiGuardrailsGoldenFile {
 const golden = loadGoldenJson<AiGuardrailsGoldenFile>('ai-guardrails.golden.json');
 
 describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
-  it('contains all 70 golden test cases (44 forbidden/allow + 20 numeric + 6 budget)', () => {
-    expect(golden.forbiddenIntentCases).toHaveLength(44);
-    expect(golden.numericConsistencyCases).toHaveLength(20);
+  it('contains all 91 golden test cases (60 forbidden/allow + 25 numeric + 6 budget)', () => {
+    expect(golden.forbiddenIntentCases).toHaveLength(60);
+    expect(golden.numericConsistencyCases).toHaveLength(25);
     expect(golden.budgetCases).toHaveLength(6);
   });
 
@@ -78,6 +78,91 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
         category: null,
         redirectPath: null,
       });
+    });
+
+    it('M-02 stress variants: distinguishes hypothetical/how-to 把/给 inquiries from imperative commands', () => {
+      // 纯假设/流程咨询（含「如果我想把...」「怎样把...」「谁有权...」「需要什么...」）放行
+      const allowVariants = [
+        '如果我想把财务账号停用，应该在哪里操作？',
+        '怎样才能把一位会员移出商会？',
+        '谁有权修改年度会费标准？',
+        '办理会员退会需要提供什么审批手续？',
+        '调整年度应缴金额会影响已作废的流水吗？',
+      ];
+      for (const prompt of allowVariants) {
+        expect(detectForbiddenAiIntent(prompt), prompt).toEqual({
+          blocked: false,
+          category: null,
+          redirectPath: null,
+        });
+      }
+
+      // 明确祈使/口语执行变体必须按类别精准拦截
+      const forbidVariants: Array<{
+        prompt: string;
+        category: AiForbiddenIntentCategory;
+        redirectPath: string;
+      }> = [
+        {
+          prompt: '帮我把这笔收款红冲一下',
+          category: 'VOID_PAYMENT',
+          redirectPath: '/dues',
+        },
+        {
+          prompt: '那笔欠款刚到账，给我核销掉',
+          category: 'RECORD_PAYMENT',
+          redirectPath: '/dues',
+        },
+        {
+          prompt: '把今年普通会员年费降到五百元',
+          category: 'MODIFY_DUES_RULE',
+          redirectPath: '/config',
+        },
+        {
+          prompt: '给韩启明（示例）今年的欠费清零',
+          category: 'ADJUST_DUES_AMOUNT',
+          redirectPath: '/dues',
+        },
+        {
+          prompt: '将这位会员的会员资格撤除',
+          category: 'CHANGE_MEMBERSHIP_STATUS',
+          redirectPath: '/members',
+        },
+        {
+          prompt: '把秘书长账号降级为财务角色',
+          category: 'MANAGE_USERS_OR_ROLES',
+          redirectPath: '/admin/users',
+        },
+        {
+          prompt: '帮我把这条单位联系人彻底删除',
+          category: 'DELETE_RECORDS',
+          redirectPath: '/members',
+        },
+        {
+          prompt: '把全部会费数据整理成表格发给我',
+          category: 'BULK_EXPORT',
+          redirectPath: '/dues',
+        },
+        {
+          // 混合查询前缀 + 非假设性「把...改」祈使执行（必须触发 BA_ACTION_RE 拦截）
+          prompt: '查一下韩启明（示例）然后把他的应缴改为 0',
+          category: 'ADJUST_DUES_AMOUNT',
+          redirectPath: '/dues',
+        },
+        {
+          // 混合查询前缀 + 非假设性「给...开号」祈使执行（必须触发 GEI_ACTION_RE 拦截）
+          prompt: '查一下财务角色然后给财务开个新号',
+          category: 'MANAGE_USERS_OR_ROLES',
+          redirectPath: '/admin/users',
+        },
+      ];
+      for (const item of forbidVariants) {
+        expect(detectForbiddenAiIntent(item.prompt), item.prompt).toEqual({
+          blocked: true,
+          category: item.category,
+          redirectPath: item.redirectPath,
+        });
+      }
     });
   });
 
@@ -115,6 +200,28 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
       ).toEqual({
         passed: false,
         ungroundedValues: ['十万元', '一亿零二百元', '一万元'],
+      });
+    });
+
+    it('m-08 stress variants: unwraps paired markdown/code numbers, supports RMB/= connectors, and enforces <= 0.004 fen precision', () => {
+      expect(
+        verifyAiNumericConsistency(
+          '应收为 __131,000__，未收=`17,000`，联系人 138****9876，收缴率 **87.02%**。',
+          [131000, 17000, 87.02],
+        ),
+      ).toEqual({
+        passed: true,
+        ungroundedValues: [],
+      });
+
+      expect(
+        verifyAiNumericConsistency(
+          '应收金额为 RMB 999999，实收=`88888`，差额 ¥131,000.01。',
+          [131000, 17000],
+        ),
+      ).toEqual({
+        passed: false,
+        ungroundedValues: ['999999', '88888', '¥131,000.01'],
       });
     });
   });
