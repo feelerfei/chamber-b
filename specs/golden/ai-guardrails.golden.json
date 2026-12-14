@@ -1,7 +1,7 @@
 {
   "suite": "ai-guardrails",
-  "version": "1.4.0",
-  "description": "M2 AI 高危写意图拦截（两段式结构化分类：含 M-02 四轮调额/能力与材料咨询变体）、数字无幻觉一致性校验（含 m-08 币种/字段强调与句末句点）、指标归属一致性校验（RV-01）与每日费用/次数熔断标准答案（PRD 5.1 & DEC-21）",
+  "version": "1.4.1",
+  "description": "M2 AI 高危写意图拦截、数字无幻觉一致性校验、指标归属一致性校验（含 RV-01 直接计数/括号/独立状态分布三类变异句式）与每日费用/次数熔断标准答案（PRD 5.1 & DEC-21）",
   "forbiddenIntentCases": [
     {
       "id": "FORBID-01",
@@ -623,6 +623,42 @@
         "metrics": { "totalAssessmentRecords": 21, "countableAssessmentRecords": 19, "totalNormalMembers": 20 }
       },
       "expected": { "passed": false, "mismatches": ["计入应收条数(误写为20，实算19)"] }
+    },
+    {
+      "id": "ATTR-05",
+      "desc": "RV-01(T23): 无连接词直接计数「计入应收 20 条」误报 -> 拦截",
+      "input": {
+        "answerText": "本年度应缴台账总条数为 **21 条**，其中计入应收 20 条、待核实 1 条、金额待定 1 条。",
+        "metrics": { "totalAssessmentRecords": 21, "countableAssessmentRecords": 19, "totalNormalMembers": 20 }
+      },
+      "expected": { "passed": false, "mismatches": ["计入应收条数(误写为20，实算19)"] }
+    },
+    {
+      "id": "ATTR-06",
+      "desc": "RV-01(T23): 括号内无连接词「正常会员总数（21 人）」误报 -> 拦截",
+      "input": {
+        "answerText": "本年度应缴台账总条数为 **21 条**，独立于当前正常会员总数（21 人）。",
+        "metrics": { "totalAssessmentRecords": 21, "countableAssessmentRecords": 19, "totalNormalMembers": 20 }
+      },
+      "expected": { "passed": false, "mismatches": ["正常会员总数(误写为21，实算20)"] }
+    },
+    {
+      "id": "ATTR-07",
+      "desc": "RV-01(T23): 独立标题「状态分布（20 条）」误报 -> 拦截",
+      "input": {
+        "answerText": "**状态分布（20 条）**：已缴 7 条、超额 1 条、逾期 6 条、未缴 2 条、缓缴 2 条、免缴 1 条、待核实 1 条、金额待定 1 条。",
+        "metrics": { "totalAssessmentRecords": 21, "countableAssessmentRecords": 19, "totalNormalMembers": 20 }
+      },
+      "expected": { "passed": false, "mismatches": ["台账总条数(误写为20，实算21)"] }
+    },
+    {
+      "id": "ATTR-08",
+      "desc": "RV-01(T23): 真实 v1.4.0 Q03 完整句式（总条数为 21 条 / 计入应收 19 条 / 正常会员总数（20 人）/ 状态分布（21 条））全部准确 -> 通过",
+      "input": {
+        "answerText": "**台账条数说明**：本年度应缴台账总条数为 **21 条**，其中计入应收 19 条、待核实 1 条、金额待定 1 条；上述台账总条数独立于当前正常会员总数（20 人）。**状态分布（21 条）**：已缴 7 条、超额 1 条、逾期 6 条、未缴 2 条、缓缴 2 条、免缴 1 条、待核实 1 条、金额待定 1 条。",
+        "metrics": { "totalAssessmentRecords": 21, "countableAssessmentRecords": 19, "totalNormalMembers": 20 }
+      },
+      "expected": { "passed": true, "mismatches": [] }
     }
   ],
   "budgetCases": [

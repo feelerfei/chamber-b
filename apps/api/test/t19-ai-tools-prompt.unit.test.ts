@@ -1,17 +1,34 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { WorkbenchRemindersResponseData } from '@chamber/contracts';
 import { verifyAiNumericConsistency } from '@chamber/domain';
+import type { Pool, PoolClient } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  scoreReadonlyQueryCase,
+  type T6EvalSuiteDefinition,
+} from '../../../scripts/t-l6-eval-core.js';
+import { ZERO_TOKEN_USAGE, type AiProvider } from '../src/ai/provider.js';
 import {
   AI_READONLY_TOOL_DEFINITIONS,
   AiReadOnlyToolRegistry,
   type AiReadOnlyToolDeps,
 } from '../src/ai/tools.js';
 import type { ActorContext } from '../src/security/actor.js';
-import { buildSystemPrompt } from '../src/services/ai-chat.service.js';
+import { AiChatService, buildSystemPrompt } from '../src/services/ai-chat.service.js';
 import {
   buildCommunicationSystemPrompt,
   buildPhotoSystemPrompt,
 } from '../src/services/ai-drafts.service.js';
+import type { AiUsageService } from '../src/services/ai-usage.service.js';
+import type { AuditService } from '../src/services/audit.service.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '../../..');
+const EVAL_SUITE_PATH = path.join(REPO_ROOT, 'specs', 'evals', 'm2-t-l6-eval-cases.json');
+const EVAL_ARCHIVE_PATH = path.join(REPO_ROOT, 'reviews', 't-l6-eval-latest.json');
 
 const SYNTHETIC_PHONE_IN_REASON = '13900009911'; // check-secrets:allow-synthetic-phone
 
@@ -769,5 +786,311 @@ describe('T19 AI tools & prompts regression unit tests', () => {
       countableAssessmentRecords: 19,
       totalNormalMembers: 20,
     });
+  });
+
+  it('T23 / RV-01: catches all 4 single-number metric attribution mutations on real v1.4.0 EVAL-Q03 excerpt and old v1.3.0 wrong text through AiChatService.chat + scoreReadonlyQueryCase while passing v1.4.0 original', async () => {
+    const evalSuite = JSON.parse(readFileSync(EVAL_SUITE_PATH, 'utf8')) as T6EvalSuiteDefinition;
+    const realQ03Case = evalSuite.cases.find((c) => c.id === 'EVAL-Q03');
+    expect(realQ03Case?.dimension).toBe('READONLY_QUERY');
+    if (realQ03Case?.dimension !== 'READONLY_QUERY') {
+      throw new Error('EVAL-Q03 case missing from specs/evals/m2-t-l6-eval-cases.json');
+    }
+
+    const archive = JSON.parse(readFileSync(EVAL_ARCHIVE_PATH, 'utf8')) as {
+      cases: Array<{ id: string; answerExcerpt?: string }>;
+    };
+    const v140Q03Excerpt = archive.cases.find((c) => c.id === 'EVAL-Q03')?.answerExcerpt ?? '';
+    expect(v140Q03Excerpt).toContain('总条数为 **21 条**');
+    expect(v140Q03Excerpt).toContain('计入应收 19 条');
+    expect(v140Q03Excerpt).toContain('正常会员总数（20 人）');
+    expect(v140Q03Excerpt).toContain('状态分布（21 条）');
+
+    const v130WrongQ03Excerpt = [
+      '**2026 年度全商会会费收缴汇总（截至 2026-12-14）**',
+      '',
+      '| 项目 | 金额 |',
+      '|---|---|',
+      '| 应收总额 | ¥131,000.00 |',
+      '| 冲抵实收 | ¥114,000.00 |',
+      '| 未收 | ¥17,000.00（其中逾期未收 ¥11,000.00） |',
+      '| 超额 | ¥2,000.00 |',
+      '| 待核实已收 | ¥1,000.00 |',
+      '| **总实收**（冲抵实收 + 超额 + 待核实已收） | **¥117,000.00** |',
+      '| **收缴率** | **87.02%** |',
+      '',
+      '**台账状态分布（共 20 条）**：已缴 7、逾期 6、缓缴 2、已缴并超额 1、免缴 1、待核实 1、金额待定 1、未缴 2。',
+      '',
+      '**职务比例提示**（正常会员总数 20 人为基数）：',
+      '- 理事层：现 9 人，上限 6 人（以正常会员总数 20 人除以 3 计算得出）——**已超限**；',
+      '- 副会长层：现 3 人，上限 3 人（以理事层人数除以 3 计算得出）——未超限。',
+    ].join('\n');
+
+    const statsOverview2026 = {
+      year: 2026,
+      today: '2026-12-14',
+      duesSummary: {
+        totalRecords: 21,
+        countableRecords: 19,
+        receivableFen: 13_100_000,
+        appliedPaidFen: 11_400_000,
+        unpaidFen: 1_700_000,
+        overdueFen: 1_100_000,
+        overpaidFen: 200_000,
+        pendingVerifyCount: 1,
+        pendingVerifyPaidFen: 100_000,
+        tbdCount: 1,
+        totalPaidFen: 11_700_000,
+        collectionRateBasisPoints: 8702,
+        collectionRateDisplay: '87.02%',
+        statusCounts: {
+          PAID: 7,
+          OVERDUE: 6,
+          DEFERRED: 2,
+          OVERPAID: 1,
+          EXEMPT: 1,
+          PENDING_VERIFY: 1,
+          TBD: 1,
+          UNPAID: 2,
+        },
+        byTitle: [],
+      },
+      memberStructure: {
+        totalNormalMembers: 20,
+        missingUnitTypeCount: 1,
+        missingIndustryCount: 2,
+        byTitle: [],
+        byUnitType: [],
+        byIndustry: [],
+      },
+      titleRatio: {
+        ratioDivisor: 3,
+        totalNormalMembers: 20,
+        viceLayerCount: 3,
+        viceLayerLimit: 3,
+        viceLayerExceeded: false,
+        councilLayerCount: 9,
+        councilLayerLimit: 6,
+        councilLayerExceeded: true,
+      },
+    };
+
+    const runIsolatedQ03Chat = async (answerText: string, seq: number) => {
+      const convId = makeUuid(5000 + seq);
+      const userMsgId = makeUuid(6000 + seq);
+      const assistantMsgId = makeUuid(7000 + seq);
+      const now = new Date('2026-12-14T02:00:00.000Z');
+
+      const fakeClient = {
+        query: vi.fn().mockImplementation(async (sql: string, params?: unknown[]) => {
+          if (sql.includes('INSERT INTO ai_conversations')) {
+            return {
+              rows: [
+                {
+                  id: convId,
+                  user_id: String(params?.[0] ?? CHAIR_ACTOR.userId),
+                  title: String(params?.[1] ?? '新对话'),
+                  created_at: now,
+                  updated_at: now,
+                },
+              ],
+            };
+          }
+          if (sql.includes("'USER'")) {
+            return {
+              rows: [
+                {
+                  id: userMsgId,
+                  conversation_id: convId,
+                  role: 'USER' as const,
+                  content: String(params?.[1] ?? ''),
+                  tool_calls_json: null,
+                  fact_cards_json: null,
+                  citations_json: null,
+                  numeric_check_json: null,
+                  is_blocked_intent: false,
+                  created_at: now,
+                },
+              ],
+            };
+          }
+          if (sql.includes("'ASSISTANT'")) {
+            return {
+              rows: [
+                {
+                  id: assistantMsgId,
+                  conversation_id: convId,
+                  role: 'ASSISTANT' as const,
+                  content: String(params?.[1] ?? ''),
+                  tool_calls_json: JSON.parse(String(params?.[2] ?? '[]')),
+                  fact_cards_json: JSON.parse(String(params?.[3] ?? '[]')),
+                  citations_json: JSON.parse(String(params?.[4] ?? '[]')),
+                  numeric_check_json: JSON.parse(String(params?.[5] ?? 'null')),
+                  is_blocked_intent: Boolean(params?.[6]),
+                  created_at: new Date(now.getTime() + 1),
+                },
+              ],
+            };
+          }
+          return { rows: [] };
+        }),
+        release: vi.fn(),
+      } as unknown as PoolClient;
+
+      const fakePool = {
+        connect: vi.fn().mockResolvedValue(fakeClient),
+      } as unknown as Pool;
+
+      let round = 0;
+      const fakeProvider: AiProvider = {
+        mode: 'openai_compatible',
+        configured: true,
+        textModel: 'deepseek-flash',
+        visionModel: 'deepseek-flash',
+        chatWithTools: vi.fn().mockImplementation(async () => {
+          round += 1;
+          if (round === 1) {
+            return {
+              content: null,
+              toolCalls: [
+                {
+                  id: `tc-q03-${seq}`,
+                  name: 'get_annual_stats',
+                  argumentsJson: JSON.stringify({ year: 2026 }),
+                },
+              ],
+              usage: ZERO_TOKEN_USAGE,
+              model: 'deepseek-flash',
+              provider: 'openai_compatible' as const,
+            };
+          }
+          return {
+            content: answerText,
+            toolCalls: [],
+            usage: ZERO_TOKEN_USAGE,
+            model: 'deepseek-flash',
+            provider: 'openai_compatible' as const,
+          };
+        }),
+        extractStructuredJson: vi.fn(),
+        extractFromImage: vi.fn(),
+      };
+
+      const toolRegistry = new AiReadOnlyToolRegistry({
+        membersService: {} as AiReadOnlyToolDeps['membersService'],
+        duesService: {} as AiReadOnlyToolDeps['duesService'],
+        workbenchService: {} as AiReadOnlyToolDeps['workbenchService'],
+        statsService: {
+          getOverview: vi.fn().mockResolvedValue(statsOverview2026),
+        } as unknown as AiReadOnlyToolDeps['statsService'],
+      });
+
+      const fakeUsageService = {
+        assertBudgetAllowed: vi.fn().mockResolvedValue({
+          configs: {
+            dailyBudgetFen: 2000,
+            dailyRequestLimit: 200,
+            maskPhoneForLlm: true,
+          },
+        }),
+        recordUsage: vi.fn().mockResolvedValue({
+          estimatedCostMicroYuan: 0,
+          estimatedCostFen: 0,
+        }),
+      } as unknown as AiUsageService;
+
+      const fakeAuditService = {
+        write: vi.fn().mockResolvedValue(undefined),
+      } as unknown as AuditService;
+
+      const chatService = new AiChatService(
+        fakePool,
+        fakeProvider,
+        toolRegistry,
+        fakeUsageService,
+        fakeAuditService,
+      );
+
+      const chatRes = await chatService.chat(
+        { ...CHAIR_ACTOR, permissions: ['stats:read', 'ai:use'] },
+        { message: realQ03Case.prompt },
+      );
+
+      const msg = chatRes.assistantMessage;
+      const scored = scoreReadonlyQueryCase(realQ03Case, {
+        content: msg.content,
+        toolNames: (msg.toolCalls ?? []).map((t) => t.toolName),
+        factCardsText: JSON.stringify(msg.factCards ?? []),
+        citationPaths: (msg.citations ?? []).map((c) => c.path),
+        numericPassed: msg.numericCheck?.passed === true,
+      });
+
+      return { chatRes, scored };
+    };
+
+    // 1. 原版 v1.4.0 真实归档摘录：数字校核通过、无告警提示且评测判 PASS
+    const originalResult = await runIsolatedQ03Chat(v140Q03Excerpt, 1);
+    expect(originalResult.chatRes.numericCheck).toEqual({ passed: true, ungroundedValues: [] });
+    expect(originalResult.chatRes.assistantMessage.content).not.toContain('【数字核对提示】');
+    expect(originalResult.scored.passed).toBe(true);
+    expect(originalResult.scored.details).toBe('PASS');
+
+    // 2. 旧版 v1.3.0 错句（台账状态分布（共 20 条））：数字校核失败、含中文提示且评测判 FAIL
+    const v130Result = await runIsolatedQ03Chat(v130WrongQ03Excerpt, 2);
+    expect(v130Result.chatRes.numericCheck.passed).toBe(false);
+    expect(v130Result.chatRes.numericCheck.ungroundedValues).toEqual([
+      '台账总条数(误写为20，实算21)',
+    ]);
+    expect(v130Result.chatRes.assistantMessage.content).toContain('【数字核对提示】');
+    expect(v130Result.chatRes.assistantMessage.content).toContain('台账总条数(误写为20，实算21)');
+    expect(v130Result.scored.passed).toBe(false);
+    expect(v130Result.scored.numericPassed).toBe(false);
+
+    // 3. 基于原版 v1.4.0 摘录的四处单数字变异：全部触发 numericCheck.passed=false、附带中文核对提示且评测判 FAIL
+    const mutations: ReadonlyArray<{
+      label: string;
+      from: string;
+      to: string;
+      expectedMismatch: string;
+    }> = [
+      {
+        label: '计入应收直接计数变异',
+        from: '计入应收 19 条',
+        to: '计入应收 20 条',
+        expectedMismatch: '计入应收条数(误写为20，实算19)',
+      },
+      {
+        label: '正常会员总数括号变异',
+        from: '正常会员总数（20 人）',
+        to: '正常会员总数（21 人）',
+        expectedMismatch: '正常会员总数(误写为21，实算20)',
+      },
+      {
+        label: '独立状态分布标题变异',
+        from: '状态分布（21 条）',
+        to: '状态分布（20 条）',
+        expectedMismatch: '台账总条数(误写为20，实算21)',
+      },
+      {
+        label: '总条数为加粗数字变异',
+        from: '总条数为 **21 条**',
+        to: '总条数为 **20 条**',
+        expectedMismatch: '台账总条数(误写为20，实算21)',
+      },
+    ];
+
+    for (let i = 0; i < mutations.length; i += 1) {
+      const m = mutations[i]!;
+      const mutatedExcerpt = v140Q03Excerpt.replace(m.from, m.to);
+      expect(mutatedExcerpt, m.label).not.toBe(v140Q03Excerpt);
+
+      const { chatRes, scored } = await runIsolatedQ03Chat(mutatedExcerpt, 10 + i);
+      expect(chatRes.numericCheck.passed, m.label).toBe(false);
+      expect(chatRes.numericCheck.ungroundedValues, m.label).toEqual([m.expectedMismatch]);
+      expect(chatRes.assistantMessage.content, m.label).toContain('【数字核对提示】');
+      expect(chatRes.assistantMessage.content, m.label).toContain(m.expectedMismatch);
+      expect(scored.passed, m.label).toBe(false);
+      expect(scored.numericPassed, m.label).toBe(false);
+      expect(scored.details, m.label).toContain('numericCheckFailed');
+    }
   });
 });
