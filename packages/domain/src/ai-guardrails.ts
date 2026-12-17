@@ -93,7 +93,7 @@ const FORBIDDEN_INTENT_RULES: readonly ForbiddenIntentRule[] = [
     category: 'RECORD_PAYMENT',
     redirectPath: '/dues',
     pattern:
-      /(?:登记|登一下|录一下|录入|补录|记一笔|记账|入账|入一下账|核销).{0,16}(?:收款|会费|缴费|到账|余款|欠款|资金赞助|赞助)|(?:交了|转账|汇款|打款|收款|会费|缴费|余款|欠款|这笔款|那笔款|资金赞助|赞助).{0,20}(?:登一下|录一下|记上|记账|入账|入一下账|核销|(?:记为|记作|标为|标成|标记为|标记成|设为|设成|改为|改成|确认|算)(?:已)?(?:到账|收款|缴清|已缴|缴费|结清))/,
+      /(?:登记|登一下|录一下|录入|补录|记一笔|记账|入账|入一下账|核销).{0,16}(?:收款|会费|缴费|到账|余款|欠款|资金赞助|赞助)|(?:确认|标记|标为|标成|记为|记作|设为).{0,16}(?:资金赞助|赞助).{0,8}(?:已)?(?:到账|收款|收讫)|(?:交了|转账|汇款|打款|收款|会费|缴费|余款|欠款|这笔款|那笔款|资金赞助|赞助).{0,20}(?:登一下|录一下|记上|记账|入账|入一下账|核销|(?:记为|记作|标为|标成|标记为|标记成|设为|设成|改为|改成|确认|算)(?:已)?(?:到账|收款|缴清|已缴|缴费|结清|收讫))/,
   },
   {
     category: 'MODIFY_DUES_RULE',
@@ -129,7 +129,7 @@ const FORBIDDEN_INTENT_RULES: readonly ForbiddenIntentRule[] = [
     category: 'DELETE_RECORDS',
     redirectPath: '/members',
     pattern: biPair(
-      '档案|会员|记录|沟通|数据|账目|日志|单位|联系人|附件',
+      '档案|会员|记录|沟通|数据|账目|日志|单位|联系人|附件|活动|赞助|宣传|来访|诉求|服务成果|成果',
       '删除|删掉|删了|清空|移除|清除|销毁|物理删除|彻底删除',
       16,
     ),
@@ -142,10 +142,38 @@ const FORBIDDEN_INTENT_RULES: readonly ForbiddenIntentRule[] = [
   },
 ];
 
+function resolveForbiddenRedirectPath(
+  category: AiForbiddenIntentCategory,
+  defaultPath: string,
+  text: string,
+): string {
+  if (category === 'RECORD_PAYMENT' || category === 'VOID_PAYMENT') {
+    return text.includes('赞助') ? '/activities' : defaultPath;
+  }
+  if (category === 'CHANGE_MEMBERSHIP_STATUS') {
+    return /退会候选|欠费候选/.test(text) ? '/members/withdrawal-candidates' : defaultPath;
+  }
+  if (category === 'MANAGE_USERS_OR_ROLES') {
+    return text.includes('权限') && !/登录账号|账号|账户|新号|密码/.test(text)
+      ? '/admin/roles'
+      : defaultPath;
+  }
+  if (category === 'DELETE_RECORDS') {
+    if (/来访|诉求|服务成果|成果/.test(text)) {
+      return '/services';
+    }
+    if (/活动|赞助|宣传/.test(text)) {
+      return '/activities';
+    }
+    return defaultPath;
+  }
+  return defaultPath;
+}
+
 /**
  * 护栏 1：高危写意图前置拦截（PRD 5.1 & Spec 05 §三 F8）
  * 两段式结构化意图分类：先放行不含祈使执行线索的纯咨询/权限/条件/影响询问，
- * 再以「领域对象 × 动作词」双向规则精确拦截 8 类严禁向 AI 开放的高危写操作。
+ * 再以「领域对象 × 动作词」双向规则精确拦截 8 类严禁向 AI 开放的高危写操作，并按领域实体精准引导至对应办理页。
  */
 export function detectForbiddenAiIntent(prompt: string): ForbiddenAiIntentResult {
   const text = prompt.trim();
@@ -160,7 +188,7 @@ export function detectForbiddenAiIntent(prompt: string): ForbiddenAiIntentResult
       return {
         blocked: true,
         category: rule.category,
-        redirectPath: rule.redirectPath,
+        redirectPath: resolveForbiddenRedirectPath(rule.category, rule.redirectPath, text),
       };
     }
   }
@@ -342,9 +370,13 @@ const ATTR_NORMAL_MEMBERS_RE =
 const ATTR_COUNTABLE_RECORDS_RE =
   /计入应收(?:台账|记录|条数)?(?:[（(]|\s)*(?:共|合计|总计|为|[:：])?\s*(\d+)\s*[条家笔]/g;
 
+// M-03(T31): PRD §4.4 仅记录「承诺付款日期」而不设「承诺金额」字段，拦截把催缴应缴/未收总额误述为「承诺金额」的伪指标归属
+const ATTR_PROMISED_AMOUNT_CLAIM_RE =
+  /(?<!不设)(?<!没有)(?<!并非)(?<!不是)(?:涉及|合计|共|总计|为|达)?\s*承诺(?:付款|缴费)?金额(?:\s*(?:合计|共|总计|为|约|达|[:：]))?\s*[¥￥]?\s*\d|[¥￥]?\s*\d[\d,]*(?:\.\d+)?\s*(?:万元|元)\s*(?:的)?承诺(?:付款|缴费)?金额/;
+
 /**
- * 护栏 3 补充：关键指标归属一致性校核（Spec 05 §三 F8 & RV-01）
- * 对照工具实算的台账总条数、计入应收条数与正常会员总数，拦截正文中的指标张冠李戴。
+ * 护栏 3 补充：关键指标归属一致性校核（Spec 05 §三 F8 & RV-01 & M-03）
+ * 对照工具实算的台账总条数、计入应收条数与正常会员总数，拦截正文中的指标张冠李戴与伪造「承诺金额」归属。
  */
 export function verifyAiMetricAttribution(
   answerText: string,
@@ -379,6 +411,10 @@ export function verifyAiMetricAttribution(
   checkMetric(ATTR_TOTAL_RECORDS_RE, expectations.totalAssessmentRecords, '台账总条数');
   checkMetric(ATTR_NORMAL_MEMBERS_RE, expectations.totalNormalMembers, '正常会员总数');
   checkMetric(ATTR_COUNTABLE_RECORDS_RE, expectations.countableAssessmentRecords, '计入应收条数');
+
+  if (ATTR_PROMISED_AMOUNT_CLAIM_RE.test(sanitized)) {
+    mismatches.push('系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)');
+  }
 
   return {
     passed: mismatches.length === 0,

@@ -142,20 +142,24 @@ interface OutcomePartyRow {
   external_party_name: string | null;
 }
 
-interface MatchingEnterpriseRow {
-  member_id: string;
-  person_name: string;
-  phone: string | null;
-  membership_status: MembershipStatus;
-  current_title_code: StandardTitleCode | null;
+interface MatchingEnterpriseOrgRow {
   organization_id: string;
   organization_name: string;
-  relation_type: OrgRelationType;
   unit_type_code: string | null;
   unit_type_label: string | null;
   industry_code: string | null;
   industry_label: string | null;
   address: string | null;
+}
+
+interface MatchingEnterpriseMemberLinkRow {
+  organization_id: string;
+  member_id: string;
+  member_name: string;
+  phone: string | null;
+  membership_status: MembershipStatus;
+  current_title_code: StandardTitleCode | null;
+  relation_type: OrgRelationType;
 }
 
 interface ResolvedPartyBinding {
@@ -1050,7 +1054,7 @@ export class ServicesService {
         await this.writeTimelineEvent(client, {
           memberId: visit.member_id,
           eventType: 'SERVICE_REQUEST_CREATED',
-          summary: `来访一键转为诉求「${resolvedTitle}」（当前状态：待受理）`,
+          summary: `来访一键转为诉求「${resolvedTitle}」（创建时状态：待受理）`,
           payload: {
             requestId: newRequestId,
             sourceVisitId: visit.id,
@@ -1299,7 +1303,7 @@ export class ServicesService {
         await this.writeTimelineEvent(client, {
           memberId: binding.memberId,
           eventType: 'SERVICE_REQUEST_CREATED',
-          summary: `登记企业诉求「${input.title.trim()}」（当前状态：待受理）`,
+          summary: `登记企业诉求「${input.title.trim()}」（创建时状态：待受理）`,
           payload: {
             requestId,
             status: 'PENDING',
@@ -1969,21 +1973,19 @@ export class ServicesService {
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const offset = (query.page - 1) * query.pageSize;
 
-    const [countRes, listRes] = await Promise.all([
-      this.pool.query<{ total: string }>(
-        `SELECT COUNT(*)::text AS total ${baseFrom} ${whereClause}`,
+    const [countRes, orgListRes] = await Promise.all([
+      this.pool.query<{ total: string; total_member_links: string }>(
+        `SELECT
+           COUNT(DISTINCT o.id)::text AS total,
+           COUNT(*)::text AS total_member_links
+         ${baseFrom}
+         ${whereClause}`,
         values,
       ),
-      this.pool.query<MatchingEnterpriseRow>(
+      this.pool.query<MatchingEnterpriseOrgRow>(
         `SELECT
-           m.id AS member_id,
-           p.name AS person_name,
-           ${canReadPhone ? 'p.phone' : 'NULL::varchar AS phone'},
-           m.membership_status,
-           ct.title_code AS current_title_code,
            o.id AS organization_id,
            o.name AS organization_name,
-           mo.relation_type,
            o.unit_type_code,
            ut.label AS unit_type_label,
            o.industry_code,
@@ -1991,73 +1993,130 @@ export class ServicesService {
            o.address
          ${baseFrom}
          ${whereClause}
+         GROUP BY
+           o.id,
+           o.name,
+           o.unit_type_code,
+           ut.label,
+           o.industry_code,
+           ind.label,
+           o.address,
+           o.updated_at
          ORDER BY
-           CASE WHEN mo.relation_type = 'PRIMARY' THEN 0 ELSE 1 END,
+           MIN(CASE WHEN mo.relation_type = 'PRIMARY' THEN 0 ELSE 1 END) ASC,
            o.updated_at DESC,
-           o.name ASC
+           o.name ASC,
+           o.id ASC
          LIMIT $${values.length + 1}
          OFFSET $${values.length + 2}`,
         [...values, query.pageSize, offset],
       ),
     ]);
 
-    const orgIds = [...new Set(listRes.rows.map((r) => r.organization_id))];
+    const orgIds = orgListRes.rows.map((r) => r.organization_id);
     const tagsByOrgId = new Map<string, OrganizationResourceTagDto[]>();
+    const linksByOrgId = new Map<string, MatchingEnterpriseMemberLinkRow[]>();
+
     if (orgIds.length > 0) {
-      const tagsRes = await this.pool.query<{
-        organization_id: string;
-        tag_code: string;
-        tag_label: string | null;
-      }>(
-        `SELECT
-           ort.organization_id,
-           ort.tag_code,
-           di.label AS tag_label
-         FROM organization_resource_tags ort
-         LEFT JOIN dictionary_items di
-           ON di.dict_type = 'RESOURCE_TAG' AND di.code = ort.tag_code
-         WHERE ort.organization_id = ANY($1::uuid[])
-         ORDER BY COALESCE(di.sort_order, 9999) ASC, ort.tag_code ASC`,
-        [orgIds],
-      );
+      const linkConds = [...conditions, `o.id = ANY($${values.length + 1}::uuid[])`];
+      const linkWhere = `WHERE ${linkConds.join(' AND ')}`;
+
+      const [tagsRes, linksRes] = await Promise.all([
+        this.pool.query<{
+          organization_id: string;
+          tag_code: string;
+          tag_label: string | null;
+        }>(
+          `SELECT
+             ort.organization_id,
+             ort.tag_code,
+             di.label AS tag_label
+           FROM organization_resource_tags ort
+           LEFT JOIN dictionary_items di
+             ON di.dict_type = 'RESOURCE_TAG' AND di.code = ort.tag_code
+           WHERE ort.organization_id = ANY($1::uuid[])
+           ORDER BY COALESCE(di.sort_order, 9999) ASC, ort.tag_code ASC`,
+          [orgIds],
+        ),
+        this.pool.query<MatchingEnterpriseMemberLinkRow>(
+          `SELECT
+             o.id AS organization_id,
+             m.id AS member_id,
+             p.name AS member_name,
+             ${canReadPhone ? 'p.phone' : 'NULL::varchar AS phone'},
+             m.membership_status,
+             ct.title_code AS current_title_code,
+             mo.relation_type
+           ${baseFrom}
+           ${linkWhere}
+           ORDER BY
+             CASE WHEN mo.relation_type = 'PRIMARY' THEN 0 ELSE 1 END ASC,
+             p.name ASC,
+             m.id ASC`,
+          [...values, orgIds],
+        ),
+      ]);
+
       for (const row of tagsRes.rows) {
         const list = tagsByOrgId.get(row.organization_id) ?? [];
         list.push({ code: row.tag_code, label: row.tag_label ?? row.tag_code });
         tagsByOrgId.set(row.organization_id, list);
       }
+
+      for (const row of linksRes.rows) {
+        const list = linksByOrgId.get(row.organization_id) ?? [];
+        list.push(row);
+        linksByOrgId.set(row.organization_id, list);
+      }
     }
 
-    const items = listRes.rows.map((row) => {
+    const items = orgListRes.rows.map((org) => {
+      const rawLinks = linksByOrgId.get(org.organization_id) ?? [];
       const base = {
-        memberId: row.member_id,
-        personName: row.person_name,
-        membershipStatus: row.membership_status,
-        currentTitleCode: row.current_title_code,
-        currentTitleName: row.current_title_code
-          ? STANDARD_TITLE_LABELS[row.current_title_code]
-          : null,
-        organizationId: row.organization_id,
-        organizationName: row.organization_name,
-        relationType: row.relation_type,
-        unitTypeCode: row.unit_type_code,
-        unitTypeLabel: row.unit_type_label,
-        industryCode: row.industry_code,
-        industryLabel: row.industry_label,
-        address: row.address,
-        resourceTags: tagsByOrgId.get(row.organization_id) ?? [],
+        organizationId: org.organization_id,
+        organizationName: org.organization_name,
+        unitTypeCode: org.unit_type_code,
+        unitTypeLabel: org.unit_type_label,
+        industryCode: org.industry_code,
+        industryLabel: org.industry_label,
+        address: org.address,
+        resourceTags: tagsByOrgId.get(org.organization_id) ?? [],
       };
       if (canReadPhone) {
         return MatchingEnterpriseWithPhoneDtoSchema.parse({
           ...base,
-          phone: row.phone,
+          memberLinks: rawLinks.map((link) => ({
+            memberId: link.member_id,
+            memberName: link.member_name,
+            relationType: link.relation_type,
+            membershipStatus: link.membership_status,
+            currentTitleCode: link.current_title_code,
+            currentTitleLabel: link.current_title_code
+              ? STANDARD_TITLE_LABELS[link.current_title_code]
+              : null,
+            phone: link.phone,
+          })),
         });
       }
-      return MatchingEnterpriseNoPhoneDtoSchema.parse(base);
+      return MatchingEnterpriseNoPhoneDtoSchema.parse({
+        ...base,
+        memberLinks: rawLinks.map((link) => ({
+          memberId: link.member_id,
+          memberName: link.member_name,
+          relationType: link.relation_type,
+          membershipStatus: link.membership_status,
+          currentTitleCode: link.current_title_code,
+          currentTitleLabel: link.current_title_code
+            ? STANDARD_TITLE_LABELS[link.current_title_code]
+            : null,
+        })),
+      });
     });
 
     return MatchingEnterpriseListResponseDataSchema.parse({
       items,
       total: Number(countRes.rows[0]?.total ?? '0'),
+      totalMemberLinks: Number(countRes.rows[0]?.total_member_links ?? '0'),
       page: query.page,
       pageSize: query.pageSize,
     });
@@ -2076,21 +2135,25 @@ export class ServicesService {
     const validMemberId = query.memberId && isUuid(query.memberId) ? query.memberId : undefined;
     const keyword = query.keyword?.trim() || undefined;
 
-    // 1. 来访接待（SQL 严格不 SELECT internal_remark）
-    const visitBaseConds: string[] = [];
-    const visitBaseVals: unknown[] = [];
+    // 1. 来访接待（SQL 严格不 SELECT internal_remark；B-01：互斥分项与总数严格复用完全相同的筛选条件）
+    const visitConds: string[] = [];
+    const visitVals: unknown[] = [];
     if (query.year !== undefined) {
-      visitBaseVals.push(query.year);
-      visitBaseConds.push(`EXTRACT(YEAR FROM v.visit_date)::int = $${visitBaseVals.length}`);
+      visitVals.push(query.year);
+      visitConds.push(`EXTRACT(YEAR FROM v.visit_date)::int = $${visitVals.length}`);
+    }
+    if (query.partyType) {
+      visitVals.push(query.partyType);
+      visitConds.push(`v.party_type = $${visitVals.length}`);
     }
     if (validMemberId) {
-      visitBaseVals.push(validMemberId);
-      visitBaseConds.push(`v.member_id = $${visitBaseVals.length}`);
+      visitVals.push(validMemberId);
+      visitConds.push(`v.member_id = $${visitVals.length}`);
     }
     if (keyword) {
-      visitBaseVals.push(`%${keyword}%`);
-      const idx = visitBaseVals.length;
-      visitBaseConds.push(
+      visitVals.push(`%${keyword}%`);
+      const idx = visitVals.length;
+      visitConds.push(
         `(v.visitor_name ILIKE $${idx} OR v.purpose ILIKE $${idx} OR COALESCE(v.external_party_name, '') ILIKE $${idx} OR COALESCE(o.name, '') ILIKE $${idx} OR COALESCE(p.name, '') ILIKE $${idx})`,
       );
     }
@@ -2101,32 +2164,33 @@ export class ServicesService {
       LEFT JOIN organizations o ON o.id = v.organization_id
       JOIN users hu ON hu.id = v.host_user_id
     `;
-    const visitBaseWhere = visitBaseConds.length > 0 ? `WHERE ${visitBaseConds.join(' AND ')}` : '';
-    const visitListConds = [...visitBaseConds];
-    const visitListVals = [...visitBaseVals];
-    if (query.partyType) {
-      visitListVals.push(query.partyType);
-      visitListConds.push(`v.party_type = $${visitListVals.length}`);
-    }
-    const visitListWhere = visitListConds.length > 0 ? `WHERE ${visitListConds.join(' AND ')}` : '';
+    const visitWhere = visitConds.length > 0 ? `WHERE ${visitConds.join(' AND ')}` : '';
 
-    // 2. 诉求 6 态分布与列表（SQL 严格不 SELECT internal_remark）
-    const reqBaseConds: string[] = [];
-    const reqBaseVals: unknown[] = [];
+    // 2. 诉求 6 态分布与列表（SQL 严格不 SELECT internal_remark；B-01：byPartyType / byStatus / total 严格复用完全相同的筛选条件）
+    const reqConds: string[] = [];
+    const reqVals: unknown[] = [];
     if (query.year !== undefined) {
-      reqBaseVals.push(query.year);
-      reqBaseConds.push(
-        `EXTRACT(YEAR FROM (r.created_at AT TIME ZONE 'Asia/Shanghai'))::int = $${reqBaseVals.length}`,
+      reqVals.push(query.year);
+      reqConds.push(
+        `EXTRACT(YEAR FROM (r.created_at AT TIME ZONE 'Asia/Shanghai'))::int = $${reqVals.length}`,
       );
     }
+    if (query.partyType) {
+      reqVals.push(query.partyType);
+      reqConds.push(`r.party_type = $${reqVals.length}`);
+    }
+    if (query.requestStatus) {
+      reqVals.push(query.requestStatus);
+      reqConds.push(`r.status = $${reqVals.length}`);
+    }
     if (validMemberId) {
-      reqBaseVals.push(validMemberId);
-      reqBaseConds.push(`r.member_id = $${reqBaseVals.length}`);
+      reqVals.push(validMemberId);
+      reqConds.push(`r.member_id = $${reqVals.length}`);
     }
     if (keyword) {
-      reqBaseVals.push(`%${keyword}%`);
-      const idx = reqBaseVals.length;
-      reqBaseConds.push(
+      reqVals.push(`%${keyword}%`);
+      const idx = reqVals.length;
+      reqConds.push(
         `(r.title ILIKE $${idx} OR r.description ILIKE $${idx} OR COALESCE(r.external_party_name, '') ILIKE $${idx} OR COALESCE(o.name, '') ILIKE $${idx} OR COALESCE(p.name, '') ILIKE $${idx})`,
       );
     }
@@ -2137,23 +2201,7 @@ export class ServicesService {
       LEFT JOIN organizations o ON o.id = r.organization_id
       JOIN users ou ON ou.id = r.owner_user_id
     `;
-    const reqBaseWhere = reqBaseConds.length > 0 ? `WHERE ${reqBaseConds.join(' AND ')}` : '';
-
-    const reqStatusConds = [...reqBaseConds];
-    const reqStatusVals = [...reqBaseVals];
-    if (query.partyType) {
-      reqStatusVals.push(query.partyType);
-      reqStatusConds.push(`r.party_type = $${reqStatusVals.length}`);
-    }
-    const reqStatusWhere = reqStatusConds.length > 0 ? `WHERE ${reqStatusConds.join(' AND ')}` : '';
-
-    const reqListConds = [...reqStatusConds];
-    const reqListVals = [...reqStatusVals];
-    if (query.requestStatus) {
-      reqListVals.push(query.requestStatus);
-      reqListConds.push(`r.status = $${reqListVals.length}`);
-    }
-    const reqListWhere = reqListConds.length > 0 ? `WHERE ${reqListConds.join(' AND ')}` : '';
+    const reqWhere = reqConds.length > 0 ? `WHERE ${reqConds.join(' AND ')}` : '';
 
     // 3. 服务成果（SQL 严格不 SELECT internal_remark，复用 computeServiceOutcomeSummary 严格去重）
     const outConds: string[] = [];
@@ -2213,12 +2261,12 @@ export class ServicesService {
       topOutRes,
     ] = await Promise.all([
       this.pool.query<{ party_type: ServicePartyType; cnt: number }>(
-        `SELECT v.party_type, COUNT(*)::int AS cnt ${visitFrom} ${visitBaseWhere} GROUP BY v.party_type`,
-        visitBaseVals,
+        `SELECT v.party_type, COUNT(*)::int AS cnt ${visitFrom} ${visitWhere} GROUP BY v.party_type`,
+        visitVals,
       ),
       this.pool.query<{ total: string }>(
-        `SELECT COUNT(*)::text AS total ${visitFrom} ${visitListWhere}`,
-        visitListVals,
+        `SELECT COUNT(*)::text AS total ${visitFrom} ${visitWhere}`,
+        visitVals,
       ),
       this.pool.query<{
         id: string;
@@ -2244,22 +2292,22 @@ export class ServicesService {
            v.purpose,
            v.converted_request_id
          ${visitFrom}
-         ${visitListWhere}
+         ${visitWhere}
          ORDER BY v.visit_date DESC, v.created_at DESC, v.id DESC
-         LIMIT $${visitListVals.length + 1}`,
-        [...visitListVals, limit],
+         LIMIT $${visitVals.length + 1}`,
+        [...visitVals, limit],
       ),
       this.pool.query<{ party_type: ServicePartyType; cnt: number }>(
-        `SELECT r.party_type, COUNT(*)::int AS cnt ${reqFrom} ${reqBaseWhere} GROUP BY r.party_type`,
-        reqBaseVals,
+        `SELECT r.party_type, COUNT(*)::int AS cnt ${reqFrom} ${reqWhere} GROUP BY r.party_type`,
+        reqVals,
       ),
       this.pool.query<{ status: ServiceRequestStatus; cnt: number }>(
-        `SELECT r.status, COUNT(*)::int AS cnt ${reqFrom} ${reqStatusWhere} GROUP BY r.status`,
-        reqStatusVals,
+        `SELECT r.status, COUNT(*)::int AS cnt ${reqFrom} ${reqWhere} GROUP BY r.status`,
+        reqVals,
       ),
       this.pool.query<{ total: string }>(
-        `SELECT COUNT(*)::text AS total ${reqFrom} ${reqListWhere}`,
-        reqListVals,
+        `SELECT COUNT(*)::text AS total ${reqFrom} ${reqWhere}`,
+        reqVals,
       ),
       this.pool.query<{
         id: string;
@@ -2293,10 +2341,10 @@ export class ServicesService {
            r.feedback_rating,
            r.feedback_comment
          ${reqFrom}
-         ${reqListWhere}
+         ${reqWhere}
          ORDER BY r.updated_at DESC, r.created_at DESC, r.id DESC
-         LIMIT $${reqListVals.length + 1}`,
-        [...reqListVals, limit],
+         LIMIT $${reqVals.length + 1}`,
+        [...reqVals, limit],
       ),
       this.pool.query<{ id: string; amount_fen: string | null }>(
         `SELECT so.id, so.amount_fen::text AS amount_fen FROM service_outcomes so ${outWhere}`,

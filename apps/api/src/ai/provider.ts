@@ -859,10 +859,11 @@ function summarizeToolResults(
     if (tm.name === 'query_service_records') {
       const yearLabel = data.year ? `${String(data.year)} 年度` : '当前统计范围';
       const vByParty = (data.visitsByPartyType ?? {}) as Record<string, unknown>;
+      const rByParty = (data.requestsByPartyType ?? {}) as Record<string, unknown>;
       const rByStatus = (data.requestsByStatus ?? {}) as Record<string, unknown>;
       const os = (data.outcomesSummary ?? {}) as Record<string, unknown>;
       parts.push(
-        `${yearLabel}来访接待共 ${String(data.visitsTotal ?? 0)} 次（会员 ${String(vByParty.MEMBER ?? 0)} 次、非会员 ${String(vByParty.NON_MEMBER ?? 0)} 次、政府 ${String(vByParty.GOVERNMENT ?? 0)} 次）。诉求共 ${String(data.requestsTotal ?? 0)} 条（待受理 ${String(rByStatus.PENDING ?? 0)} 条、处理中 ${String(rByStatus.IN_PROGRESS ?? 0)} 条、挂起 ${String(rByStatus.ON_HOLD ?? 0)} 条、转办 ${String(rByStatus.TRANSFERRED ?? 0)} 条、已解决 ${String(rByStatus.RESOLVED ?? 0)} 条、已关闭 ${String(rByStatus.CLOSED ?? 0)} 条）。多企业关联服务成果严格按项去重后共 ${String(os.totalOutcomeCount ?? 0)} 项，其中已知金额 ${String(os.knownAmountOutcomeCount ?? 0)} 项合计 ${String(os.knownAmountTotalYuan ?? '¥0.00')}，未知金额 ${String(os.unknownAmountOutcomeCount ?? 0)} 项（未知不填 0）。`,
+        `${yearLabel}来访接待共 ${String(data.visitsTotal ?? 0)} 次（会员 ${String(vByParty.MEMBER ?? 0)} 次、非会员 ${String(vByParty.NON_MEMBER ?? 0)} 次、政府 ${String(vByParty.GOVERNMENT ?? 0)} 次）。诉求共 ${String(data.requestsTotal ?? 0)} 条（按对象：会员 ${String(rByParty.MEMBER ?? 0)} 条、非会员 ${String(rByParty.NON_MEMBER ?? 0)} 条、政府 ${String(rByParty.GOVERNMENT ?? 0)} 条；按状态：待受理 ${String(rByStatus.PENDING ?? 0)} 条、处理中 ${String(rByStatus.IN_PROGRESS ?? 0)} 条、挂起 ${String(rByStatus.ON_HOLD ?? 0)} 条、转办 ${String(rByStatus.TRANSFERRED ?? 0)} 条、已解决 ${String(rByStatus.RESOLVED ?? 0)} 条、已关闭 ${String(rByStatus.CLOSED ?? 0)} 条）。多企业关联服务成果严格按项全局去重后共 ${String(os.totalOutcomeCount ?? 0)} 项，其中已知金额 ${String(os.knownAmountOutcomeCount ?? 0)} 项合计 ${String(os.knownAmountTotalYuan ?? '¥0.00')}，未知金额 ${String(os.unknownAmountOutcomeCount ?? 0)} 项（未知不填 0）。`,
       );
       continue;
     }
@@ -1556,12 +1557,16 @@ export class MockDeterministicAiProvider implements AiProvider {
       if (hasServiceIntent && availableToolNames.has('query_service_records')) {
         const svcArgs: Record<string, unknown> = { year, limit: 20 };
         const asksMultiplePartyTypes =
-          /三类|全部对象|会员.*非会员|非会员.*政府|会员.*政府/.test(prompt);
+          /三类|全部对象|会员.*非会员|非会员.*会员|非会员.*政府|政府.*非会员|会员.*政府|政府.*会员/.test(
+            prompt,
+          );
         if (!asksMultiplePartyTypes) {
           if (/非会员/.test(prompt)) {
             svcArgs.partyType = 'NON_MEMBER';
           } else if (/政府/.test(prompt)) {
             svcArgs.partyType = 'GOVERNMENT';
+          } else if (/会员/.test(prompt)) {
+            svcArgs.partyType = 'MEMBER';
           }
         }
         if (/待受理/.test(prompt)) svcArgs.requestStatus = 'PENDING';

@@ -7,7 +7,7 @@ import {
   SERVICE_REQUEST_LOG_ACTION_LABELS,
   SERVICE_REQUEST_STATUS_LABELS,
   SERVICE_REQUEST_STATUSES,
-  type MatchingEnterpriseDto,
+  type MatchingEnterpriseMemberLinkDto,
   type ServiceOutcomeCategory,
   type ServicePartyType,
   type ServiceRequestStatus,
@@ -59,8 +59,8 @@ interface OutcomePartyFormItem {
   externalPartyName: string;
 }
 
-function getEnterprisePhone(item: MatchingEnterpriseDto): string | null {
-  return 'phone' in item ? item.phone : null;
+function getMemberLinkPhone(link: MatchingEnterpriseMemberLinkDto): string | null {
+  return 'phone' in link ? link.phone : null;
 }
 
 function makeYearOptions(): number[] {
@@ -1395,62 +1395,103 @@ export function ServicesPage() {
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  <div className="text-xs text-ink-muted">
-                    共筛选出 <strong className="text-pine">{matchingQuery.data!.total}</strong> 家匹配企业单位
+                  <div
+                    data-testid="matching-enterprises-summary"
+                    className="text-xs text-ink-muted"
+                  >
+                    共筛选出{' '}
+                    <strong className="text-pine tabular-nums">{matchingQuery.data!.total}</strong>{' '}
+                    家匹配企业单位（涉及{' '}
+                    <strong className="text-pine tabular-nums">
+                      {matchingQuery.data!.totalMemberLinks}
+                    </strong>{' '}
+                    条会员关联）
                   </div>
-                  {matchingQuery.data!.items.map((ent) => {
-                    const phone = getEnterprisePhone(ent);
-                    return (
-                      <div
-                        key={`${ent.memberId}-${ent.organizationId}`}
-                        className="rounded-xl border border-warm-border bg-warm-paper/45 p-3.5 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 text-xs"
-                      >
-                        <div className="space-y-1.5 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Building2 className="w-4 h-4 text-bronze shrink-0" aria-hidden="true" />
-                            <span className="font-semibold text-pine break-words">
-                              {ent.organizationName}
-                            </span>
+                  {matchingQuery.data!.items.map((ent) => (
+                    <div
+                      key={ent.organizationId}
+                      data-testid={`matching-enterprise-card-${ent.organizationId}`}
+                      className="rounded-xl border border-warm-border bg-warm-paper/45 p-3.5 space-y-2.5 text-xs"
+                    >
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Building2 className="w-4 h-4 text-bronze shrink-0" aria-hidden="true" />
+                          <span className="font-semibold text-pine break-words">
+                            {ent.organizationName}
+                          </span>
+                          {ent.unitTypeLabel ? (
                             <span className="rounded bg-white border border-warm-border px-1.5 py-0.5 text-[10px] text-ink-muted">
-                              {ent.relationType === 'PRIMARY' ? '主单位' : '关联单位'}
+                              {ent.unitTypeLabel}
                             </span>
-                            <span className="rounded bg-emerald-50 border border-status-paid/30 px-1.5 py-0.5 text-[10px] text-status-paid">
-                              {MEMBERSHIP_STATUS_LABELS[ent.membershipStatus]}
-                            </span>
-                          </div>
-                          <div className="text-ink-muted break-words">
-                            关联会员：<span className="text-ink font-medium">{ent.personName}</span>
-                            {ent.currentTitleName ? `（${ent.currentTitleName}）` : ''}
-                            {' · '}行业：{ent.industryLabel ?? '未填'}
-                            {canReadPhone && phone ? ` · 手机：${phone}` : ''}
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {ent.resourceTags.length === 0 ? (
-                              <span className="text-[11px] text-ink-muted">暂无资源标签</span>
-                            ) : (
-                              ent.resourceTags.map((tag) => (
-                                <span
-                                  key={tag.code}
-                                  className="inline-flex items-center rounded-full bg-bronze-soft border border-bronze/35 px-2 py-0.5 text-[10px] font-medium text-bronze"
-                                >
-                                  {tag.label}
-                                </span>
-                              ))
-                            )}
-                          </div>
+                          ) : null}
+                          <span className="rounded bg-white border border-warm-border px-1.5 py-0.5 text-[10px] text-ink-muted">
+                            行业：{ent.industryLabel ?? '未填'}
+                          </span>
                         </div>
-
-                        {canReadMembers ? (
-                          <Link
-                            to={`/members/${ent.memberId}`}
-                            className="inline-flex items-center justify-center rounded-lg border border-warm-border bg-white px-3 py-1.5 text-[11px] font-medium text-pine hover:bg-warm-paper shrink-0"
-                          >
-                            查看会员档案 →
-                          </Link>
-                        ) : null}
+                        <div className="flex flex-wrap gap-1.5">
+                          {ent.resourceTags.length === 0 ? (
+                            <span className="text-[11px] text-ink-muted">暂无资源标签</span>
+                          ) : (
+                            ent.resourceTags.map((tag) => (
+                              <span
+                                key={tag.code}
+                                className="inline-flex items-center rounded-full bg-bronze-soft border border-bronze/35 px-2 py-0.5 text-[10px] font-medium text-bronze"
+                              >
+                                {tag.label}
+                              </span>
+                            ))
+                          )}
+                        </div>
                       </div>
-                    );
-                  })}
+
+                      <div className="space-y-1.5 border-t border-warm-border/70 pt-2">
+                        <div className="text-[11px] font-medium text-ink-muted">
+                          关联会员（{ent.memberLinks.length} 人）
+                        </div>
+                        <div className="space-y-1.5">
+                          {ent.memberLinks.map((link) => {
+                            const phone = getMemberLinkPhone(link);
+                            return (
+                              <div
+                                key={`${ent.organizationId}-${link.memberId}-${link.relationType}`}
+                                className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 rounded-lg border border-warm-border/70 bg-white px-2.5 py-2"
+                              >
+                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                  <span className="font-medium text-ink break-words">
+                                    {link.memberName}
+                                  </span>
+                                  {link.currentTitleLabel ? (
+                                    <span className="text-[11px] text-ink-muted">
+                                      （{link.currentTitleLabel}）
+                                    </span>
+                                  ) : null}
+                                  <span className="rounded bg-warm-paper border border-warm-border px-1.5 py-0.5 text-[10px] text-ink-muted">
+                                    {link.relationType === 'PRIMARY' ? '主单位' : '关联单位'}
+                                  </span>
+                                  <span className="rounded bg-emerald-50 border border-status-paid/30 px-1.5 py-0.5 text-[10px] text-status-paid">
+                                    {MEMBERSHIP_STATUS_LABELS[link.membershipStatus]}
+                                  </span>
+                                  {canReadPhone && phone ? (
+                                    <span className="text-[11px] text-ink-muted tabular-nums">
+                                      手机：{phone}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                {canReadMembers ? (
+                                  <Link
+                                    to={`/members/${link.memberId}`}
+                                    className="inline-flex items-center justify-center rounded-lg border border-warm-border bg-warm-paper/60 px-2.5 py-1 text-[11px] font-medium text-pine hover:bg-warm-paper shrink-0"
+                                  >
+                                    查看会员档案 →
+                                  </Link>
+                                ) : null}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

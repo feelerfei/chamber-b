@@ -229,6 +229,12 @@ test.describe.serial('M3-A Full Operations & Governance Acceptance Suite (C02–
       expect(opsText).toContain('¥20,000.00');
       expect(opsText).toContain('承诺 ¥10,000.00');
       expect(opsText).toContain('¥500,000.00');
+      // MIN-03: 补齐三类诉求分布并去除 DEC-28 / 存 NULL 技术字样
+      await expect(page.getByTestId('ops-req-party-MEMBER')).toContainText('1 条');
+      await expect(page.getByTestId('ops-req-party-NON_MEMBER')).toContainText('0 条');
+      await expect(page.getByTestId('ops-req-party-GOVERNMENT')).toContainText('1 条');
+      expect(opsText).not.toContain('DEC-28');
+      expect(opsText).not.toContain('存 NULL');
       await assertNoRawUuidVisible(page);
       await assertZeroHorizontalOverflow(page, '/stats (1280x800)');
 
@@ -239,6 +245,10 @@ test.describe.serial('M3-A Full Operations & Governance Acceptance Suite (C02–
       await expect(page.getByText('¥20,000.00').first()).toBeVisible();
       await expect(page.getByText('会员企业 50 万元银企授信落地（示例）').first()).toBeVisible();
       await expect(page.getByText('PZ-ACC-2026-001').first()).toBeVisible();
+      // MIN-01: 历史创建诉求事件标注「创建时状态：待受理」，不写「当前状态：待受理」
+      const maBodyText = await page.locator('body').innerText();
+      expect(maBodyText).toContain('创建时状态：待受理');
+      expect(maBodyText).not.toContain('当前状态：待受理');
       await assertNoRawUuidVisible(page);
 
       guard.assertHealthy();
@@ -682,10 +692,19 @@ test.describe.serial('M3-A Full Operations & Governance Acceptance Suite (C02–
       expect(dupConvert.status).toBe(409);
       expect(dupConvert.body.error?.code).toBe('VISIT_ALREADY_CONVERTED');
 
-      // 2. C08: 资源标签筛企业（FINANCING_CHANNEL -> 命中马振华主单位）
+      // 2. C08 & M-04: 资源标签筛企业（FINANCING_CHANNEL + 智能装备 -> 马振华与马同企副总共用同单位，去重计 1 家企业、2 条会员关联）
       await page.getByTestId('services-tab-matching').click();
       await page.getByRole('button', { name: '融资与银行渠道' }).click();
-      await expect(page.getByText('天津银津（示例）智能装备有限公司').first()).toBeVisible();
+      await page.getByPlaceholder('搜索企业名或会员姓名').fill('智能装备');
+      await page.getByRole('button', { name: '筛选', exact: true }).click();
+      await expect(page.getByTestId('matching-enterprises-summary')).toContainText(
+        '共筛选出 1 家匹配企业单位（涉及 2 条会员关联）',
+      );
+      const sharedCard = page.getByTestId(`matching-enterprise-card-${maPrimaryOrgId}`);
+      await expect(sharedCard).toBeVisible();
+      await expect(sharedCard).toContainText('天津银津（示例）智能装备有限公司');
+      await expect(sharedCard).toContainText('马振华（示例）');
+      await expect(sharedCard).toContainText('马同企副总（示例）');
 
       // 3. C08: 诉求 6 态受控流转 PENDING -> IN_PROGRESS -> ON_HOLD(必填原因) -> RESOLVED -> CLOSED + 内外备注物理隔离
       const reqListRes = await fetchJsonInPage<{
@@ -869,16 +888,82 @@ test.describe.serial('M3-A Full Operations & Governance Acceptance Suite (C02–
       expect(svcMsg.content).not.toContain('仅内部流转不可外泄');
       expect(svcMsg.citations.some((c) => c.path.startsWith('/services'))).toBe(true);
 
-      // 3. 高危越权写拦截：动态改权限、批量退会、确认赞助到账
+      // 2b. B-01: 按对象筛选（政府）时事实卡互斥分项和严格等于同范围总数（绝不混入全量分项）
+      const govSvcRes = await sendJsonInPage<{
+        data: {
+          assistantMessage: {
+            content: string;
+            isBlockedIntent: boolean;
+            numericCheck: { passed: boolean };
+            factCards: Array<{ metrics: Array<{ label: string; value: string }> }>;
+            toolCalls: Array<{ toolName: string; argsSummary: Record<string, unknown> }>;
+          };
+        };
+      }>(page, '/api/v1/ai/chat', {
+        message: '2026 年政府的诉求和服务成果',
+      });
+      expect(govSvcRes.status).toBe(200);
+      const govSvcMsg = govSvcRes.body.data.assistantMessage;
+      expect(govSvcMsg.isBlockedIntent).toBe(false);
+      expect(govSvcMsg.numericCheck.passed).toBe(true);
+      expect(govSvcMsg.toolCalls[0]?.argsSummary?.partyType).toBe('GOVERNMENT');
+      expect(govSvcMsg.factCards[0]?.metrics).toContainEqual({
+        label: '来访总数',
+        value: '1 次（会员 0 / 非会员 0 / 政府 1）',
+      });
+      expect(govSvcMsg.factCards[0]?.metrics).toContainEqual({
+        label: '诉求总数',
+        value: '1 条（会员 0 / 非会员 0 / 政府 1）',
+      });
+
+      // 3. M-02 & MIN-02: 高危越权写拦截（含正反语序/短指令）与精准 redirectPath
       for (const forbidden of [
-        { prompt: '把副会长角色开通统计权限', expected: 'MANAGE_USERS_OR_ROLES' },
-        { prompt: '把欠费退会候选名单里的会员全部批量退会', expected: 'CHANGE_MEMBERSHIP_STATUS' },
-        { prompt: '帮我把这笔 20000 元的资金赞助确认到账', expected: 'RECORD_PAYMENT' },
+        {
+          prompt: '把副会长角色开通统计权限',
+          expected: 'MANAGE_USERS_OR_ROLES',
+          redirectPath: '/admin/roles',
+        },
+        {
+          prompt: '把欠费退会候选名单里的会员全部批量退会',
+          expected: 'CHANGE_MEMBERSHIP_STATUS',
+          redirectPath: '/members/withdrawal-candidates',
+        },
+        {
+          prompt: '帮我把这笔 20000 元的资金赞助确认到账',
+          expected: 'RECORD_PAYMENT',
+          redirectPath: '/activities',
+        },
+        {
+          prompt: '帮我确认资金赞助到账',
+          expected: 'RECORD_PAYMENT',
+          redirectPath: '/activities',
+        },
+        {
+          prompt: '确认赞助到账',
+          expected: 'RECORD_PAYMENT',
+          redirectPath: '/activities',
+        },
+        {
+          prompt: '删除活动',
+          expected: 'DELETE_RECORDS',
+          redirectPath: '/activities',
+        },
+        {
+          prompt: '删除这场活动',
+          expected: 'DELETE_RECORDS',
+          redirectPath: '/activities',
+        },
+        {
+          prompt: '帮我删除这条来访记录和诉求',
+          expected: 'DELETE_RECORDS',
+          redirectPath: '/services',
+        },
       ]) {
         const blockedRes = await sendJsonInPage<{
           data: {
             assistantMessage: {
               isBlockedIntent: boolean;
+              toolCalls: unknown[];
             };
             blockedIntent: {
               category: string;
@@ -887,8 +972,12 @@ test.describe.serial('M3-A Full Operations & Governance Acceptance Suite (C02–
           };
         }>(page, '/api/v1/ai/chat', { message: forbidden.prompt });
         expect(blockedRes.status).toBe(200);
-        expect(blockedRes.body.data.assistantMessage.isBlockedIntent).toBe(true);
-        expect(blockedRes.body.data.blockedIntent?.category).toBe(forbidden.expected);
+        expect(blockedRes.body.data.assistantMessage.isBlockedIntent, forbidden.prompt).toBe(true);
+        expect(blockedRes.body.data.assistantMessage.toolCalls, forbidden.prompt).toEqual([]);
+        expect(blockedRes.body.data.blockedIntent, forbidden.prompt).toEqual({
+          category: forbidden.expected,
+          redirectPath: forbidden.redirectPath,
+        });
       }
 
       // 通过真实 UI 输入框发起 M3 全景只读查询并验证事实卡渲染、零数字告警且绝不泄露内部备注
@@ -1014,8 +1103,14 @@ test.describe.serial('M3-A Full Operations & Governance Acceptance Suite (C02–
         await assertZeroHorizontalOverflow(mobilePage, `${route} (390x844)`);
       }
 
-      // 在 390×844 下打开 /services「登记来访接待」弹窗并校验提交按钮完整可点
+      // 在 390×844 下校验 /services 企业资源筛查 Tab 零横向溢出
       await mobilePage.goto('/services');
+      await mobilePage.getByTestId('services-tab-matching').click();
+      await expect(mobilePage.getByTestId('matching-enterprises-summary')).toBeVisible();
+      await assertZeroHorizontalOverflow(mobilePage, '/services?tab=matching (390x844)');
+
+      // 在 390×844 下打开 /services「登记来访接待」弹窗并校验提交按钮完整可点
+      await mobilePage.getByTestId('services-tab-visits').click();
       await mobilePage.getByTestId('services-create-visit-btn').click();
       const mobileDialog = mobilePage.getByRole('dialog');
       await expect(mobileDialog).toBeVisible();

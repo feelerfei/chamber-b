@@ -465,13 +465,21 @@ describe('T28 Services Visits (C07), Resource Tags & 6-State Requests (C08), Ded
     });
     expect(matchPresidentRes.statusCode).toBe(200);
     const matchPresidentJson = matchPresidentRes.json() as {
-      data: { total: number; items: Array<{ memberId: string; organizationId: string }> };
+      data: {
+        total: number;
+        totalMemberLinks: number;
+        items: Array<{
+          organizationId: string;
+          memberLinks: Array<{ memberId: string }>;
+        }>;
+      };
     };
     expect(matchPresidentJson.data.total).toBe(1);
-    expect(matchPresidentJson.data.items[0]!.memberId).toBe(mFin.id);
+    expect(matchPresidentJson.data.totalMemberLinks).toBe(1);
     expect(matchPresidentJson.data.items[0]!.organizationId).toBe(
       mFin.primaryOrganization.organizationId,
     );
+    expect(matchPresidentJson.data.items[0]!.memberLinks[0]!.memberId).toBe(mFin.id);
     expect(collectPhoneKeysDeep(matchPresidentJson)).toEqual([]);
 
     // 3. 诉求 6 态受控流转 + 内外备注物理隔离 + 1-5 星反馈评价

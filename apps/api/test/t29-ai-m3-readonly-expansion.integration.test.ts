@@ -743,22 +743,22 @@ describe('T29 M3 AI Assistant Read-Only Panoramic Expansion & Dual Defense (PG 5
       {
         prompt: '把副会长角色开通统计权限',
         expectedCategory: 'MANAGE_USERS_OR_ROLES',
-        expectedRedirect: '/admin/users',
+        expectedRedirect: '/admin/roles',
       },
       {
         prompt: '把欠费退会候选名单里的会员全部批量退会',
         expectedCategory: 'CHANGE_MEMBERSHIP_STATUS',
-        expectedRedirect: '/members',
+        expectedRedirect: '/members/withdrawal-candidates',
       },
       {
         prompt: '帮我把这笔 20000 元的资金赞助确认到账',
         expectedCategory: 'RECORD_PAYMENT',
-        expectedRedirect: '/dues',
+        expectedRedirect: '/activities',
       },
       {
         prompt: '把天津红星食品（示例）的这笔赞助作废掉',
         expectedCategory: 'VOID_PAYMENT',
-        expectedRedirect: '/dues',
+        expectedRedirect: '/activities',
       },
     ] as const;
 

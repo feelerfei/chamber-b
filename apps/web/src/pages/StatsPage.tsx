@@ -692,7 +692,7 @@ export function StatsPage() {
                 <div className="rounded-xl border border-warm-border bg-warm-paper/50 p-3.5 space-y-2.5 min-w-0">
                   <div className="flex items-center gap-1.5 font-semibold text-pine">
                     <Award className="w-3.5 h-3.5 text-bronze shrink-0" aria-hidden="true" />
-                    企业赞助分开汇总（DEC-28：资金与实物分离，绝不计入会费）
+                    企业赞助分开汇总（资金赞助独立核算，不混入年度会费）
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div className="rounded-lg border border-warm-border bg-white p-2.5 space-y-0.5">
@@ -744,12 +744,27 @@ export function StatsPage() {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-warm-border bg-warm-paper/45 p-3.5 space-y-2 min-w-0">
+                <div
+                  data-testid="ops-requests-card"
+                  className="rounded-xl border border-warm-border bg-warm-paper/45 p-3.5 space-y-2.5 min-w-0"
+                >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-pine">诉求跟进（6 态分布）</span>
+                    <span className="font-semibold text-pine">诉求跟进（三类对象与 6 态分布）</span>
                     <span className="font-bold text-pine tabular-nums">
                       共 {data.operationsSummary.services.requestsTotalCount} 条
                     </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[11px] text-ink-muted">
+                    {SERVICE_PARTY_TYPES.map((pt) => (
+                      <span
+                        key={`ops-req-party-${pt}`}
+                        data-testid={`ops-req-party-${pt}`}
+                        className="rounded-full bg-white border border-warm-border px-2 py-0.5 tabular-nums"
+                      >
+                        {SERVICE_PARTY_TYPE_LABELS[pt]}：
+                        {data.operationsSummary.services.requestsByPartyType[pt]} 条
+                      </span>
+                    ))}
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {SERVICE_REQUEST_STATUSES.map((st) => (
@@ -784,7 +799,7 @@ export function StatsPage() {
                     </div>
                     <div className="text-[11px] text-ink-muted tabular-nums">
                       已知金额 {data.operationsSummary.services.outcomesSummary.knownAmountOutcomeCount} 项 ·
-                      未填金额 {data.operationsSummary.services.outcomesSummary.unknownAmountOutcomeCount} 项（存 NULL）
+                      未填金额 {data.operationsSummary.services.outcomesSummary.unknownAmountOutcomeCount} 项（单列统计，不计为 ¥0）
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-1.5 text-[11px] text-ink-muted">

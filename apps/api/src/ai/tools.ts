@@ -367,7 +367,7 @@ export const AI_READONLY_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
   {
     name: 'get_workbench_reminders',
     description:
-      '只读查询理事长工作台待办提醒（P1 承诺日已过、P2 跟进日到期、P3 逾期未缴、P4 即将到期）以及「待核实」「金额待定」会员完整明细清单（含会员姓名、主单位、职务、金额、待核实原因与链接）。查询工作台催缴（P1–P4）以及「待核实」「金额待定」会员清单时，应优先一次性调用本工具。',
+      '只读查询理事长工作台待办提醒（P1 承诺日已过、P2 跟进日到期、P3 逾期未缴、P4 即将到期）以及「待核实」「金额待定」会员完整明细清单（含会员姓名、主单位、职务、金额、待核实原因与链接）。注意：系统仅记录「承诺付款日期」而不设「承诺金额」字段，严禁将应缴/未收合计称为「承诺金额」。查询工作台催缴（P1–P4）以及「待核实」「金额待定」会员清单时，应优先一次性调用本工具。',
     parameters: {
       type: 'object',
       properties: {
@@ -1796,6 +1796,8 @@ export class AiReadOnlyToolRegistry {
       llmPayload: {
         today: wb.today,
         selectedYear: wb.selectedYear,
+        accountingNote:
+          '系统仅记录沟通中的「承诺付款日期」，没有「承诺金额」字段；filteredExpectedYuan / filteredPaidYuan / filteredUnpaidYuan 仅为当前筛选催缴行动提醒的应缴、已收、未收总额，严禁将其表述为「承诺金额」。回答中引用会员姓名或单位名称时必须原样保留「（示例）」后缀。',
         counts: wb.counts,
         filteredActionCount: filteredActions.length,
         filteredExpectedYuan: formatFenAsCny(filteredExpectedFen),
@@ -2150,11 +2152,25 @@ export class AiReadOnlyToolRegistry {
     });
 
     const scopeLabel = args.year ? `${args.year} 年度` : '全部年度';
+    const filterParts: string[] = [];
+    if (args.partyType) {
+      filterParts.push(`对象：${SERVICE_PARTY_TYPE_LABELS[args.partyType]}`);
+    }
+    if (args.requestStatus) {
+      filterParts.push(`诉求状态：${SERVICE_REQUEST_STATUS_LABELS[args.requestStatus]}`);
+    }
+    if (args.keyword) {
+      filterParts.push(`关键词：${args.keyword}`);
+    }
+    const filterSuffix = filterParts.length > 0 ? `（${filterParts.join('，')}）` : '';
 
     const factCards: AiFactCardDto[] = [
       {
-        title: `${scopeLabel}来访接待与诉求跟进`,
-        subtitle: '按会员 / 非会员 / 政府三类对象分计，诉求 6 态受控流转（不含内部备注）',
+        title: `${scopeLabel}来访接待与诉求跟进${filterSuffix}`,
+        subtitle:
+          filterParts.length > 0
+            ? '严格按当前筛选口径统计，分项之和等于同范围总数（不含内部备注）'
+            : '按会员 / 非会员 / 政府三类对象分计，诉求 6 态受控流转（不含内部备注）',
         metrics: [
           {
             label: '来访总数',
@@ -2180,8 +2196,9 @@ export class AiReadOnlyToolRegistry {
         linkPath: '/services',
       },
       {
-        title: `${scopeLabel}服务成果去重汇总`,
-        subtitle: '同一成果关联多家企业仅计 1 次，未知金额单独列示绝不填 0',
+        title: `${scopeLabel}服务成果去重汇总${filterSuffix}`,
+        subtitle:
+          '跨对象成果按成果项全局去重（不适用三类对象简单加和），未知金额单独列示绝不填 0',
         metrics: [
           { label: '去重成果总数', value: `${os.totalOutcomeCount} 项` },
           {
@@ -2218,8 +2235,13 @@ export class AiReadOnlyToolRegistry {
     return {
       llmPayload: {
         year: args.year ?? null,
+        activeFilters: {
+          partyType: args.partyType ?? null,
+          requestStatus: args.requestStatus ?? null,
+          keyword: args.keyword ?? null,
+        },
         dedupAccountingNote:
-          '服务成果汇总严格按成果项去重，同一项成果关联多家企业或政府部门仅计 1 次且金额绝不翻倍；未知金额成果单独计入 unknownAmountOutcomeCount，绝不填 0。',
+          '来访与诉求分项均严格按当前筛选口径统计（互斥分项之和等于同范围总数）；服务成果汇总按成果项（outcomeId）全局去重，跨对象成果会同时计入对应类别，不套三类对象简单加和；未知金额成果单独计入 unknownAmountOutcomeCount，绝不填 0。',
         visitsTotal: snap.visitsTotal,
         visitsByPartyType: snap.visitsByPartyType,
         requestsTotal: snap.requestsTotal,

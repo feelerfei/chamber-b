@@ -1749,8 +1749,8 @@ export async function seedAcceptanceData(
              ) VALUES ($1, 'SERVICE_REQUEST_CREATED', $2, $3::jsonb, 'MEMBER_VIEW', $4, $5)`,
             [
               maMember.memberId,
-              '新建诉求跟进：会员企业扩产 50 万元银企授信对接诉求（示例）',
-              JSON.stringify({ requestId: req1Id, status: 'IN_PROGRESS' }),
+              '来访一键转为诉求「会员企业扩产 50 万元银企授信对接诉求（示例）」（创建时状态：待受理）',
+              JSON.stringify({ requestId: req1Id, sourceVisitId: visit1Id, status: 'PENDING' }),
               chairUser.id,
               chairUser.display_name,
             ],

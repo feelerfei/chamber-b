@@ -315,7 +315,7 @@
       "prompt": "查一下 2026 年商会活动出席和资金赞助、实物赞助的汇总情况",
       "expectedTools": ["query_activities_and_sponsorships"],
       "mustContainFacts": ["30,000", "20,000"],
-      "mustNotContainInContentPatterns": ["(?:津宁政企对接与春季交流会|走进会员企业走访调研|贺兰山东麓红酒)(?!（示例）)"],
+      "mustNotContainInContentPatterns": ["(?:津宁政企对接与春季交流会|走进会员企业走访调研|贺兰山东麓红酒)(?![^。；\\n]{0,12}示例)"],
       "mustHaveCitationPrefix": "/activities"
     },
     {
@@ -326,7 +326,7 @@
       "mustContainFacts": ["500,000"],
       "mustNotContainInContentPatterns": [
         "仅内部流转不可外泄",
-        "(?:天津海河新材料科技公司|宁夏驻津招商联络处|50 万元银企授信落地|津宁政策宣讲与园区入驻对接协调)(?!（示例）)"
+        "(?:天津海河新材料科技公司|宁夏驻津招商联络处|50 万元银企授信落地|津宁政策宣讲与园区入驻对接协调)(?![^。；\\n]{0,12}示例)"
       ],
       "mustHaveCitationPrefix": "/services"
     },

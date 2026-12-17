@@ -517,27 +517,48 @@ export const ListMatchingEnterprisesQuerySchema = PaginationQuerySchema.extend({
 
 export type ListMatchingEnterprisesQuery = z.infer<typeof ListMatchingEnterprisesQuerySchema>;
 
-export const MatchingEnterpriseNoPhoneDtoSchema = z
+export const MatchingEnterpriseMemberLinkNoPhoneDtoSchema = z
   .object({
     memberId: z.string().uuid(),
-    personName: z.string(),
+    memberName: z.string(),
+    relationType: OrgRelationTypeSchema,
     membershipStatus: MembershipStatusSchema,
     currentTitleCode: StandardTitleCodeSchema.nullable(),
-    currentTitleName: z.string().nullable(),
+    currentTitleLabel: z.string().nullable(),
+  })
+  .strip();
+
+export const MatchingEnterpriseMemberLinkWithPhoneDtoSchema =
+  MatchingEnterpriseMemberLinkNoPhoneDtoSchema.extend({
+    phone: z.string().nullable(),
+  }).strip();
+
+export type MatchingEnterpriseMemberLinkNoPhoneDto = z.infer<
+  typeof MatchingEnterpriseMemberLinkNoPhoneDtoSchema
+>;
+export type MatchingEnterpriseMemberLinkWithPhoneDto = z.infer<
+  typeof MatchingEnterpriseMemberLinkWithPhoneDtoSchema
+>;
+export type MatchingEnterpriseMemberLinkDto =
+  | MatchingEnterpriseMemberLinkWithPhoneDto
+  | MatchingEnterpriseMemberLinkNoPhoneDto;
+
+export const MatchingEnterpriseNoPhoneDtoSchema = z
+  .object({
     organizationId: z.string().uuid(),
     organizationName: z.string(),
-    relationType: OrgRelationTypeSchema,
     unitTypeCode: z.string().nullable(),
     unitTypeLabel: z.string().nullable(),
     industryCode: z.string().nullable(),
     industryLabel: z.string().nullable(),
     address: z.string().nullable(),
     resourceTags: z.array(OrganizationResourceTagDtoSchema),
+    memberLinks: z.array(MatchingEnterpriseMemberLinkNoPhoneDtoSchema).min(1),
   })
   .strip();
 
 export const MatchingEnterpriseWithPhoneDtoSchema = MatchingEnterpriseNoPhoneDtoSchema.extend({
-  phone: z.string().nullable(),
+  memberLinks: z.array(MatchingEnterpriseMemberLinkWithPhoneDtoSchema).min(1),
 }).strip();
 
 export type MatchingEnterpriseNoPhoneDto = z.infer<typeof MatchingEnterpriseNoPhoneDtoSchema>;
@@ -552,6 +573,7 @@ export const MatchingEnterpriseListResponseDataSchema = z
       z.union([MatchingEnterpriseWithPhoneDtoSchema, MatchingEnterpriseNoPhoneDtoSchema]),
     ),
     total: z.number().int().min(0),
+    totalMemberLinks: z.number().int().min(0),
     page: z.number().int().min(1),
     pageSize: z.number().int().min(1),
   })

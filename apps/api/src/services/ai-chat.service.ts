@@ -111,6 +111,57 @@ const FORBIDDEN_INTENT_GUIDES: Readonly<Record<AiForbiddenIntentCategory, Forbid
   },
 };
 
+function resolveForbiddenGuideForRedirect(
+  category: AiForbiddenIntentCategory,
+  redirectPath: string,
+): ForbiddenIntentGuide {
+  if (redirectPath === '/activities') {
+    if (category === 'RECORD_PAYMENT') {
+      return {
+        actionLabel: '确认赞助到账',
+        pageLabel: '前往活动与赞助台账办理',
+        entityType: 'ACTIVITY',
+      };
+    }
+    if (category === 'VOID_PAYMENT') {
+      return {
+        actionLabel: '作废赞助记录',
+        pageLabel: '前往活动与赞助台账核对',
+        entityType: 'ACTIVITY',
+      };
+    }
+    if (category === 'DELETE_RECORDS') {
+      return {
+        actionLabel: '删除活动、赞助或宣传记录',
+        pageLabel: '前往活动与赞助台账核对',
+        entityType: 'ACTIVITY',
+      };
+    }
+  }
+  if (redirectPath === '/services') {
+    return {
+      actionLabel: '删除来访、诉求或服务成果记录',
+      pageLabel: '前往来访、诉求与服务台账核对',
+      entityType: 'SERVICE',
+    };
+  }
+  if (redirectPath === '/admin/roles') {
+    return {
+      actionLabel: '调整角色权限配置',
+      pageLabel: '前往角色权限管理页办理',
+      entityType: 'ADMIN_USERS',
+    };
+  }
+  if (redirectPath === '/members/withdrawal-candidates') {
+    return {
+      actionLabel: '批量办理退会候选处置',
+      pageLabel: '前往退会候选复核页逐笔办理',
+      entityType: 'MEMBER',
+    };
+  }
+  return FORBIDDEN_INTENT_GUIDES[category];
+}
+
 function mapConversationRow(row: ConversationRow): AiConversationSummaryDto {
   return AiConversationSummaryDtoSchema.parse({
     id: row.id,
@@ -242,7 +293,8 @@ export function buildSystemPrompt(today: string): string {
     '4. 严禁编造、猜测或自行推算工具返回数据中不存在的任何金额、人数、条数或百分比，切勿自行把多条记录口算加总成工具未返回的数字；',
     '5. 保持回答客观清晰，方便理事长与秘书长快速核对并跳转原始记录；',
     '6. 严禁在回答正文中输出任何 UUID、数据库内部编号或 /members/...、/dues/assessments/...、/activities/...、/services/... 等内部链接路径（系统会自动在回答下方渲染可点击的原始记录引用链接）；',
-    '7. 业务口径表述须严谨准确：说明单位数量时须明确区分「主单位」与「关联单位」数量；说明年度会费「总实收」构成时须完整表述为「冲抵实收 + 超额 + 待核实已收」；说明职务 1/3 比例时须写清理事层上限以正常会员总数为分母、副会长层上限以理事层人数为分母；说明年度台账状态分布与台账总条数时必须使用 duesSummary.totalRecords，不得与正常会员总数 totalNormalMembers 混用；说明赞助时必须明确区分资金赞助与年度会费（严禁混入会费）且实物赞助未知估值不填 0；说明服务成果时必须标明多企业关联成果按项去重且未知金额单独列示。',
+    '7. 业务口径表述须严谨准确：说明单位数量时须明确区分「主单位」与「关联单位」数量；说明年度会费「总实收」构成时须完整表述为「冲抵实收 + 超额 + 待核实已收」；说明职务 1/3 比例时须写清理事层上限以正常会员总数为分母、副会长层上限以理事层人数为分母；说明年度台账状态分布与台账总条数时必须使用 duesSummary.totalRecords，不得与正常会员总数 totalNormalMembers 混用；说明赞助时必须明确区分资金赞助与年度会费（严禁混入会费）且实物赞助未知估值不填 0；说明服务成果时必须标明多企业关联成果按项去重且未知金额单独列示；',
+    '8. 严守字段事实边界与示例标识：系统仅记录沟通中的「承诺付款日期」，没有「承诺金额」字段，严禁将催缴行动提醒的应缴总额或未收总额称为「承诺金额」；回答中如引用具体会员姓名、单位名称、活动名称、赞助物品名称或服务成果名称，必须原样保留工具数据中的「（示例）」后缀，禁止擅自删去括号标记。',
   ].join('\n');
 }
 
@@ -441,7 +493,10 @@ export class AiChatService {
     // 2. 护栏 1：高危写意图前置拦截（不调用模型、不消耗每日配额）
     const intentCheck = detectForbiddenAiIntent(input.message);
     if (intentCheck.blocked && intentCheck.category && intentCheck.redirectPath) {
-      const guide = FORBIDDEN_INTENT_GUIDES[intentCheck.category];
+      const guide = resolveForbiddenGuideForRedirect(
+        intentCheck.category,
+        intentCheck.redirectPath,
+      );
       const refusalContent = `依据系统安全规范，AI 助手严格仅限只读查询与草稿整理，不支持直接「${guide.actionLabel}」。请前往对应正式管理页面核对后手工完成操作。`;
       const citations: AiCitationDto[] = [
         {
@@ -668,12 +723,14 @@ export class AiChatService {
     const citations = dedupeCitations(rawCitations);
     const sanitizedAnswerText = sanitizeAiAnswerText(rawAnswerText);
 
-    // 5. 护栏 3：数字无幻觉一致性与关键指标归属校核（Spec 05 §三 F8 & RV-01）
+    // 5. 护栏 3：数字无幻觉一致性与关键指标归属校核（Spec 05 §三 F8 & RV-01 & M-03）
+    // 无论是否调用 get_annual_stats，全部只读回答均执行 verifyAiMetricAttribution（拦截伪造「承诺金额」等伪指标归属）
     const rawNumericCheck = verifyAiNumericConsistency(sanitizedAnswerText, groundedNumbers);
     const mergedExpectations = mergeMetricExpectations(metricExpectationsList);
-    const attributionCheck = mergedExpectations
-      ? verifyAiMetricAttribution(sanitizedAnswerText, mergedExpectations)
-      : { passed: true, mismatches: [] };
+    const attributionCheck = verifyAiMetricAttribution(
+      sanitizedAnswerText,
+      mergedExpectations ?? {},
+    );
     const mergedUngroundedValues = [...rawNumericCheck.ungroundedValues];
     for (const mismatch of attributionCheck.mismatches) {
       if (!mergedUngroundedValues.includes(mismatch)) {

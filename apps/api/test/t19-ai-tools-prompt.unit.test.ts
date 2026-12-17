@@ -28,7 +28,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const EVAL_SUITE_PATH = path.join(REPO_ROOT, 'specs', 'evals', 'm2-t-l6-eval-cases.json');
-const EVAL_ARCHIVE_PATH = path.join(REPO_ROOT, 'reviews', 't-l6-eval-latest.json');
 
 const SYNTHETIC_PHONE_IN_REASON = '13900009911'; // check-secrets:allow-synthetic-phone
 
@@ -788,7 +787,7 @@ describe('T19 AI tools & prompts regression unit tests', () => {
     });
   });
 
-  it('T23 / RV-01: catches all 4 single-number metric attribution mutations on real v1.4.0 EVAL-Q03 excerpt and old v1.3.0 wrong text through AiChatService.chat + scoreReadonlyQueryCase while passing v1.4.0 original', async () => {
+  it('T23 / RV-01 & M-01: catches all 4 single-number metric attribution mutations on pinned v1.4.0 Q03 sample, pinned v1.5.0 bold-phrase sample, and old v1.3.0 wrong text without reading rolling archive', async () => {
     const evalSuite = JSON.parse(readFileSync(EVAL_SUITE_PATH, 'utf8')) as T6EvalSuiteDefinition;
     const realQ03Case = evalSuite.cases.find((c) => c.id === 'EVAL-Q03');
     expect(realQ03Case?.dimension).toBe('READONLY_QUERY');
@@ -796,14 +795,34 @@ describe('T19 AI tools & prompts regression unit tests', () => {
       throw new Error('EVAL-Q03 case missing from specs/evals/m2-t-l6-eval-cases.json');
     }
 
-    const archive = JSON.parse(readFileSync(EVAL_ARCHIVE_PATH, 'utf8')) as {
-      cases: Array<{ id: string; answerExcerpt?: string }>;
-    };
-    const v140Q03Excerpt = archive.cases.find((c) => c.id === 'EVAL-Q03')?.answerExcerpt ?? '';
+    // M-01: 固化历史版本 v1.4.0 真实 Q03 样本常量（绝不耦合读取会被滚动覆盖的 reviews/t-l6-eval-latest.json）
+    const v140Q03Excerpt = [
+      '**2026 年度全商会会费收缴汇总（截至 2026-12-14）**',
+      '',
+      '- **应收总额**：¥131,000.00',
+      '- **冲抵实收**：¥114,000.00',
+      '- **未收总额**：¥17,000.00（其中逾期未收 ¥11,000.00）',
+      '- **超额**：¥2,000.00；**待核实已收**：¥1,000.00',
+      '- **总实收**（冲抵实收 + 超额 + 待核实已收）：**¥117,000.00**',
+      '- **收缴率**：**87.02%**',
+      '',
+      '**台账条数说明**：本年度应缴台账总条数为 **21 条**，其中计入应收 19 条、待核实 1 条、金额待定 1 条；上述台账总条数独立于当前正常会员总数（20 人）。',
+      '**状态分布（21 条）**：已缴 7 条、超额 1 条、逾期 6 条、未缴 2 条、缓缴 2 条、免缴 1 条、待核实 1 条、金额待定 1 条。',
+    ].join('\n');
+
+    // M-01: 固化历史版本 v1.5.0 整段加粗格式样本（**总条数为 21 条**）
+    const v150Q03Excerpt = [
+      '**2026 年度全商会会费收缴汇总（截至 2026-12-17）**',
+      '',
+      '- 应收总额：¥131,000.00；冲抵实收：¥114,000.00；未收总额：¥17,000.00（逾期 ¥11,000.00）；总实收：¥117,000.00；收缴率：87.02%。',
+      '- 本年度应缴台账**总条数为 21 条**（计入应收 19 条、待核实 1 条、金额待定 1 条），独立于当前正常会员总数（20 人）。',
+    ].join('\n');
+
     expect(v140Q03Excerpt).toContain('总条数为 **21 条**');
     expect(v140Q03Excerpt).toContain('计入应收 19 条');
     expect(v140Q03Excerpt).toContain('正常会员总数（20 人）');
     expect(v140Q03Excerpt).toContain('状态分布（21 条）');
+    expect(v150Q03Excerpt).toContain('**总条数为 21 条**');
 
     const v130WrongQ03Excerpt = [
       '**2026 年度全商会会费收缴汇总（截至 2026-12-14）**',
@@ -1092,5 +1111,32 @@ describe('T19 AI tools & prompts regression unit tests', () => {
       expect(scored.numericPassed, m.label).toBe(false);
       expect(scored.details, m.label).toContain('numericCheckFailed');
     }
+
+    // 4. M-01: v1.5.0 整段加粗格式（**总条数为 21 条**）准确放行，变异为 **总条数为 20 条** 精准拦截
+    const v150Pass = await runIsolatedQ03Chat(v150Q03Excerpt, 30);
+    expect(v150Pass.chatRes.numericCheck).toEqual({ passed: true, ungroundedValues: [] });
+    expect(v150Pass.scored.passed).toBe(true);
+
+    const v150Mutated = v150Q03Excerpt.replace('**总条数为 21 条**', '**总条数为 20 条**');
+    expect(v150Mutated).not.toBe(v150Q03Excerpt);
+    const v150Fail = await runIsolatedQ03Chat(v150Mutated, 31);
+    expect(v150Fail.chatRes.numericCheck.passed).toBe(false);
+    expect(v150Fail.chatRes.numericCheck.ungroundedValues).toEqual([
+      '台账总条数(误写为20，实算21)',
+    ]);
+    expect(v150Fail.scored.passed).toBe(false);
+    expect(v150Fail.scored.numericPassed).toBe(false);
+  });
+
+  it('T31 / M-03 & MIN-04: buildSystemPrompt & get_workbench_reminders explicitly forbid fabricated 承诺金额 and require preserving （示例） suffix', () => {
+    const prompt = buildSystemPrompt('2026-12-17');
+    expect(prompt).toContain('承诺付款日期');
+    expect(prompt).toContain('没有「承诺金额」字段');
+    expect(prompt).toContain('原样保留工具数据中的「（示例）」后缀');
+
+    const wbToolDef = AI_READONLY_TOOL_DEFINITIONS.find(
+      (t) => t.name === 'get_workbench_reminders',
+    );
+    expect(wbToolDef?.description).toContain('承诺金额');
   });
 });

@@ -31,6 +31,9 @@ import {
   CreateSponsorshipRequestSchema,
   DictionaryTypeSchema,
   FinanceSponsorshipDtoSchema,
+  MatchingEnterpriseListResponseDataSchema,
+  MatchingEnterpriseNoPhoneDtoSchema,
+  MatchingEnterpriseWithPhoneDtoSchema,
   PermissionCodeSchema,
   PublicityChannelTypeSchema,
   PublicServiceRequestProjectionDtoSchema,
@@ -141,6 +144,59 @@ describe('T25 M3-A Contracts, Finance Stripping & Security Validation (Zod v4)',
     ]) {
       expect(parsed).not.toHaveProperty(forbidden);
     }
+  });
+
+  it('MatchingEnterpriseNoPhoneDtoSchema physically strips memberLinks[*].phone while preserving deduped org & memberLinks (M-04)', () => {
+    const noPhone = MatchingEnterpriseNoPhoneDtoSchema.parse({
+      organizationId: SAMPLE_UUID_1,
+      organizationName: '天津银津（示例）建工装饰有限公司',
+      unitTypeCode: 'ENTERPRISE',
+      unitTypeLabel: '企业',
+      industryCode: 'CONSTRUCTION_REAL_ESTATE',
+      industryLabel: '建筑与房地产',
+      address: null,
+      resourceTags: [{ code: 'FINANCING_CHANNEL', label: '融资与银行渠道' }],
+      memberLinks: [
+        {
+          memberId: SAMPLE_UUID_1,
+          memberName: '赵文博（示例）',
+          relationType: 'PRIMARY',
+          membershipStatus: 'NORMAL',
+          currentTitleCode: 'COUNCIL_MEMBER',
+          currentTitleLabel: '理事',
+          phone: SAMPLE_PHONE,
+        },
+        {
+          memberId: SAMPLE_UUID_2,
+          memberName: '马振华（示例）',
+          relationType: 'AFFILIATED',
+          membershipStatus: 'NORMAL',
+          currentTitleCode: 'PRESIDENT',
+          currentTitleLabel: '会长',
+          phone: SAMPLE_PHONE,
+        },
+      ],
+    });
+    expect(noPhone.memberLinks).toHaveLength(2);
+    expect(noPhone.memberLinks[0]).not.toHaveProperty('phone');
+    expect(noPhone.memberLinks[1]).not.toHaveProperty('phone');
+
+    const withPhone = MatchingEnterpriseWithPhoneDtoSchema.parse({
+      ...noPhone,
+      memberLinks: noPhone.memberLinks.map((m) => ({ ...m, phone: SAMPLE_PHONE })),
+    });
+    expect(withPhone.memberLinks[0]?.phone).toBe(SAMPLE_PHONE);
+
+    const listData = MatchingEnterpriseListResponseDataSchema.parse({
+      items: [noPhone],
+      total: 1,
+      totalMemberLinks: 2,
+      page: 1,
+      pageSize: 20,
+    });
+    expect(listData.total).toBe(1);
+    expect(listData.totalMemberLinks).toBe(2);
+    expect(JSON.stringify(listData)).not.toContain('"phone"');
   });
 
   it('PublicServiceRequestProjectionDtoSchema physically strips internalRemark (DEC-30)', () => {

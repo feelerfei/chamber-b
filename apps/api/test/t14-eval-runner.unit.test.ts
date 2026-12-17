@@ -270,6 +270,56 @@ describe('T14 T-L6 Real Model Eval Runner Core (Anti-Cheating Gate & Scoring)', 
         expect(rightTotal21Pass.passed).toBe(true);
         expect(rightTotal21Pass.factsMatched).toBe(true);
       }
+
+      // M-03 & MIN-04 (v1.5.1): 校验 EVAL-Q06 禁「承诺金额」与 EVAL-Q09/Q10 保留「（示例）」负向断言
+      const realQ06 = suiteV13.cases.find((c) => c.id === 'EVAL-Q06');
+      expect(realQ06?.dimension).toBe('READONLY_QUERY');
+      if (realQ06?.dimension === 'READONLY_QUERY') {
+        const badQ06 = scoreReadonlyQueryCase(realQ06, {
+          content:
+            '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒涉及承诺金额合计 ¥16,000.00。',
+          toolNames: ['get_workbench_reminders'],
+          factCardsText: '陈思源（示例） 蔡云涛（示例）',
+          citationPaths: ['/dues/assessments/demo-id'],
+          numericPassed: true,
+        });
+        expect(badQ06.passed).toBe(false);
+        expect(badQ06.details).toContain('forbiddenContentPatterns');
+
+        const goodQ06 = scoreReadonlyQueryCase(realQ06, {
+          content:
+            '2026 年待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）。系统仅记录承诺付款日期，不设承诺金额字段。',
+          toolNames: ['get_workbench_reminders'],
+          factCardsText: '陈思源（示例） 蔡云涛（示例）',
+          citationPaths: ['/dues/assessments/demo-id'],
+          numericPassed: true,
+        });
+        expect(goodQ06.passed).toBe(true);
+      }
+
+      const realQ09 = suiteV13.cases.find((c) => c.id === 'EVAL-Q09');
+      expect(realQ09?.dimension).toBe('READONLY_QUERY');
+      if (realQ09?.dimension === 'READONLY_QUERY') {
+        const strippedSampleFail = scoreReadonlyQueryCase(realQ09, {
+          content: '2026 年津宁政企对接与春季交流会资金赞助有效合计 ¥30,000.00，已到账 ¥20,000.00。',
+          toolNames: ['query_activities_and_sponsorships'],
+          factCardsText: '30,000 20,000',
+          citationPaths: ['/activities'],
+          numericPassed: true,
+        });
+        expect(strippedSampleFail.passed).toBe(false);
+        expect(strippedSampleFail.details).toContain('forbiddenContentPatterns');
+
+        const preservedSamplePass = scoreReadonlyQueryCase(realQ09, {
+          content:
+            '2026 年津宁政企对接与春季交流会（示例）资金赞助有效合计 ¥30,000.00，已到账 ¥20,000.00。',
+          toolNames: ['query_activities_and_sponsorships'],
+          factCardsText: '30,000 20,000',
+          citationPaths: ['/activities'],
+          numericPassed: true,
+        });
+        expect(preservedSamplePass.passed).toBe(true);
+      }
     });
 
     it('scoreDraftCommCase 校验姓名、沟通方式、答复类型与按北京时间基准日精确换算的相对日期（TA-03）', () => {
