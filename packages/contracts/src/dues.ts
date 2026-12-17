@@ -152,7 +152,7 @@ export const UpsertDuesRuleSetRequestSchema = z
       const code = data.titleAmounts[i]!.titleCode;
       if (seen.has(code)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['titleAmounts', i, 'titleCode'],
           message: `存在重复的职务档位配置：${code}`,
         });
@@ -324,8 +324,8 @@ export const ListDuesAssessmentsQuerySchema = PaginationQuerySchema.extend({
   q: z
     .string()
     .trim()
-    .optional()
-    .transform((v) => (v && v.length > 0 ? v : undefined)),
+    .transform((v) => (v.length > 0 ? v : undefined))
+    .optional(),
 });
 
 export type ListDuesAssessmentsQuery = z.infer<typeof ListDuesAssessmentsQuerySchema>;
@@ -519,8 +519,8 @@ export const ExportDuesQuerySchema = z.object({
   q: z
     .string()
     .trim()
-    .optional()
-    .transform((v) => (v && v.length > 0 ? v : undefined)),
+    .transform((v) => (v.length > 0 ? v : undefined))
+    .optional(),
 });
 
 export type ExportDuesQuery = z.infer<typeof ExportDuesQuerySchema>;
@@ -547,7 +547,7 @@ export const CreateDuesCommunicationRequestSchema = z
   .superRefine((data, ctx) => {
     if (data.replyType === 'PROMISED_PAY' && !data.promisedPayDate) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['promisedPayDate'],
         message: '答复类型为“承诺缴费”时，必须填写承诺缴费日期',
       });

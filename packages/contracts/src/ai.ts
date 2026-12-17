@@ -138,7 +138,7 @@ export type AiNumericCheckDto = z.infer<typeof AiNumericCheckDtoSchema>;
 export const AiToolCallRecordDtoSchema = z
   .object({
     toolName: z.string(),
-    argsSummary: z.record(z.unknown()),
+    argsSummary: z.record(z.string(), z.unknown()),
   })
   .strip();
 
@@ -340,8 +340,8 @@ export const ListAiDraftsQuerySchema = PaginationQuerySchema.extend({
 
 export type ListAiDraftsQuery = z.infer<typeof ListAiDraftsQuerySchema>;
 
-const ConfirmCommunicationDraftBaseSchema = z
-  .object({
+const ConfirmCommunicationDraftBaseSchema = z.strictObject(
+  {
     draftType: z.literal('COMMUNICATION'),
     assessmentId: z.string().uuid('请选择关联的年度会费应缴记录'),
     commDate: IsoDateSchema,
@@ -355,14 +355,20 @@ const ConfirmCommunicationDraftBaseSchema = z
       .trim()
       .min(1, '请填写催缴沟通内容')
       .max(2000, '催缴沟通内容不能超过 2000 个字符'),
-  })
-  .strict('请求包含不受支持或禁止收集的字段（依据个人信息最小化原则，不收集身份证号、政治面貌或学历）');
+  },
+  {
+    error: (iss) =>
+      iss.code === 'unrecognized_keys'
+        ? '请求包含不受支持或禁止收集的字段（依据个人信息最小化原则，不收集身份证号、政治面貌或学历）'
+        : undefined,
+  },
+);
 
 export const ConfirmCommunicationDraftRequestSchema = ConfirmCommunicationDraftBaseSchema.superRefine(
   (data, ctx) => {
     if (data.replyType === 'PROMISED_PAY' && !data.promisedPayDate) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['promisedPayDate'],
         message: '答复类型为“承诺缴费”时，必须填写承诺缴费日期',
       });
@@ -375,8 +381,8 @@ export type ConfirmCommunicationDraftRequest = z.infer<
 >;
 
 // DEC-11 & DEC-22: 确认拍照建档严格 .strict()，物理拒绝 idCard / politicalStatus / education
-export const ConfirmMemberFromPhotoDraftRequestSchema = z
-  .object({
+export const ConfirmMemberFromPhotoDraftRequestSchema = z.strictObject(
+  {
     draftType: z.literal('MEMBER_FROM_PHOTO'),
     personName: z.string().trim().min(1, '请输入会员姓名').max(64, '会员姓名不能超过 64 个字符'),
     gender: GenderSchema.nullable().optional(),
@@ -401,8 +407,14 @@ export const ConfirmMemberFromPhotoDraftRequestSchema = z
     // DEC-22: 确认建档时默认勾选同时将原申请表照片归档为首份获批签批文件
     attachApprovalFile: z.boolean().default(true),
     approvalFileNote: OptionalTrimmedString(500),
-  })
-  .strict('请求包含不受支持或禁止收集的字段（依据个人信息最小化原则，不收集身份证号、政治面貌或学历）');
+  },
+  {
+    error: (iss) =>
+      iss.code === 'unrecognized_keys'
+        ? '请求包含不受支持或禁止收集的字段（依据个人信息最小化原则，不收集身份证号、政治面貌或学历）'
+        : undefined,
+  },
+);
 
 export type ConfirmMemberFromPhotoDraftRequest = z.infer<
   typeof ConfirmMemberFromPhotoDraftRequestSchema
@@ -416,7 +428,7 @@ export const ConfirmAiDraftRequestSchema = z
   .superRefine((data, ctx) => {
     if (data.draftType === 'COMMUNICATION' && data.replyType === 'PROMISED_PAY' && !data.promisedPayDate) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['promisedPayDate'],
         message: '答复类型为“承诺缴费”时，必须填写承诺缴费日期',
       });

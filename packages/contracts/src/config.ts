@@ -97,7 +97,7 @@ export const UpdateDictionaryItemsRequestSchema = z
       const code = data.items[i]!.code;
       if (seenCodes.has(code)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['items', i, 'code'],
           message: `存在重复的字典编码：${code}`,
         });

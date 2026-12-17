@@ -42,7 +42,7 @@ import { LocalDiskStorage } from './storage/local-disk-storage.js';
 import type { StorageAdapter } from './storage/storage-adapter.js';
 
 registerChineseZodErrorMap();
-z.setErrorMap(zhCnZodErrorMap);
+z.config({ customError: zhCnZodErrorMap });
 
 export interface BuildAppOptions {
   pool?: Pool;

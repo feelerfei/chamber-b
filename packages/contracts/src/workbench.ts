@@ -22,16 +22,14 @@ export const REMINDER_REASON_LABELS: Readonly<Record<ReminderReasonCode, string>
 // DEC-08: 工作台默认当年（Asia/Shanghai），支持切换历史年度或 year=all 跨年未结项
 export const WorkbenchYearFilterSchema = z
   .union([z.number(), z.string()])
-  .optional()
   .transform((v, ctx): number | 'all' | undefined => {
-    if (v === undefined) return undefined;
     if (typeof v === 'string') {
       const trimmed = v.trim();
       if (trimmed === '') return undefined;
       if (trimmed.toLowerCase() === 'all') return 'all';
       if (!/^\d{4}$/.test(trimmed)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: '年度参数须为 2000–2100 之间的 4 位年份或 all',
         });
         return z.NEVER;
@@ -39,7 +37,7 @@ export const WorkbenchYearFilterSchema = z
       const num = Number(trimmed);
       if (num < 2000 || num > 2100) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: '年度参数须在 2000 至 2100 之间',
         });
         return z.NEVER;
@@ -48,13 +46,14 @@ export const WorkbenchYearFilterSchema = z
     }
     if (!Number.isInteger(v) || v < 2000 || v > 2100) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: '年度参数须在 2000 至 2100 之间',
       });
       return z.NEVER;
     }
     return v;
-  });
+  })
+  .optional();
 
 export const WorkbenchRemindersQuerySchema = z.object({
   year: WorkbenchYearFilterSchema,

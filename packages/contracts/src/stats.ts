@@ -9,15 +9,13 @@ import {
 export const StatsOverviewQuerySchema = z.object({
   year: z
     .union([z.number(), z.string()])
-    .optional()
     .transform((v, ctx): number | undefined => {
-      if (v === undefined) return undefined;
       if (typeof v === 'string') {
         const trimmed = v.trim();
         if (trimmed === '') return undefined;
         if (!/^\d{4}$/.test(trimmed)) {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: 'custom',
             message: '统计年度须为 2000–2100 之间的 4 位整数',
           });
           return z.NEVER;
@@ -25,7 +23,7 @@ export const StatsOverviewQuerySchema = z.object({
         const num = Number(trimmed);
         if (num < 2000 || num > 2100) {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: 'custom',
             message: '统计年度须在 2000 至 2100 之间',
           });
           return z.NEVER;
@@ -34,13 +32,14 @@ export const StatsOverviewQuerySchema = z.object({
       }
       if (!Number.isInteger(v) || v < 2000 || v > 2100) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: '统计年度须在 2000 至 2100 之间',
         });
         return z.NEVER;
       }
       return v;
-    }),
+    })
+    .optional(),
 });
 
 export type StatsOverviewQuery = z.infer<typeof StatsOverviewQuerySchema>;

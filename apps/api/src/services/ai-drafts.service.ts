@@ -90,7 +90,7 @@ const RawCommunicationExtractionSchema = z
     nextFollowUpDateExpr: z.string().trim().nullable().optional(),
     content: z.string().trim().nullable().optional(),
   })
-  .passthrough();
+  .loose();
 
 const RawPhotoExtractionSchema = z
   .object({
@@ -116,7 +116,7 @@ const RawPhotoExtractionSchema = z
     primaryOrgAddress: z.string().nullable().optional(),
     primaryOrgRemark: z.string().nullable().optional(),
   })
-  .passthrough();
+  .loose();
 
 interface AiDraftRow {
   id: string;

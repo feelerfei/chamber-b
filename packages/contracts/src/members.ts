@@ -274,7 +274,7 @@ export const MemberTimelineEventDtoSchema = z
     id: z.string(),
     eventType: z.string(),
     summary: z.string(),
-    payload: z.record(z.unknown()),
+    payload: z.record(z.string(), z.unknown()),
     visibilityScope: z.enum(['MEMBER_VIEW', 'COMM_VIEW']),
     actorUserId: z.string().uuid().nullable(),
     actorDisplayName: z.string(),
@@ -375,8 +375,8 @@ export const ListOrganizationsQuerySchema = PaginationQuerySchema.extend({
   q: z
     .string()
     .trim()
-    .optional()
-    .transform((v) => (v && v.length > 0 ? v : undefined)),
+    .transform((v) => (v.length > 0 ? v : undefined))
+    .optional(),
 });
 
 export type ListOrganizationsQuery = z.infer<typeof ListOrganizationsQuerySchema>;
@@ -388,8 +388,8 @@ export const ListMembersQuerySchema = PaginationQuerySchema.extend({
   q: z
     .string()
     .trim()
-    .optional()
-    .transform((v) => (v && v.length > 0 ? v : undefined)),
+    .transform((v) => (v.length > 0 ? v : undefined))
+    .optional(),
   titleCode: z
     .string()
     .trim()
@@ -399,13 +399,13 @@ export const ListMembersQuerySchema = PaginationQuerySchema.extend({
   industryCode: z
     .string()
     .trim()
-    .optional()
-    .transform((v) => (v && v.length > 0 ? v : undefined)),
+    .transform((v) => (v.length > 0 ? v : undefined))
+    .optional(),
   unitTypeCode: z
     .string()
     .trim()
-    .optional()
-    .transform((v) => (v && v.length > 0 ? v : undefined)),
+    .transform((v) => (v.length > 0 ? v : undefined))
+    .optional(),
   membershipStatus: z
     .string()
     .trim()
@@ -414,19 +414,19 @@ export const ListMembersQuerySchema = PaginationQuerySchema.extend({
     .pipe(MembershipStatusSchema.optional()),
   hasMissingInfo: z
     .union([z.boolean(), z.enum(['true', 'false', ''])])
-    .optional()
     .transform((v) => {
       if (v === true || v === 'true') return true;
       if (v === false || v === 'false') return false;
       return undefined;
-    }),
+    })
+    .optional(),
 });
 
 export type ListMembersQuery = z.infer<typeof ListMembersQuerySchema>;
 
 // DEC-11: 使用 .strict() 物理阻断身份证号、政治面貌、学历等未授权个人敏感字段
-export const CreateMemberRequestSchema = z
-  .object({
+export const CreateMemberRequestSchema = z.strictObject(
+  {
     personName: z.string().trim().min(1, '请输入会员姓名').max(64, '会员姓名不能超过 64 个字符'),
     gender: GenderSchema.nullable().optional(),
     phone: OptionalCnMobilePhone,
@@ -447,39 +447,52 @@ export const CreateMemberRequestSchema = z
     primaryOrgRawIndustryText: OptionalTrimmedString(128),
     primaryOrgAddress: OptionalTrimmedString(500),
     primaryOrgRemark: OptionalTrimmedString(1000),
-  })
-  .strict('请求包含不受支持或禁止收集的字段（依据个人信息最小化原则，不收集身份证号、政治面貌或学历）');
+  },
+  {
+    error: (iss) =>
+      iss.code === 'unrecognized_keys'
+        ? '请求包含不受支持或禁止收集的字段（依据个人信息最小化原则，不收集身份证号、政治面貌或学历）'
+        : undefined,
+  },
+);
 
 export type CreateMemberRequest = z.infer<typeof CreateMemberRequestSchema>;
 
 // 严禁在 PATCH /members/:id 修改 membershipStatus 或写入身份证/政治面貌/学历
 export const UpdateMemberRequestSchema = z
-  .object({
-    personName: z
-      .string()
-      .trim()
-      .min(1, '会员姓名不能为空')
-      .max(64, '会员姓名不能超过 64 个字符')
-      .optional(),
-    gender: GenderSchema.nullable().optional(),
-    phone: OptionalCnMobilePhone,
-    archiveNo: OptionalTrimmedString(64),
-    joinedAt: OptionalIsoDate,
-    approvedAt: OptionalIsoDate,
-    remark: OptionalTrimmedString(1000),
-    primaryOrgName: z
-      .string()
-      .trim()
-      .min(1, '主单位名称不能为空')
-      .max(255, '主单位名称不能超过 255 个字符')
-      .optional(),
-    primaryOrgUnitTypeCode: OptionalTrimmedString(64),
-    primaryOrgIndustryCode: OptionalTrimmedString(64),
-    primaryOrgRawIndustryText: OptionalTrimmedString(128),
-    primaryOrgAddress: OptionalTrimmedString(500),
-    primaryOrgRemark: OptionalTrimmedString(1000),
-  })
-  .strict('包含不支持在此修改的字段（会籍状态请通过专用变更接口操作，系统不收集身份证号、政治面貌或学历）')
+  .strictObject(
+    {
+      personName: z
+        .string()
+        .trim()
+        .min(1, '会员姓名不能为空')
+        .max(64, '会员姓名不能超过 64 个字符')
+        .optional(),
+      gender: GenderSchema.nullable().optional(),
+      phone: OptionalCnMobilePhone,
+      archiveNo: OptionalTrimmedString(64),
+      joinedAt: OptionalIsoDate,
+      approvedAt: OptionalIsoDate,
+      remark: OptionalTrimmedString(1000),
+      primaryOrgName: z
+        .string()
+        .trim()
+        .min(1, '主单位名称不能为空')
+        .max(255, '主单位名称不能超过 255 个字符')
+        .optional(),
+      primaryOrgUnitTypeCode: OptionalTrimmedString(64),
+      primaryOrgIndustryCode: OptionalTrimmedString(64),
+      primaryOrgRawIndustryText: OptionalTrimmedString(128),
+      primaryOrgAddress: OptionalTrimmedString(500),
+      primaryOrgRemark: OptionalTrimmedString(1000),
+    },
+    {
+      error: (iss) =>
+        iss.code === 'unrecognized_keys'
+          ? '包含不支持在此修改的字段（会籍状态请通过专用变更接口操作，系统不收集身份证号、政治面貌或学历）'
+          : undefined,
+    },
+  )
   .refine((value) => Object.keys(value).length > 0, {
     message: '至少需要修改一项档案信息',
   });

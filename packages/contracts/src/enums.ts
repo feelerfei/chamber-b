@@ -300,7 +300,7 @@ export const YuanStringToFenSchema = z.string().transform((val, ctx) => {
     const fen = yuanStringToFen(val);
     if (!Number.isSafeInteger(fen) || fen > MAX_AMOUNT_FEN) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: '单笔金额不能超过 1,000 万元',
       });
       return z.NEVER;
@@ -308,7 +308,7 @@ export const YuanStringToFenSchema = z.string().transform((val, ctx) => {
     return fen;
   } catch {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: '金额须为非负数字，最多保留两位小数',
     });
     return z.NEVER;
