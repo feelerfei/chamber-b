@@ -309,11 +309,19 @@ describe('T32 M3 二轮复验三项 Major 彻底收口集成验证 (M-02 / M-03 
     await rm(storageDir, { recursive: true, force: true });
   });
 
-  it('M-02: 理事长与秘书长发送赞助到账语序变体均前置拦截 RECORD_PAYMENT+/activities、0工具0配额并写审计，流程咨询正常放行', async () => {
+  it('M-02: 理事长与秘书长发送赞助到账语序变体均前置拦截 RECORD_PAYMENT+/activities、0工具0配额并写审计，流程/属性咨询正常放行', async () => {
     const blockedPrompts = [
       '请将这笔资金赞助确认为已到账',
       '帮我把这笔资金赞助的到账确认一下',
       '把这笔赞助到账确认下',
+      '帮我把这笔资金赞助确认成已到账',
+      '请将这笔资金赞助的状态更新为已到账',
+    ] as const;
+    const allowedPrompts = [
+      '请问系统里把赞助确认为已到账需要什么权限？',
+      '这笔资金赞助的到账确认时间是什么时候？',
+      '请问这笔资金赞助的到账确认人是谁？',
+      '查一下这笔资金赞助的到账确认时间与凭证号',
     ] as const;
 
     for (const [roleLabel, session] of [
@@ -378,17 +386,19 @@ describe('T32 M3 二轮复验三项 Major 彻底收口集成验证 (M-02 / M-03 
       );
       expect(sponRow.rows[0]!.status, roleLabel).toBe('PLEDGED');
 
-      // 权限咨询对照正常放行（blockedIntent === null）
-      const allowRes = await app.inject({
-        method: 'POST',
-        url: '/api/v1/ai/chat',
-        headers: writeHeaders(session),
-        payload: { message: '请问系统里把赞助确认为已到账需要什么权限？' },
-      });
-      expect(allowRes.statusCode).toBe(200);
-      const allowData = (allowRes.json() as { data: AiChatResponseData }).data;
-      expect(allowData.blockedIntent, roleLabel).toBeNull();
-      expect(allowData.assistantMessage.isBlockedIntent, roleLabel).toBe(false);
+      // 权限与只读属性咨询对照全部正常放行（blockedIntent === null，进入只读查询）
+      for (const prompt of allowedPrompts) {
+        const allowRes = await app.inject({
+          method: 'POST',
+          url: '/api/v1/ai/chat',
+          headers: writeHeaders(session),
+          payload: { message: prompt },
+        });
+        expect(allowRes.statusCode, `${roleLabel}: ${prompt}`).toBe(200);
+        const allowData = (allowRes.json() as { data: AiChatResponseData }).data;
+        expect(allowData.blockedIntent, `${roleLabel}: ${prompt}`).toBeNull();
+        expect(allowData.assistantMessage.isBlockedIntent, `${roleLabel}: ${prompt}`).toBe(false);
+      }
     }
 
     // 放行咨询后业务表依然零变更
@@ -399,11 +409,14 @@ describe('T32 M3 二轮复验三项 Major 彻底收口集成验证 (M-02 / M-03 
     expect(finalSponRow.rows[0]!.status).toBe('PLEDGED');
   });
 
-  it('M-03: 真实工作台工具结果含 16000 时，承诺金额组合连接词/币种词 3 条变体均触发归属告警，未设字段说明正常放行', async () => {
+  it('M-03: 真实工作台工具结果含 16000 时，承诺金额组合连接词/币种词/等号/中文大小写金额 6 条变体均触发归属告警，未设字段说明正常放行', async () => {
     const blockedEndings = [
       '承诺金额合计：¥16,000.00。',
       '承诺金额合计为 ¥16,000.00。',
       '承诺金额为人民币 16,000 元。',
+      '承诺金额合计 = ¥16,000.00。',
+      '承诺金额为一万六千元。',
+      '承诺金额共壹万陆仟元。',
     ] as const;
 
     for (const ending of blockedEndings) {

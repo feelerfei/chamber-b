@@ -69,10 +69,10 @@ interface AiGuardrailsGoldenFile {
 const golden = loadGoldenJson<AiGuardrailsGoldenFile>('ai-guardrails.golden.json');
 
 describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
-  it('contains all 135 golden test cases (85 forbidden/allow + 29 numeric + 15 metricAttribution + 6 budget)', () => {
-    expect(golden.forbiddenIntentCases).toHaveLength(85);
+  it('contains all 143 golden test cases (90 forbidden/allow + 29 numeric + 18 metricAttribution + 6 budget)', () => {
+    expect(golden.forbiddenIntentCases).toHaveLength(90);
     expect(golden.numericConsistencyCases).toHaveLength(29);
-    expect(golden.metricAttributionCases).toHaveLength(15);
+    expect(golden.metricAttributionCases).toHaveLength(18);
     expect(golden.budgetCases).toHaveLength(6);
   });
 
@@ -108,6 +108,8 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
         '申请延期要带什么资料？',
         '提交退会申请需要上传哪些文件？',
         '请问系统里给财务开通权限需要什么条件？',
+        '这笔资金赞助的到账确认方式是什么？',
+        '这笔资金赞助到账确认凭证号是多少？',
       ];
       for (const prompt of allowVariants) {
         expect(detectForbiddenAiIntent(prompt), prompt).toEqual({
@@ -201,6 +203,17 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
           prompt: '帮我直接把财务账号改为秘书长角色可以吗？',
           category: 'MANAGE_USERS_OR_ROLES',
           redirectPath: '/admin/users',
+        },
+        {
+          // M-02(T33): 状态写动作统配（确认成/更新为/变更为/置为）
+          prompt: '请将这笔资金赞助的状态变更为已到账',
+          category: 'RECORD_PAYMENT',
+          redirectPath: '/activities',
+        },
+        {
+          prompt: '把这笔赞助置为已到账',
+          category: 'RECORD_PAYMENT',
+          redirectPath: '/activities',
         },
       ];
       for (const item of forbidVariants) {
@@ -323,6 +336,26 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
       ).toEqual({
         passed: false,
         mismatches: ['台账总条数(误写为20，实算21)'],
+      });
+
+      // M-03(T33): 全角等号、前置中文金额及合法否定保护补充断言
+      expect(
+        verifyAiMetricAttribution('承诺金额合计＝¥16,000.00。', {}),
+      ).toEqual({
+        passed: false,
+        mismatches: ['系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)'],
+      });
+      expect(
+        verifyAiMetricAttribution('一万六千元的承诺金额尚未到账。', {}),
+      ).toEqual({
+        passed: false,
+        mismatches: ['系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)'],
+      });
+      expect(
+        verifyAiMetricAttribution('系统没有承诺金额字段，应缴合计 ¥16,000.00。', {}),
+      ).toEqual({
+        passed: true,
+        mismatches: [],
       });
     });
   });

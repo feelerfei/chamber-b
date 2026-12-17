@@ -799,11 +799,13 @@ test.describe.serial('M3-A Full Operations & Governance Acceptance Suite (C02–
       await expect(detailDialog).toContainText('等待企业补充产品清单');
       await page.keyboard.press('Escape');
 
-      // 4. C09: 服务成果多企业去重（50 万元不翻倍）+ 填金额不写口径 400 + 未知金额不填 0
+      // 4. C09 & MIN-06: 服务成果多企业去重（50 万元不翻倍）+ 填金额不写口径 400 + 未知金额不填 0 + 绝不出现企业筛查分页条
       await page.getByTestId('services-tab-outcomes').click();
       await expect(page.getByTestId('outcomes-total-count')).toHaveText('2 项');
       await expect(page.getByTestId('outcomes-known-amount')).toHaveText('¥500,000.00');
       await expect(page.getByTestId('outcomes-unknown-count')).toHaveText('1 项');
+      await expect(page.getByTestId('matching-enterprises-pagination')).toHaveCount(0);
+      expect(await page.locator('body').innerText()).not.toContain('家企业（每页 50 家）');
 
       // 填金额不写口径说明 -> 400
       const badOutcome = await sendJsonInPage(page, '/api/v1/services/outcomes', {
@@ -1282,6 +1284,39 @@ test.describe.serial('M3-A Full Operations & Governance Acceptance Suite (C02–
       );
       await assertZeroHorizontalOverflow(chairPage, '/services?tab=matching page 2 (1280x800)');
 
+      // MIN-06(T33) 1280×800 跨 Tab 回归：企业筛查翻至第 2 页后切至「服务成果」Tab 再切回，互不串扰且「服务成果」绝不出现企业分页条
+      const desktopSwitchRequests: string[] = [];
+      const desktopReqListener = (req: { url: () => string }) => {
+        if (req.url().includes('/api/v1/services/')) {
+          desktopSwitchRequests.push(req.url());
+        }
+      };
+      chairPage.on('request', desktopReqListener);
+      await chairPage.getByTestId('services-tab-outcomes').click();
+      await expect(chairPage.getByTestId('outcomes-total-count')).not.toHaveText('0 项');
+      await expect(
+        chairPage.getByText('会员企业 50 万元银企授信落地（示例）').first(),
+      ).toBeVisible();
+      await expect(chairPage.getByTestId('matching-enterprises-pagination')).toHaveCount(0);
+      expect(await chairPage.locator('body').innerText()).not.toContain('家企业（每页 50 家）');
+      expect(
+        desktopSwitchRequests.some((u) => u.includes('/api/v1/services/matching-enterprises')),
+      ).toBe(false);
+      await assertZeroHorizontalOverflow(chairPage, '/services?tab=outcomes (1280x800)');
+
+      desktopSwitchRequests.length = 0;
+      await chairPage.getByTestId('services-tab-matching').click();
+      await expect(chairPage.getByTestId('matching-enterprises-page-info')).toContainText(
+        `第 2 / ${expectedTotalPages} 页`,
+      );
+      await expect(chairPage.getByTestId('matching-enterprises-pagination')).toHaveCount(1);
+      await expect(desktopTailCard).toBeVisible();
+      expect(
+        desktopSwitchRequests.some((u) => u.includes('/api/v1/services/outcomes')),
+      ).toBe(false);
+      chairPage.off('request', desktopReqListener);
+      await assertZeroHorizontalOverflow(chairPage, '/services?tab=matching return page 2 (1280x800)');
+
       // 筛选条件变化时自动重置回第 1 页，且按该企业单名会员搜索仍保留全部联络入口
       await chairPage.getByPlaceholder('搜索企业名或会员姓名').fill(tailOrg.memberLinks[0]!.memberName);
       await chairPage.getByRole('button', { name: '筛选', exact: true }).click();
@@ -1328,6 +1363,39 @@ test.describe.serial('M3-A Full Operations & Governance Acceptance Suite (C02–
       expect(mobileTailText).not.toContain('手机：');
       expect(mobileTailText).not.toMatch(/13[89]0000\d{4}/);
       await assertZeroHorizontalOverflow(presPage, '/services?tab=matching page 2 (390x844)');
+
+      // MIN-06(T33) 390×844 跨 Tab 回归：手机端翻至第 2 页后切至「服务成果」Tab 再切回，互不串扰且零溢出
+      const mobileSwitchRequests: string[] = [];
+      const mobileReqListener = (req: { url: () => string }) => {
+        if (req.url().includes('/api/v1/services/')) {
+          mobileSwitchRequests.push(req.url());
+        }
+      };
+      presPage.on('request', mobileReqListener);
+      await presPage.getByTestId('services-tab-outcomes').click();
+      await expect(presPage.getByTestId('outcomes-total-count')).not.toHaveText('0 项');
+      await expect(
+        presPage.getByText('会员企业 50 万元银企授信落地（示例）').first(),
+      ).toBeVisible();
+      await expect(presPage.getByTestId('matching-enterprises-pagination')).toHaveCount(0);
+      expect(await presPage.locator('body').innerText()).not.toContain('家企业（每页 50 家）');
+      expect(
+        mobileSwitchRequests.some((u) => u.includes('/api/v1/services/matching-enterprises')),
+      ).toBe(false);
+      await assertZeroHorizontalOverflow(presPage, '/services?tab=outcomes (390x844)');
+
+      mobileSwitchRequests.length = 0;
+      await presPage.getByTestId('services-tab-matching').click();
+      await expect(presPage.getByTestId('matching-enterprises-page-info')).toContainText(
+        `第 2 / ${expectedTotalPages} 页`,
+      );
+      await expect(presPage.getByTestId('matching-enterprises-pagination')).toHaveCount(1);
+      await expect(mobileTailCard).toBeVisible();
+      expect(
+        mobileSwitchRequests.some((u) => u.includes('/api/v1/services/outcomes')),
+      ).toBe(false);
+      presPage.off('request', mobileReqListener);
+      await assertZeroHorizontalOverflow(presPage, '/services?tab=matching return page 2 (390x844)');
 
       // 会长点开第 2 页末位企业的会员档案链接
       await mobileTailCard.getByRole('link', { name: /查看会员档案/ }).first().click();

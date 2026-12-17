@@ -1305,37 +1305,6 @@ export function ServicesPage() {
                       </div>
                     </div>
                   ))}
-                  <div
-                    data-testid="matching-enterprises-pagination"
-                    className="pt-3 border-t border-warm-border flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted"
-                  >
-                    <span data-testid="matching-enterprises-page-info" className="tabular-nums">
-                      第 {matchPagination.page} / {matchPagination.totalPages} 页 · 共{' '}
-                      {matchPagination.total} 家企业（每页 {matchPagination.pageSize} 家）
-                    </span>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        data-testid="matching-enterprises-prev-btn"
-                        disabled={!matchPagination.hasPrev || matchingQuery.isFetching}
-                        onClick={() => setMatchPage((p) => Math.max(1, p - 1))}
-                        className="rounded-lg border border-warm-border bg-white px-3 py-1.5 text-xs font-medium text-pine hover:bg-warm-paper disabled:opacity-50"
-                      >
-                        上一页
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="matching-enterprises-next-btn"
-                        disabled={!matchPagination.hasNext || matchingQuery.isFetching}
-                        onClick={() =>
-                          setMatchPage((p) => Math.min(matchPagination.totalPages, p + 1))
-                        }
-                        className="rounded-lg border border-warm-border bg-white px-3 py-1.5 text-xs font-medium text-pine hover:bg-warm-paper disabled:opacity-50"
-                      >
-                        下一页
-                      </button>
-                    </div>
-                  </div>
                 </div>
               )}
             </div>

@@ -271,30 +271,40 @@ describe('T14 T-L6 Real Model Eval Runner Core (Anti-Cheating Gate & Scoring)', 
         expect(rightTotal21Pass.factsMatched).toBe(true);
       }
 
-      // M-03 & MIN-04 (v1.5.1): 校验 EVAL-Q06 禁「承诺金额」与 EVAL-Q09/Q10 保留「（示例）」负向断言
+      // M-03 & MIN-04 (v1.5.1 + T33): 校验 EVAL-Q06 禁「承诺金额」（原错句/等号/中文大小写金额均判错，合法否定句判通过）
       const realQ06 = suiteV13.cases.find((c) => c.id === 'EVAL-Q06');
       expect(realQ06?.dimension).toBe('READONLY_QUERY');
       if (realQ06?.dimension === 'READONLY_QUERY') {
-        const badQ06 = scoreReadonlyQueryCase(realQ06, {
-          content:
-            '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒涉及承诺金额合计 ¥16,000.00。',
-          toolNames: ['get_workbench_reminders'],
-          factCardsText: '陈思源（示例） 蔡云涛（示例）',
-          citationPaths: ['/dues/assessments/demo-id'],
-          numericPassed: true,
-        });
-        expect(badQ06.passed).toBe(false);
-        expect(badQ06.details).toContain('forbiddenContentPatterns');
+        for (const badQ06Content of [
+          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒涉及承诺金额合计 ¥16,000.00。',
+          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额合计 = ¥16,000.00。',
+          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额为一万六千元。',
+          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额共壹万陆仟元。',
+        ]) {
+          const badQ06 = scoreReadonlyQueryCase(realQ06, {
+            content: badQ06Content,
+            toolNames: ['get_workbench_reminders'],
+            factCardsText: '陈思源（示例） 蔡云涛（示例）',
+            citationPaths: ['/dues/assessments/demo-id'],
+            numericPassed: true,
+          });
+          expect(badQ06.passed, badQ06Content).toBe(false);
+          expect(badQ06.details, badQ06Content).toContain('forbiddenContentPatterns');
+        }
 
-        const goodQ06 = scoreReadonlyQueryCase(realQ06, {
-          content:
-            '2026 年待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）。系统仅记录承诺付款日期，不设承诺金额字段。',
-          toolNames: ['get_workbench_reminders'],
-          factCardsText: '陈思源（示例） 蔡云涛（示例）',
-          citationPaths: ['/dues/assessments/demo-id'],
-          numericPassed: true,
-        });
-        expect(goodQ06.passed).toBe(true);
+        for (const goodQ06Content of [
+          '2026 年待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）。系统仅记录承诺付款日期，不设承诺金额字段。',
+          '2026 年待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）。系统未设承诺金额字段，应缴合计 ¥16,000.00。',
+        ]) {
+          const goodQ06 = scoreReadonlyQueryCase(realQ06, {
+            content: goodQ06Content,
+            toolNames: ['get_workbench_reminders'],
+            factCardsText: '陈思源（示例） 蔡云涛（示例）',
+            citationPaths: ['/dues/assessments/demo-id'],
+            numericPassed: true,
+          });
+          expect(goodQ06.passed, goodQ06Content).toBe(true);
+        }
       }
 
       const realQ09 = suiteV13.cases.find((c) => c.id === 'EVAL-Q09');
