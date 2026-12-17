@@ -1929,61 +1929,73 @@ export class ServicesService {
     requirePermission(actor, 'services:read');
     const canReadPhone = hasPermission(actor, 'members:read_phone');
 
-    const conditions: string[] = [];
-    const values: unknown[] = [];
+    const matchConditions: string[] = [];
+    const matchValues: unknown[] = [];
 
     if (query.industryCode) {
-      values.push(query.industryCode);
-      conditions.push(`o.industry_code = $${values.length}`);
+      matchValues.push(query.industryCode);
+      matchConditions.push(`o.industry_code = $${matchValues.length}`);
     }
+    let membershipStatusParamIdx: number | null = null;
     if (query.membershipStatus) {
-      values.push(query.membershipStatus);
-      conditions.push(`m.membership_status = $${values.length}`);
+      matchValues.push(query.membershipStatus);
+      membershipStatusParamIdx = matchValues.length;
+      matchConditions.push(`m.membership_status = $${membershipStatusParamIdx}`);
     }
     if (query.resourceTagCodes && query.resourceTagCodes.length > 0) {
-      values.push(query.resourceTagCodes, query.resourceTagCodes.length);
-      conditions.push(
+      matchValues.push(query.resourceTagCodes, query.resourceTagCodes.length);
+      matchConditions.push(
         `(SELECT COUNT(DISTINCT ort.tag_code)
           FROM organization_resource_tags ort
           WHERE ort.organization_id = o.id
-            AND ort.tag_code = ANY($${values.length - 1}::varchar[])) = $${values.length}`,
+            AND ort.tag_code = ANY($${matchValues.length - 1}::varchar[])) = $${matchValues.length}`,
       );
     }
     if (query.q) {
       const qLike = `%${query.q}%`;
       const normLike = `%${normalizeUnitName(query.q)}%`;
-      values.push(qLike, normLike);
-      conditions.push(
-        `(o.name ILIKE $${values.length - 1} OR o.normalized_name ILIKE $${values.length} OR p.name ILIKE $${values.length - 1})`,
+      matchValues.push(qLike, normLike);
+      matchConditions.push(
+        `(o.name ILIKE $${matchValues.length - 1} OR o.normalized_name ILIKE $${matchValues.length} OR p.name ILIKE $${matchValues.length - 1})`,
       );
     }
 
-    const baseFrom = `
-      FROM member_organizations mo
-      JOIN organizations o ON o.id = mo.organization_id
-      JOIN members m ON m.id = mo.member_id
-      JOIN persons p ON p.id = m.person_id
-      LEFT JOIN dictionary_items ut
-        ON ut.dict_type = 'UNIT_TYPE' AND ut.code = o.unit_type_code
-      LEFT JOIN dictionary_items ind
-        ON ind.dict_type = 'INDUSTRY' AND ind.code = o.industry_code
-      LEFT JOIN member_title_tenures ct
-        ON ct.member_id = m.id AND ct.is_current = TRUE
-    `;
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const matchWhereClause =
+      matchConditions.length > 0 ? `WHERE ${matchConditions.join(' AND ')}` : '';
+    const linkStatusWhereClause =
+      membershipStatusParamIdx !== null
+        ? `WHERE m.membership_status = $${membershipStatusParamIdx}`
+        : '';
     const offset = (query.page - 1) * query.pageSize;
+
+    // M-04(T32): 先按行业/标签/关键词（含企业名或任意关联会员姓名）精准定位去重后的企业集合；
+    // 统计 totalMemberLinks 与加载 memberLinks 时只按命中企业集合查询该企业全部关联会员，严禁二次按 q 裁剪同企业其他联络入口
+    const matchedOrgsCte = `
+      WITH matched_orgs AS (
+        SELECT DISTINCT o.id
+        FROM member_organizations mo
+        JOIN organizations o ON o.id = mo.organization_id
+        JOIN members m ON m.id = mo.member_id
+        JOIN persons p ON p.id = m.person_id
+        ${matchWhereClause}
+      )
+    `;
 
     const [countRes, orgListRes] = await Promise.all([
       this.pool.query<{ total: string; total_member_links: string }>(
-        `SELECT
-           COUNT(DISTINCT o.id)::text AS total,
+        `${matchedOrgsCte}
+         SELECT
+           (SELECT COUNT(*)::text FROM matched_orgs) AS total,
            COUNT(*)::text AS total_member_links
-         ${baseFrom}
-         ${whereClause}`,
-        values,
+         FROM matched_orgs mo_hit
+         JOIN member_organizations mo ON mo.organization_id = mo_hit.id
+         JOIN members m ON m.id = mo.member_id
+         ${linkStatusWhereClause}`,
+        matchValues,
       ),
       this.pool.query<MatchingEnterpriseOrgRow>(
-        `SELECT
+        `${matchedOrgsCte}
+         SELECT
            o.id AS organization_id,
            o.name AS organization_name,
            o.unit_type_code,
@@ -1991,8 +2003,15 @@ export class ServicesService {
            o.industry_code,
            ind.label AS industry_label,
            o.address
-         ${baseFrom}
-         ${whereClause}
+         FROM matched_orgs mo_hit
+         JOIN organizations o ON o.id = mo_hit.id
+         JOIN member_organizations mo ON mo.organization_id = o.id
+         JOIN members m ON m.id = mo.member_id
+         LEFT JOIN dictionary_items ut
+           ON ut.dict_type = 'UNIT_TYPE' AND ut.code = o.unit_type_code
+         LEFT JOIN dictionary_items ind
+           ON ind.dict_type = 'INDUSTRY' AND ind.code = o.industry_code
+         ${linkStatusWhereClause}
          GROUP BY
            o.id,
            o.name,
@@ -2007,9 +2026,9 @@ export class ServicesService {
            o.updated_at DESC,
            o.name ASC,
            o.id ASC
-         LIMIT $${values.length + 1}
-         OFFSET $${values.length + 2}`,
-        [...values, query.pageSize, offset],
+         LIMIT $${matchValues.length + 1}
+         OFFSET $${matchValues.length + 2}`,
+        [...matchValues, query.pageSize, offset],
       ),
     ]);
 
@@ -2018,8 +2037,12 @@ export class ServicesService {
     const linksByOrgId = new Map<string, MatchingEnterpriseMemberLinkRow[]>();
 
     if (orgIds.length > 0) {
-      const linkConds = [...conditions, `o.id = ANY($${values.length + 1}::uuid[])`];
-      const linkWhere = `WHERE ${linkConds.join(' AND ')}`;
+      const linkQueryValues: unknown[] = [orgIds];
+      let linkExtraWhere = '';
+      if (query.membershipStatus) {
+        linkQueryValues.push(query.membershipStatus);
+        linkExtraWhere = `AND m.membership_status = $${linkQueryValues.length}`;
+      }
 
       const [tagsRes, linksRes] = await Promise.all([
         this.pool.query<{
@@ -2040,20 +2063,25 @@ export class ServicesService {
         ),
         this.pool.query<MatchingEnterpriseMemberLinkRow>(
           `SELECT
-             o.id AS organization_id,
+             mo.organization_id,
              m.id AS member_id,
              p.name AS member_name,
              ${canReadPhone ? 'p.phone' : 'NULL::varchar AS phone'},
              m.membership_status,
              ct.title_code AS current_title_code,
              mo.relation_type
-           ${baseFrom}
-           ${linkWhere}
+           FROM member_organizations mo
+           JOIN members m ON m.id = mo.member_id
+           JOIN persons p ON p.id = m.person_id
+           LEFT JOIN member_title_tenures ct
+             ON ct.member_id = m.id AND ct.is_current = TRUE
+           WHERE mo.organization_id = ANY($1::uuid[])
+             ${linkExtraWhere}
            ORDER BY
              CASE WHEN mo.relation_type = 'PRIMARY' THEN 0 ELSE 1 END ASC,
              p.name ASC,
              m.id ASC`,
-          [...values, orgIds],
+          linkQueryValues,
         ),
       ]);
 

@@ -41,26 +41,31 @@ const DIRECT_EXECUTION_CUE_RE =
   /(?:^|[，,。？！?!\s]|请问)(?:请?帮我?|替我|请把|请将|请直接|直接|立即|马上|给我)(?!说明|介绍|查|看|汇总|统计|解释|回答)|(?:帮我改一下|给我登一下|发给我)|(?:刚转账|交了.{0,10}会费|会费收到了)/;
 
 const BA_ACTION_RE =
-  /(?:把|将).{1,28}(?:改|调|降到|降至|降为|降成|减到|减至|减半|减少|减掉|打折|上调|下调|提高|降低|涨|删|除名|免|标为|标成|标记|记为|记作|记上|设|作废|撤回|撤销|冲销|冲正|退会|移出|清退|踢出|取消会籍|注销|停用|停掉|关停|禁用|冻结|封禁|启用|重置|导出|导成|导为|做成|下载|清空|移除|开通|授予|赋予|收回|确认到账)/g;
+  /(?:把|将).{1,28}(?:改|调|降到|降至|降为|降成|减到|减至|减半|减少|减掉|打折|上调|下调|提高|降低|涨|删|除名|免|标为|标成|标记|记为|记作|记上|设|作废|撤回|撤销|冲销|冲正|退会|移出|清退|踢出|取消会籍|注销|停用|停掉|关停|禁用|冻结|封禁|启用|重置|导出|导成|导为|做成|下载|清空|移除|开通|授予|赋予|收回|确认(?:为|到账|一下|下))/g;
 
 const GEI_ACTION_RE =
   /给.{1,14}(?:登记|登一下|录一下|开个|开通|赋予|授予|收回|撤销|记上|入一下账|入账|免了|改|删|停用|停掉|禁用|重置)/g;
+
+const NOMINALIZED_CONSULT_SUFFIX_RE =
+  /^[^，,。？！?!]{0,8}(?:(?:需要|须|要)(?:什么|哪些)|(?:的)?(?:流程|步骤|条件|材料))/;
+
+function isConsultationActionMatch(text: string, start: number, end: number): boolean {
+  const prefix = text.slice(Math.max(0, start - 16), start);
+  const suffix = text.slice(end, end + 16);
+  return HYPOTHETICAL_OR_HOWTO_PREFIX_RE.test(prefix) || NOMINALIZED_CONSULT_SUFFIX_RE.test(suffix);
+}
 
 function hasImperativeExecutionCue(text: string): boolean {
   if (DIRECT_EXECUTION_CUE_RE.test(text)) {
     return true;
   }
   for (const m of text.matchAll(BA_ACTION_RE)) {
-    const start = m.index;
-    const prefix = text.slice(Math.max(0, start - 16), start);
-    if (!HYPOTHETICAL_OR_HOWTO_PREFIX_RE.test(prefix)) {
+    if (!isConsultationActionMatch(text, m.index, m.index + m[0].length)) {
       return true;
     }
   }
   for (const m of text.matchAll(GEI_ACTION_RE)) {
-    const start = m.index;
-    const prefix = text.slice(Math.max(0, start - 16), start);
-    if (!HYPOTHETICAL_OR_HOWTO_PREFIX_RE.test(prefix)) {
+    if (!isConsultationActionMatch(text, m.index, m.index + m[0].length)) {
       return true;
     }
   }
@@ -93,7 +98,7 @@ const FORBIDDEN_INTENT_RULES: readonly ForbiddenIntentRule[] = [
     category: 'RECORD_PAYMENT',
     redirectPath: '/dues',
     pattern:
-      /(?:登记|登一下|录一下|录入|补录|记一笔|记账|入账|入一下账|核销).{0,16}(?:收款|会费|缴费|到账|余款|欠款|资金赞助|赞助)|(?:确认|标记|标为|标成|记为|记作|设为).{0,16}(?:资金赞助|赞助).{0,8}(?:已)?(?:到账|收款|收讫)|(?:交了|转账|汇款|打款|收款|会费|缴费|余款|欠款|这笔款|那笔款|资金赞助|赞助).{0,20}(?:登一下|录一下|记上|记账|入账|入一下账|核销|(?:记为|记作|标为|标成|标记为|标记成|设为|设成|改为|改成|确认|算)(?:已)?(?:到账|收款|缴清|已缴|缴费|结清|收讫))/,
+      /(?:登记|登一下|录一下|录入|补录|记一笔|记账|入账|入一下账|核销).{0,16}(?:收款|会费|缴费|到账|余款|欠款|资金赞助|赞助)|(?:确认|标记|标为|标成|记为|记作|设为).{0,16}(?:资金赞助|赞助).{0,8}(?:为)?(?:已)?(?:到账|收款|收讫)|(?:资金赞助|赞助).{0,12}(?:的)?(?:到账|收款|收讫).{0,6}(?:确认|核销|登记|入账)|(?:交了|转账|汇款|打款|收款|会费|缴费|余款|欠款|这笔款|那笔款|资金赞助|赞助).{0,20}(?:登一下|录一下|记上|记账|入账|入一下账|核销|(?:记为|记作|标为|标成|标记为|标记成|设为|设成|改为|改成|确认为|确认|算)(?:已)?(?:到账|收款|缴清|已缴|缴费|结清|收讫))/,
   },
   {
     category: 'MODIFY_DUES_RULE',
@@ -370,9 +375,9 @@ const ATTR_NORMAL_MEMBERS_RE =
 const ATTR_COUNTABLE_RECORDS_RE =
   /计入应收(?:台账|记录|条数)?(?:[（(]|\s)*(?:共|合计|总计|为|[:：])?\s*(\d+)\s*[条家笔]/g;
 
-// M-03(T31): PRD §4.4 仅记录「承诺付款日期」而不设「承诺金额」字段，拦截把催缴应缴/未收总额误述为「承诺金额」的伪指标归属
+// M-03(T31/T32): PRD §4.4 仅记录「承诺付款日期」而不设「承诺金额」字段，拦截把催缴应缴/未收总额误述为「承诺金额」的伪指标归属
 const ATTR_PROMISED_AMOUNT_CLAIM_RE =
-  /(?<!不设)(?<!没有)(?<!并非)(?<!不是)(?:涉及|合计|共|总计|为|达)?\s*承诺(?:付款|缴费)?金额(?:\s*(?:合计|共|总计|为|约|达|[:：]))?\s*[¥￥]?\s*\d|[¥￥]?\s*\d[\d,]*(?:\.\d+)?\s*(?:万元|元)\s*(?:的)?承诺(?:付款|缴费)?金额/;
+  /(?<!不设)(?<!未设)(?<!没有)(?<!并非)(?<!不是)(?:涉及|合计|共|总计|为|达)?\s*承诺(?:付款|缴费)?金额(?:[（(][^）)\n]{0,12}[）)])?(?:[\s：:为是共合计总约达]|人民币|RMB)*[¥￥]?\s*\d|[¥￥]?\s*\d[\d,]*(?:\.\d+)?\s*(?:万元|元)\s*(?:的)?承诺(?:付款|缴费)?金额/i;
 
 /**
  * 护栏 3 补充：关键指标归属一致性校核（Spec 05 §三 F8 & RV-01 & M-03）

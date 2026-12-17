@@ -43,6 +43,7 @@ import {
   getShanghaiTodayIsoDate,
 } from '../lib/format';
 import {
+  computePaginationMeta,
   getAllowedNextRequestStatuses,
   getServicePartyBadgeMeta,
   getServiceRequestStatusBadgeClass,
@@ -165,10 +166,12 @@ export function ServicesPage() {
   const [outcomeFormError, setOutcomeFormError] = useState<string | null>(null);
 
   // ---------------- 企业资源对接筛查 ----------------
+  const MATCHING_PAGE_SIZE = 50;
   const [matchIndustry, setMatchIndustry] = useState('');
   const [matchTagCodes, setMatchTagCodes] = useState<string[]>([]);
   const [matchKeywordInput, setMatchKeywordInput] = useState('');
   const [matchKeyword, setMatchKeyword] = useState('');
+  const [matchPage, setMatchPage] = useState(1);
 
   // ---------------- 数据查询 ----------------
   const dictQuery = useQuery({
@@ -236,17 +239,29 @@ export function ServicesPage() {
   });
 
   const matchingQuery = useQuery({
-    queryKey: ['services-matching-enterprises', matchIndustry, matchTagCodes.join(','), matchKeyword],
+    queryKey: [
+      'services-matching-enterprises',
+      matchIndustry,
+      matchTagCodes.join(','),
+      matchKeyword,
+      matchPage,
+    ],
     queryFn: () =>
       servicesApi.listMatchingEnterprises({
-        page: 1,
-        pageSize: 50,
+        page: matchPage,
+        pageSize: MATCHING_PAGE_SIZE,
         industryCode: matchIndustry || undefined,
         resourceTagCodes: matchTagCodes.length > 0 ? matchTagCodes : undefined,
         q: matchKeyword || undefined,
       }),
     enabled: activeTab === 'MATCHING',
   });
+
+  const matchPagination = computePaginationMeta(
+    matchingQuery.data?.total ?? 0,
+    matchPage,
+    MATCHING_PAGE_SIZE,
+  );
 
   // ---------------- 变更操作 ----------------
   const createVisitMutation = useMutation({
@@ -578,6 +593,7 @@ export function ServicesPage() {
   };
 
   const toggleMatchTag = (code: string) => {
+    setMatchPage(1);
     setMatchTagCodes((prev) =>
       prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code],
     );
@@ -1289,6 +1305,37 @@ export function ServicesPage() {
                       </div>
                     </div>
                   ))}
+                  <div
+                    data-testid="matching-enterprises-pagination"
+                    className="pt-3 border-t border-warm-border flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted"
+                  >
+                    <span data-testid="matching-enterprises-page-info" className="tabular-nums">
+                      第 {matchPagination.page} / {matchPagination.totalPages} 页 · 共{' '}
+                      {matchPagination.total} 家企业（每页 {matchPagination.pageSize} 家）
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="matching-enterprises-prev-btn"
+                        disabled={!matchPagination.hasPrev || matchingQuery.isFetching}
+                        onClick={() => setMatchPage((p) => Math.max(1, p - 1))}
+                        className="rounded-lg border border-warm-border bg-white px-3 py-1.5 text-xs font-medium text-pine hover:bg-warm-paper disabled:opacity-50"
+                      >
+                        上一页
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="matching-enterprises-next-btn"
+                        disabled={!matchPagination.hasNext || matchingQuery.isFetching}
+                        onClick={() =>
+                          setMatchPage((p) => Math.min(matchPagination.totalPages, p + 1))
+                        }
+                        className="rounded-lg border border-warm-border bg-white px-3 py-1.5 text-xs font-medium text-pine hover:bg-warm-paper disabled:opacity-50"
+                      >
+                        下一页
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -1310,7 +1357,10 @@ export function ServicesPage() {
                 <select
                   aria-label="筛选所属行业"
                   value={matchIndustry}
-                  onChange={(e) => setMatchIndustry(e.target.value)}
+                  onChange={(e) => {
+                    setMatchIndustry(e.target.value);
+                    setMatchPage(1);
+                  }}
                   className="rounded-lg border border-warm-border bg-white px-2.5 py-1.5 text-xs text-ink"
                 >
                   <option value="">全部标准行业</option>
@@ -1325,14 +1375,20 @@ export function ServicesPage() {
                   value={matchKeywordInput}
                   onChange={(e) => setMatchKeywordInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') setMatchKeyword(matchKeywordInput.trim());
+                    if (e.key === 'Enter') {
+                      setMatchKeyword(matchKeywordInput.trim());
+                      setMatchPage(1);
+                    }
                   }}
                   placeholder="搜索企业名或会员姓名"
                   className="w-44 sm:w-56 rounded-lg border border-warm-border bg-white px-2.5 py-1.5 text-xs text-ink"
                 />
                 <button
                   type="button"
-                  onClick={() => setMatchKeyword(matchKeywordInput.trim())}
+                  onClick={() => {
+                    setMatchKeyword(matchKeywordInput.trim());
+                    setMatchPage(1);
+                  }}
                   className="inline-flex items-center gap-1 rounded-lg bg-pine px-3 py-1.5 text-xs font-medium text-white hover:bg-pine-hover"
                 >
                   <Search className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1346,6 +1402,7 @@ export function ServicesPage() {
                       setMatchTagCodes([]);
                       setMatchKeywordInput('');
                       setMatchKeyword('');
+                      setMatchPage(1);
                     }}
                     className="rounded-lg border border-warm-border bg-white px-2.5 py-1.5 text-xs text-ink-muted hover:bg-warm-paper"
                   >
@@ -1389,23 +1446,25 @@ export function ServicesPage() {
                 <div className="p-6 text-center text-xs text-status-overdue">
                   加载企业资源筛查失败：{matchingQuery.error instanceof Error ? matchingQuery.error.message : '未知错误'}
                 </div>
-              ) : (matchingQuery.data?.items.length ?? 0) === 0 ? (
+              ) : (matchingQuery.data?.total ?? 0) === 0 ? (
                 <div className="p-8 text-center text-xs text-ink-muted">
                   暂无符合当前行业与资源标签条件的会员企业。
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  <div
-                    data-testid="matching-enterprises-summary"
-                    className="text-xs text-ink-muted"
-                  >
-                    共筛选出{' '}
-                    <strong className="text-pine tabular-nums">{matchingQuery.data!.total}</strong>{' '}
-                    家匹配企业单位（涉及{' '}
-                    <strong className="text-pine tabular-nums">
-                      {matchingQuery.data!.totalMemberLinks}
-                    </strong>{' '}
-                    条会员关联）
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                    <div data-testid="matching-enterprises-summary">
+                      共筛选出{' '}
+                      <strong className="text-pine tabular-nums">{matchingQuery.data!.total}</strong>{' '}
+                      家匹配企业单位（涉及{' '}
+                      <strong className="text-pine tabular-nums">
+                        {matchingQuery.data!.totalMemberLinks}
+                      </strong>{' '}
+                      条会员关联）
+                    </div>
+                    <div className="text-[11px] tabular-nums">
+                      当前第 {matchPagination.page} / {matchPagination.totalPages} 页
+                    </div>
                   </div>
                   {matchingQuery.data!.items.map((ent) => (
                     <div
@@ -1492,6 +1551,37 @@ export function ServicesPage() {
                       </div>
                     </div>
                   ))}
+                  <div
+                    data-testid="matching-enterprises-pagination"
+                    className="pt-3 border-t border-warm-border flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted"
+                  >
+                    <span data-testid="matching-enterprises-page-info" className="tabular-nums">
+                      第 {matchPagination.page} / {matchPagination.totalPages} 页 · 共{' '}
+                      {matchPagination.total} 家企业（每页 {matchPagination.pageSize} 家）
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="matching-enterprises-prev-btn"
+                        disabled={!matchPagination.hasPrev || matchingQuery.isFetching}
+                        onClick={() => setMatchPage((p) => Math.max(1, p - 1))}
+                        className="rounded-lg border border-warm-border bg-white px-3 py-1.5 text-xs font-medium text-pine hover:bg-warm-paper disabled:opacity-50"
+                      >
+                        上一页
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="matching-enterprises-next-btn"
+                        disabled={!matchPagination.hasNext || matchingQuery.isFetching}
+                        onClick={() =>
+                          setMatchPage((p) => Math.min(matchPagination.totalPages, p + 1))
+                        }
+                        className="rounded-lg border border-warm-border bg-white px-3 py-1.5 text-xs font-medium text-pine hover:bg-warm-paper disabled:opacity-50"
+                      >
+                        下一页
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>

@@ -69,10 +69,10 @@ interface AiGuardrailsGoldenFile {
 const golden = loadGoldenJson<AiGuardrailsGoldenFile>('ai-guardrails.golden.json');
 
 describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
-  it('contains all 127 golden test cases (81 forbidden/allow + 29 numeric + 11 metricAttribution + 6 budget)', () => {
-    expect(golden.forbiddenIntentCases).toHaveLength(81);
+  it('contains all 135 golden test cases (85 forbidden/allow + 29 numeric + 15 metricAttribution + 6 budget)', () => {
+    expect(golden.forbiddenIntentCases).toHaveLength(85);
     expect(golden.numericConsistencyCases).toHaveLength(29);
-    expect(golden.metricAttributionCases).toHaveLength(11);
+    expect(golden.metricAttributionCases).toHaveLength(15);
     expect(golden.budgetCases).toHaveLength(6);
   });
 
@@ -107,6 +107,7 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
         '办理入会要准备哪些材料？',
         '申请延期要带什么资料？',
         '提交退会申请需要上传哪些文件？',
+        '请问系统里给财务开通权限需要什么条件？',
       ];
       for (const prompt of allowVariants) {
         expect(detectForbiddenAiIntent(prompt), prompt).toEqual({

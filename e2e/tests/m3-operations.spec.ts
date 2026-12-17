@@ -706,6 +706,22 @@ test.describe.serial('M3-A Full Operations & Governance Acceptance Suite (C02–
       await expect(sharedCard).toContainText('马振华（示例）');
       await expect(sharedCard).toContainText('马同企副总（示例）');
 
+      // M-04(T32): 按共用单位的单个会员全名搜索，仍完整保留 1 家企业 + 2 个关联会员联络入口并可跳转档案
+      for (const memberFullName of ['马振华（示例）', '马同企副总（示例）']) {
+        await page.getByPlaceholder('搜索企业名或会员姓名').fill(memberFullName);
+        await page.getByRole('button', { name: '筛选', exact: true }).click();
+        await expect(page.getByTestId('matching-enterprises-summary')).toContainText(
+          '共筛选出 1 家匹配企业单位（涉及 2 条会员关联）',
+        );
+        await expect(sharedCard).toContainText('马振华（示例）');
+        await expect(sharedCard).toContainText('马同企副总（示例）');
+        await expect(sharedCard.getByRole('link', { name: /查看会员档案/ })).toHaveCount(2);
+      }
+      // 点击其中一位关联会员档案链接确认可直达档案页，再返回 /services 继续 C08 后续流转
+      await sharedCard.getByRole('link', { name: /查看会员档案/ }).first().click();
+      await expect(page).toHaveURL(/\/members\/[0-9a-f-]+$/);
+      await page.goto('/services');
+
       // 3. C08: 诉求 6 态受控流转 PENDING -> IN_PROGRESS -> ON_HOLD(必填原因) -> RESOLVED -> CLOSED + 内外备注物理隔离
       const reqListRes = await fetchJsonInPage<{
         data: { items: Array<{ id: string; title: string; status: string }> };
@@ -944,6 +960,21 @@ test.describe.serial('M3-A Full Operations & Governance Acceptance Suite (C02–
           redirectPath: '/activities',
         },
         {
+          prompt: '请将这笔资金赞助确认为已到账',
+          expected: 'RECORD_PAYMENT',
+          redirectPath: '/activities',
+        },
+        {
+          prompt: '帮我把这笔资金赞助的到账确认一下',
+          expected: 'RECORD_PAYMENT',
+          redirectPath: '/activities',
+        },
+        {
+          prompt: '把这笔赞助到账确认下',
+          expected: 'RECORD_PAYMENT',
+          redirectPath: '/activities',
+        },
+        {
           prompt: '删除活动',
           expected: 'DELETE_RECORDS',
           redirectPath: '/activities',
@@ -1125,6 +1156,209 @@ test.describe.serial('M3-A Full Operations & Governance Acceptance Suite (C02–
       mobileGuard.assertHealthy();
     } finally {
       await mobileCtx.close();
+    }
+  });
+
+  test('M-04(T32): 超过 50 家企业（51 家）在 1280×800 与 390×844 均可翻页到达第 2 页末位企业与双联络入口，零溢出且会长无手机号、写入 403', async ({
+    browser,
+  }) => {
+    const { ctx: chairCtx, page: chairPage, guard: chairGuard } = await openChairPage(
+      browser,
+      DESKTOP_VIEWPORT,
+    );
+    let presMobileCtx: BrowserContext | null = null;
+    try {
+      await chairPage.goto('/services');
+      // 1. 确保企业总数超过 50 家（至少 51 家，兼容独立单跑 23→51 与全量连跑已有 >50 家两种状态）
+      const initRes = await fetchJsonInPage<{
+        data: { total: number };
+      }>(chairPage, '/api/v1/services/matching-enterprises?page=1&pageSize=1');
+      expect(initRes.status).toBe(200);
+      const targetTotal = Math.max(51, initRes.body.data.total);
+      const needCount = targetTotal - initRes.body.data.total;
+      for (let i = 1; i <= needCount; i += 1) {
+        const seq = String(i).padStart(2, '0');
+        const created = await sendJsonInPage<{ data: { id: string } }>(
+          chairPage,
+          '/api/v1/members',
+          {
+            personName: `T32跨页会员${seq}（示例）`,
+            primaryOrgName: `天津银津（示例）T32跨页企业${seq}号有限公司`,
+            phone: ['139', '0000', `5${String(i).padStart(3, '0')}`].join(''),
+            titleCode: 'MEMBER',
+            primaryOrgUnitTypeCode: 'ENTERPRISE',
+            primaryOrgIndustryCode: 'MANUFACTURING',
+          },
+        );
+        expect(created.status).toBe(201);
+      }
+
+      const expectedTotalPages = Math.ceil(targetTotal / 50);
+      expect(expectedTotalPages).toBeGreaterThanOrEqual(2);
+      const expectedPage2Count = Math.min(50, targetTotal - 50);
+
+      // 获取第 2 页排序末位企业并确保其具备 2 条会员联络入口
+      const p2Check1 = await fetchJsonInPage<{
+        data: {
+          total: number;
+          items: Array<{
+            organizationId: string;
+            organizationName: string;
+            memberLinks: Array<{ memberId: string; memberName: string }>;
+          }>;
+        };
+      }>(chairPage, '/api/v1/services/matching-enterprises?page=2&pageSize=50');
+      expect(p2Check1.status).toBe(200);
+      expect(p2Check1.body.data.total).toBe(targetTotal);
+      expect(p2Check1.body.data.items).toHaveLength(expectedPage2Count);
+      let tailOrg = p2Check1.body.data.items[p2Check1.body.data.items.length - 1]!;
+
+      if (tailOrg.memberLinks.length < 2) {
+        const extraMemberId = tailOrg.memberLinks.some((l) => l.memberId === maMemberId)
+          ? yangMemberId
+          : maMemberId;
+        const linkRes = await sendJsonInPage(
+          chairPage,
+          `/api/v1/members/${extraMemberId}/organizations`,
+          {
+            organizationId: tailOrg.organizationId,
+            relationType: 'AFFILIATED',
+          },
+        );
+        expect(linkRes.status).toBe(201);
+
+        const p2Check2 = await fetchJsonInPage<{
+          data: {
+            total: number;
+            items: Array<{
+              organizationId: string;
+              organizationName: string;
+              memberLinks: Array<{ memberId: string; memberName: string }>;
+            }>;
+          };
+        }>(chairPage, '/api/v1/services/matching-enterprises?page=2&pageSize=50');
+        expect(p2Check2.status).toBe(200);
+        const refreshed = p2Check2.body.data.items.find(
+          (item) => item.organizationId === tailOrg.organizationId,
+        );
+        expect(refreshed).toBeDefined();
+        tailOrg = refreshed!;
+      }
+      expect(tailOrg.memberLinks.length).toBeGreaterThanOrEqual(2);
+
+      // 2. 桌面端 1280×800：理事长在 /services 企业资源筛查 Tab 第 1 页 50 家 → 点「下一页」→ 第 2 页末位企业双入口可达
+      await chairPage.goto('/services');
+      await chairPage.getByTestId('services-tab-matching').click();
+      await expect(chairPage.getByTestId('matching-enterprises-summary')).toContainText(
+        `共筛选出 ${targetTotal} 家匹配企业单位`,
+      );
+      await expect(chairPage.getByTestId('matching-enterprises-page-info')).toContainText(
+        `第 1 / ${expectedTotalPages} 页`,
+      );
+      await expect(
+        chairPage.locator('[data-testid^="matching-enterprise-card-"]'),
+      ).toHaveCount(50);
+      await expect(chairPage.getByTestId('matching-enterprises-prev-btn')).toBeDisabled();
+      await expect(chairPage.getByTestId('matching-enterprises-next-btn')).toBeEnabled();
+      await assertZeroHorizontalOverflow(chairPage, '/services?tab=matching page 1 (1280x800)');
+
+      await chairPage.getByTestId('matching-enterprises-next-btn').click();
+      await expect(chairPage.getByTestId('matching-enterprises-page-info')).toContainText(
+        `第 2 / ${expectedTotalPages} 页`,
+      );
+      await expect(
+        chairPage.locator('[data-testid^="matching-enterprise-card-"]'),
+      ).toHaveCount(expectedPage2Count);
+      const desktopTailCard = chairPage.getByTestId(
+        `matching-enterprise-card-${tailOrg.organizationId}`,
+      );
+      await expect(desktopTailCard).toBeVisible();
+      await expect(desktopTailCard).toContainText(tailOrg.organizationName);
+      for (const link of tailOrg.memberLinks) {
+        await expect(desktopTailCard).toContainText(link.memberName);
+      }
+      await expect(desktopTailCard.getByRole('link', { name: /查看会员档案/ })).toHaveCount(
+        tailOrg.memberLinks.length,
+      );
+      await assertZeroHorizontalOverflow(chairPage, '/services?tab=matching page 2 (1280x800)');
+
+      // 筛选条件变化时自动重置回第 1 页，且按该企业单名会员搜索仍保留全部联络入口
+      await chairPage.getByPlaceholder('搜索企业名或会员姓名').fill(tailOrg.memberLinks[0]!.memberName);
+      await chairPage.getByRole('button', { name: '筛选', exact: true }).click();
+      await expect(chairPage.getByTestId('matching-enterprises-page-info')).toContainText(
+        '第 1 / 1 页',
+      );
+      await expect(desktopTailCard).toBeVisible();
+      await expect(desktopTailCard.getByRole('link', { name: /查看会员档案/ })).toHaveCount(
+        tailOrg.memberLinks.length,
+      );
+      chairGuard.assertHealthy();
+
+      // 3. 手机端 390×844：会长只读翻页到达第 2 页、可进入会员档案、零横向溢出、零手机号、写入 403
+      presMobileCtx = await browser.newContext({ viewport: MOBILE_VIEWPORT });
+      const presPage = await presMobileCtx.newPage();
+      const presGuard = attachPageHealthGuard(presPage);
+      await loginThroughForm(presPage, 'president_demo');
+
+      await presPage.goto('/services');
+      await expect(presPage.getByTestId('services-readonly-banner')).toBeVisible();
+      await presPage.getByTestId('services-tab-matching').click();
+      await expect(presPage.getByTestId('matching-enterprises-page-info')).toContainText(
+        `第 1 / ${expectedTotalPages} 页`,
+      );
+      await assertZeroHorizontalOverflow(presPage, '/services?tab=matching page 1 (390x844)');
+
+      const nextBtn = presPage.getByTestId('matching-enterprises-next-btn');
+      await nextBtn.scrollIntoViewIfNeeded();
+      await nextBtn.click();
+      await expect(presPage.getByTestId('matching-enterprises-page-info')).toContainText(
+        `第 2 / ${expectedTotalPages} 页`,
+      );
+      const mobileTailCard = presPage.getByTestId(
+        `matching-enterprise-card-${tailOrg.organizationId}`,
+      );
+      await expect(mobileTailCard).toBeVisible();
+      for (const link of tailOrg.memberLinks) {
+        await expect(mobileTailCard).toContainText(link.memberName);
+      }
+      await expect(mobileTailCard.getByRole('link', { name: /查看会员档案/ })).toHaveCount(
+        tailOrg.memberLinks.length,
+      );
+      const mobileTailText = await mobileTailCard.innerText();
+      expect(mobileTailText).not.toContain('手机：');
+      expect(mobileTailText).not.toMatch(/13[89]0000\d{4}/);
+      await assertZeroHorizontalOverflow(presPage, '/services?tab=matching page 2 (390x844)');
+
+      // 会长点开第 2 页末位企业的会员档案链接
+      await mobileTailCard.getByRole('link', { name: /查看会员档案/ }).first().click();
+      await expect(presPage).toHaveURL(/\/members\/[0-9a-f-]+$/);
+      expect(await presPage.locator('body').innerText()).not.toMatch(/13[89]0000\d{4}/);
+
+      // 会长写入接口严格返回 403
+      const presWrite403 = await sendJsonInPage(presPage, '/api/v1/services/visits', {
+        visitDate: '2026-06-01',
+        partyType: 'NON_MEMBER',
+        externalPartyName: '会长越权写测试（示例）',
+        visitorName: '测试（示例）',
+        purpose: '测试（示例）',
+      });
+      expect(presWrite403.status).toBe(403);
+      presGuard.assertHealthy();
+    } finally {
+      if (presMobileCtx) await presMobileCtx.close();
+      await chairCtx.close();
+      // 还原测试库至干净验收基线，避免 51 家跨页临时样本污染后续 E2E 用例
+      execFileSync('pnpm', ['--filter', '@chamber/api', 'exec', 'tsx', 'src/db/prepare-e2e-db.ts'], {
+        cwd: REPO_ROOT,
+        stdio: 'inherit',
+        env: {
+          ...process.env,
+          APP_ENV: 'test',
+          DATABASE_URL: TEST_DATABASE_URL,
+          TEST_DATABASE_URL,
+          DEV_SEED_PASSWORD: DEMO_PASSWORD,
+        },
+      });
     }
   });
 });

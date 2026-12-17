@@ -9,6 +9,7 @@ import { getTimelineEventMeta } from '../src/lib/activities-ui';
 import { formatAuditAction, formatAuditTargetType } from '../src/lib/format';
 import { getVisibleNavItems } from '../src/lib/nav-menu';
 import {
+  computePaginationMeta,
   getAllowedNextRequestStatuses,
   getServicePartyBadgeMeta,
   getServiceRequestStatusBadgeClass,
@@ -144,5 +145,48 @@ describe('T28 Services, Visits, Requests, Outcomes & Resource Tags UI Helpers', 
       expect(AUDIT_TARGET_TYPES).toContain(target);
       expect(formatAuditTargetType(target)).toBe(AUDIT_TARGET_TYPE_LABELS[target]);
     }
+  });
+
+  it('M-04: computes enterprise matching pagination meta accurately across <=50 and >50 totals', () => {
+    expect(computePaginationMeta(0, 1, 50)).toEqual({
+      page: 1,
+      pageSize: 50,
+      total: 0,
+      totalPages: 1,
+      hasPrev: false,
+      hasNext: false,
+    });
+    expect(computePaginationMeta(23, 1, 50)).toEqual({
+      page: 1,
+      pageSize: 50,
+      total: 23,
+      totalPages: 1,
+      hasPrev: false,
+      hasNext: false,
+    });
+    expect(computePaginationMeta(51, 1, 50)).toEqual({
+      page: 1,
+      pageSize: 50,
+      total: 51,
+      totalPages: 2,
+      hasPrev: false,
+      hasNext: true,
+    });
+    expect(computePaginationMeta(51, 2, 50)).toEqual({
+      page: 2,
+      pageSize: 50,
+      total: 51,
+      totalPages: 2,
+      hasPrev: true,
+      hasNext: false,
+    });
+    expect(computePaginationMeta(51, 9, 50)).toEqual({
+      page: 2,
+      pageSize: 50,
+      total: 51,
+      totalPages: 2,
+      hasPrev: true,
+      hasNext: false,
+    });
   });
 });
