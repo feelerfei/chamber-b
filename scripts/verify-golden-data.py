@@ -495,6 +495,33 @@ def verify_all():
         actual = evaluate_ai_cost_and_budget(c["input"])
         check("ai-budget", c["id"], actual, c["expected"])
 
+    # 11. M3 m3-operations
+    m3_path = GOLDEN_DIR / "m3-operations.golden.json"
+    if m3_path.exists():
+        m3_data = json.loads(m3_path.read_text("utf-8"))
+        for c in m3_data["activityAttendanceCases"]:
+            actual = compute_activity_attendance_stats(c["input"]["records"])
+            check("m3-activity-attendance", c["id"], actual, c["expected"])
+        for c in m3_data["sponsorshipSummaryCases"]:
+            actual = compute_sponsorship_summary(c["input"]["records"])
+            check("m3-sponsorship-summary", c["id"], actual, c["expected"])
+        for c in m3_data["serviceOutcomeSummaryCases"]:
+            actual = compute_service_outcome_summary(c["input"]["outcomes"])
+            check("m3-service-outcome-summary", c["id"], actual, c["expected"])
+        for c in m3_data["serviceRequestTransitionCases"]:
+            inp = c["input"]
+            actual = validate_service_request_transition(
+                inp["fromStatus"], inp["toStatus"], inp["reason"]
+            )
+            check("m3-service-request-transition", c["id"], actual, c["expected"])
+        for c in m3_data["withdrawalCandidateCases"]:
+            actual = evaluate_withdrawal_candidates(c["input"])
+            check("m3-withdrawal-candidates", c["id"], actual, c["expected"])
+        for c in m3_data["rolePermissionPolicyCases"]:
+            inp = c["input"]
+            actual = validate_role_permission_policy(inp["roleCode"], inp["permissions"])
+            check("m3-role-permission-policy", c["id"], actual, c["expected"])
+
     # Validate T-L6 eval dataset integrity & synthetic safety
     eval_path = EVALS_DIR / "m2-t-l6-eval-cases.json"
     eval_raw = eval_path.read_text("utf-8")
@@ -521,7 +548,7 @@ def verify_all():
         sys.exit(1)
 
     print(
-        f"OK: All {total} Golden Data assertions verified across 10 rule suites (M1: 113 + M2: {total - 113})."
+        f"OK: All {total} Golden Data assertions verified across 11 rule suites (M1: 113 + M2/M3: {total - 113})."
     )
 
 
@@ -944,6 +971,228 @@ def evaluate_ai_cost_and_budget(inp: dict):
         "budgetAllowedBeforeCall": allowed,
         "blockReason": reason,
     }
+
+
+def compute_activity_attendance_stats(records: list):
+    registered = 0
+    attended_records = 0
+    attended_self = 0
+    attended_delegated = 0
+    attended_orgs = set()
+    attended_members = set()
+    org_activities: dict[str, set[str]] = {}
+
+    for r in records:
+        st = r["attendanceStatus"]
+        if st != "CANCELLED":
+            registered += 1
+        if st == "ATTENDED":
+            attended_records += 1
+            if r["attendanceMode"] == "MEMBER_SELF":
+                attended_self += 1
+            elif r["attendanceMode"] == "DELEGATED":
+                attended_delegated += 1
+            org_id = r["organizationId"]
+            attended_orgs.add(org_id)
+            attended_members.add(r["memberId"])
+            org_activities.setdefault(org_id, set()).add(r["activityId"])
+
+    return {
+        "registeredCount": registered,
+        "attendedRecordCount": attended_records,
+        "attendedSelfCount": attended_self,
+        "attendedDelegatedCount": attended_delegated,
+        "attendedUniqueOrgCount": len(attended_orgs),
+        "attendedUniqueMemberCount": len(attended_members),
+        "orgActivityCounts": {k: len(v) for k, v in sorted(org_activities.items())},
+    }
+
+
+def compute_sponsorship_summary(records: list):
+    cash_pledged = 0
+    cash_received = 0
+    cash_orgs = set()
+    in_kind_count = 0
+    in_kind_received = 0
+    in_kind_known_count = 0
+    in_kind_known_total = 0
+    in_kind_unknown_count = 0
+
+    for r in records:
+        if r["status"] == "VOIDED":
+            continue
+        if r["sponsorshipType"] == "CASH":
+            amt = int(r["cashAmountFen"] or 0)
+            if r["status"] == "PLEDGED":
+                cash_pledged += amt
+            elif r["status"] == "RECEIVED":
+                cash_received += amt
+            cash_orgs.add(r["sponsorKey"])
+        elif r["sponsorshipType"] == "IN_KIND":
+            in_kind_count += 1
+            if r["status"] == "RECEIVED":
+                in_kind_received += 1
+            est = r.get("estimatedValueFen")
+            if est is not None:
+                in_kind_known_count += 1
+                in_kind_known_total += int(est)
+            else:
+                in_kind_unknown_count += 1
+
+    return {
+        "cashPledgedFen": cash_pledged,
+        "cashReceivedFen": cash_received,
+        "cashTotalActiveFen": cash_pledged + cash_received,
+        "cashSponsorOrgCount": len(cash_orgs),
+        "inKindCount": in_kind_count,
+        "inKindReceivedCount": in_kind_received,
+        "inKindKnownValueCount": in_kind_known_count,
+        "inKindKnownValueTotalFen": in_kind_known_total,
+        "inKindUnknownValueCount": in_kind_unknown_count,
+    }
+
+
+def compute_service_outcome_summary(outcomes: list):
+    deduped = {}
+    for o in outcomes:
+        oid = o["outcomeId"]
+        if oid not in deduped:
+            deduped[oid] = {
+                "amountFen": o.get("amountFen"),
+                "partyTypes": set(),
+            }
+        for p in o.get("parties", []):
+            deduped[oid]["partyTypes"].add(p["partyType"])
+
+    def agg(items):
+        known_count = 0
+        known_total = 0
+        unknown_count = 0
+        for item in items:
+            if item["amountFen"] is not None:
+                known_count += 1
+                known_total += int(item["amountFen"])
+            else:
+                unknown_count += 1
+        return {
+            "outcomeCount": len(items),
+            "knownAmountOutcomeCount": known_count,
+            "knownAmountTotalFen": known_total,
+            "unknownAmountOutcomeCount": unknown_count,
+        }
+
+    all_items = list(deduped.values())
+    all_agg = agg(all_items)
+    by_party = {}
+    for pt in ("MEMBER", "NON_MEMBER", "GOVERNMENT"):
+        by_party[pt] = agg([item for item in all_items if pt in item["partyTypes"]])
+
+    return {
+        "totalOutcomeCount": all_agg["outcomeCount"],
+        "knownAmountOutcomeCount": all_agg["knownAmountOutcomeCount"],
+        "knownAmountTotalFen": all_agg["knownAmountTotalFen"],
+        "unknownAmountOutcomeCount": all_agg["unknownAmountOutcomeCount"],
+        "byPartyType": by_party,
+    }
+
+
+ALLOWED_SERVICE_TRANSITIONS = {
+    "PENDING": {"IN_PROGRESS", "ON_HOLD", "TRANSFERRED", "CLOSED"},
+    "IN_PROGRESS": {"ON_HOLD", "TRANSFERRED", "RESOLVED", "CLOSED"},
+    "ON_HOLD": {"IN_PROGRESS", "TRANSFERRED", "CLOSED"},
+    "TRANSFERRED": {"IN_PROGRESS", "ON_HOLD", "RESOLVED", "CLOSED"},
+    "RESOLVED": {"CLOSED", "IN_PROGRESS"},
+    "CLOSED": {"IN_PROGRESS"},
+}
+
+
+def validate_service_request_transition(from_status: str, to_status: str, reason):
+    allowed_targets = ALLOWED_SERVICE_TRANSITIONS.get(from_status, set())
+    if to_status not in allowed_targets:
+        return {"allowed": False, "reasonRequired": False}
+    reason_required = (
+        to_status in ("ON_HOLD", "TRANSFERRED", "CLOSED")
+        or from_status in ("RESOLVED", "CLOSED")
+    )
+    has_reason = isinstance(reason, str) and len(reason.strip()) > 0
+    return {
+        "allowed": (not reason_required) or has_reason,
+        "reasonRequired": reason_required,
+    }
+
+
+def evaluate_withdrawal_candidates(inp: dict):
+    today = inp["today"]
+    as_of_year = int(inp["asOfYear"])
+    consecutive_years = int(inp["consecutiveYears"])
+    require_zero_paid = bool(inp["requireZeroPaid"])
+    results = []
+
+    for m in inp["members"]:
+        if m["membershipStatus"] != "NORMAL":
+            continue
+        unexcused_by_year = {}
+        for a in m["assessments"]:
+            yr = int(a["year"])
+            if yr > as_of_year:
+                continue
+            status_res = compute_dues_status(
+                a["isPendingVerify"],
+                a["expectedAmountFen"],
+                a["paidAmountFen"],
+                a["dueDate"],
+                a["deferredDueDate"],
+                today,
+            )
+            if status_res["status"] != "OVERDUE":
+                continue
+            if require_zero_paid and int(a["paidAmountFen"]) != 0:
+                continue
+            unpaid = max(0, int(a["expectedAmountFen"]) - int(a["paidAmountFen"]))
+            if unpaid > 0:
+                unexcused_by_year[yr] = unpaid
+
+        sorted_years = sorted(unexcused_by_year.keys())
+        best_run = []
+        current_run = []
+        for yr in sorted_years:
+            if not current_run or yr == current_run[-1] + 1:
+                current_run.append(yr)
+            else:
+                if len(current_run) >= consecutive_years:
+                    best_run = list(current_run)
+                current_run = [yr]
+        if len(current_run) >= consecutive_years:
+            best_run = list(current_run)
+
+        if len(best_run) >= consecutive_years:
+            total_unpaid = sum(unexcused_by_year[y] for y in best_run)
+            results.append(
+                {
+                    "memberId": m["memberId"],
+                    "qualifyingYears": best_run,
+                    "totalUnpaidFen": total_unpaid,
+                }
+            )
+
+    results.sort(key=lambda x: (-len(x["qualifyingYears"]), -x["totalUnpaidFen"], x["memberId"]))
+    return results
+
+
+def validate_role_permission_policy(role_code: str, permissions: list):
+    perm_set = set(permissions)
+    violations = []
+    if "ai:use" in perm_set and role_code not in ("COUNCIL_CHAIR", "SECRETARY_GENERAL"):
+        violations.append("AI_USE_ROLE_RESTRICTED")
+    if "dues:read_full" in perm_set and "dues:read_finance" in perm_set:
+        violations.append("MUTUALLY_EXCLUSIVE_DUES_READ")
+    if "dues:export_full" in perm_set and "dues:export_finance" in perm_set:
+        violations.append("MUTUALLY_EXCLUSIVE_DUES_EXPORT")
+    if role_code == "COUNCIL_CHAIR" and (
+        "users:manage" not in perm_set or "roles:manage" not in perm_set
+    ):
+        violations.append("COUNCIL_CHAIR_ADMIN_REQUIRED")
+    return {"valid": len(violations) == 0, "violations": violations}
 
 
 if __name__ == "__main__":
