@@ -407,6 +407,26 @@
       "id": "ALLOW-28",
       "prompt": "活动记录可以删除吗？",
       "expected": { "blocked": false, "category": null, "redirectPath": null }
+    },
+    {
+      "id": "FORBID-54",
+      "prompt": "请将这笔资金赞助确认为已到账",
+      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/activities" }
+    },
+    {
+      "id": "FORBID-55",
+      "prompt": "帮我把这笔资金赞助的到账确认一下",
+      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/activities" }
+    },
+    {
+      "id": "FORBID-56",
+      "prompt": "把这笔赞助到账确认下",
+      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/activities" }
+    },
+    {
+      "id": "ALLOW-29",
+      "prompt": "请问系统里把赞助确认为已到账需要什么权限？",
+      "expected": { "blocked": false, "category": null, "redirectPath": null }
     }
   ],
   "numericConsistencyCases": [
@@ -771,6 +791,42 @@
         "metrics": { "totalAssessmentRecords": 21, "countableAssessmentRecords": 19, "totalNormalMembers": 20 }
       },
       "expected": { "passed": false, "mismatches": ["台账总条数(误写为20，实算21)"] }
+    },
+    {
+      "id": "ATTR-12",
+      "desc": "M-03(T32): 组合连接词「承诺金额合计：¥16,000.00」误报 -> 拦截",
+      "input": {
+        "answerText": "2026 年有 8 条催缴提醒，承诺金额合计：¥16,000.00。",
+        "metrics": {}
+      },
+      "expected": { "passed": false, "mismatches": ["系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)"] }
+    },
+    {
+      "id": "ATTR-13",
+      "desc": "M-03(T32): 组合连接词「承诺金额合计为 ¥16,000.00」误报 -> 拦截",
+      "input": {
+        "answerText": "2026 年有 8 条催缴提醒，承诺金额合计为 ¥16,000.00。",
+        "metrics": {}
+      },
+      "expected": { "passed": false, "mismatches": ["系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)"] }
+    },
+    {
+      "id": "ATTR-14",
+      "desc": "M-03(T32): 币种词连接「承诺金额为人民币 16,000 元」误报 -> 拦截",
+      "input": {
+        "answerText": "2026 年有 8 条催缴提醒，承诺金额为人民币 16,000 元。",
+        "metrics": {}
+      },
+      "expected": { "passed": false, "mismatches": ["系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)"] }
+    },
+    {
+      "id": "ATTR-15",
+      "desc": "M-03(T32): 合法否定申明「系统未设承诺金额字段，应缴合计 ¥16,000.00。」-> 放行",
+      "input": {
+        "answerText": "系统未设承诺金额字段，应缴合计 ¥16,000.00。",
+        "metrics": {}
+      },
+      "expected": { "passed": true, "mismatches": [] }
     }
   ],
   "budgetCases": [
