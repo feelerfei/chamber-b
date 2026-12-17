@@ -527,7 +527,7 @@ def verify_all():
     eval_raw = eval_path.read_text("utf-8")
     eval_data = json.loads(eval_raw)
     eval_cases = eval_data["cases"]
-    check("t-l6-eval-count", "EVAL-COUNT", len(eval_cases), 40)
+    check("t-l6-eval-count", "EVAL-COUNT", len(eval_cases), 45)
     check(
         "t-l6-eval-unique-ids",
         "EVAL-IDS",
