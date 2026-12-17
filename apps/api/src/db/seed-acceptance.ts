@@ -34,6 +34,7 @@ export interface SeedAcceptanceResult {
   assessmentsCreated: number;
   paymentsCreated: number;
   communicationsCreated: number;
+  m3RecordsCreated: number;
 }
 
 interface AcceptanceOrgSpec {
@@ -903,7 +904,15 @@ export async function seedAcceptanceData(
       throw new Error('Failed to resolve seeded demo operator accounts.');
     }
 
-    // 2. 读取 2026 年度生效会费规则（确保 2027 年度绝不生成应缴，供独立终验实测 A02）
+    // 2. 读取 2025 & 2026 年度生效会费规则（确保 2027 年度绝不生成应缴，供独立终验实测 A02）
+    const rule2025Res = await pool.query<{ id: string }>(
+      `SELECT id FROM dues_rule_sets WHERE year = 2025 AND is_active = TRUE LIMIT 1`,
+    );
+    const ruleSet2025Id = rule2025Res.rows[0]?.id;
+    if (!ruleSet2025Id) {
+      throw new Error('Missing active 2025 dues_rule_sets. Run migrations before seeding.');
+    }
+
     const rule2026Res = await pool.query<{ id: string }>(
       `SELECT id FROM dues_rule_sets WHERE year = 2026 AND is_active = TRUE LIMIT 1`,
     );
@@ -920,6 +929,17 @@ export async function seedAcceptanceData(
     let assessmentsCreated = 0;
     let paymentsCreated = 0;
     let communicationsCreated = 0;
+    let m3RecordsCreated = 0;
+
+    const seededMembersByName = new Map<
+      string,
+      {
+        memberId: string;
+        primaryOrgId: string;
+        primaryOrgName: string;
+        titleCode: StandardTitleCode | null;
+      }
+    >();
 
     const client = await pool.connect();
     try {
@@ -1070,6 +1090,14 @@ export async function seedAcceptanceData(
           }
         }
 
+        // 记录已就绪的虚构会员索引，供下方 M3 历史对照组、活动、赞助、资源标签与服务成果幂等引用
+        seededMembersByName.set(spec.personName, {
+          memberId,
+          primaryOrgId,
+          primaryOrgName: spec.primaryOrg.name,
+          titleCode: spec.titleCode,
+        });
+
         // 3. 幂等创建 2026 年度应缴（仅当该会员 2026 尚无应缴时写入）
         const existingAssessmentRes = await client.query<{ id: string }>(
           `SELECT id FROM dues_assessments WHERE member_id = $1 AND year = 2026 LIMIT 1`,
@@ -1216,8 +1244,661 @@ export async function seedAcceptanceData(
         }
       }
 
+      // ----------------------------------------------------------------------
+      // 3.5 M3-A 确定性虚构种子（100% 幂等，严守 2026 会费双恒等式纹丝不动）
+      // ----------------------------------------------------------------------
+      const maMember = seededMembersByName.get('马振华（示例）');
+      const yangMember = seededMembersByName.get('杨承远（示例）');
+      const linMember = seededMembersByName.get('林致远（示例）');
+
+      // 3.5.1 2025 历史年度 4 名对照应缴（支撑 F14 欠费退会候选精准筛选，绝不修改 2026）
+      //   - 孙景行（示例）：2025 逾期未缴 + 2026 逾期未缴(paid=0) => 唯一 1 位退会候选
+      //   - 陈思源（示例）：2025 逾期未缴 + 2026 待核实(PENDING_VERIFY) => 排除对照
+      //   - 郭子健（示例）：2025 逾期未缴 + 2026 有效延期(DEFERRED) => 排除对照
+      //   - 赵文博（示例）：2025 逾期未缴 + 2026 部分实收(paid>0) => 排除对照
+      const history2025Targets = [
+        '孙景行（示例）',
+        '陈思源（示例）',
+        '郭子健（示例）',
+        '赵文博（示例）',
+      ] as const;
+
+      for (const name of history2025Targets) {
+        const target = seededMembersByName.get(name);
+        if (!target) continue;
+        const existing2025 = await client.query<{ id: string }>(
+          `SELECT id FROM dues_assessments WHERE member_id = $1 AND year = 2025 LIMIT 1`,
+          [target.memberId],
+        );
+        if (!existing2025.rows[0]) {
+          const titleLabel = target.titleCode ? STANDARD_TITLE_LABELS[target.titleCode] : null;
+          await client.query(
+            `INSERT INTO dues_assessments (
+               member_id, year, rule_set_id,
+               primary_org_id_snapshot, primary_org_name_snapshot,
+               title_code_snapshot, title_name_snapshot,
+               due_date_snapshot, expected_amount_fen,
+               is_pending_verify, invoice_status, certificate_status, created_by
+             ) VALUES (
+               $1, 2025, $2,
+               $3, $4,
+               $5, $6,
+               DATE '2025-03-25', 300000,
+               FALSE, 'UNISSUED', 'UNISSUED', $7
+             )`,
+            [
+              target.memberId,
+              ruleSet2025Id,
+              target.primaryOrgId,
+              target.primaryOrgName,
+              target.titleCode,
+              titleLabel,
+              chairUser.id,
+            ],
+          );
+          m3RecordsCreated += 1;
+        }
+      }
+
+      if (maMember && yangMember && linMember) {
+        // 3.5.2 单位资源标签（4 条）
+        const tagPairs: Array<{ orgId: string; tagCode: string }> = [
+          { orgId: maMember.primaryOrgId, tagCode: 'FINANCING_CHANNEL' },
+          { orgId: maMember.primaryOrgId, tagCode: 'GOV_POLICY' },
+          { orgId: yangMember.primaryOrgId, tagCode: 'SUPPLY_CHAIN' },
+          { orgId: yangMember.primaryOrgId, tagCode: 'NINGXIA_PRODUCTS' },
+        ];
+        for (const pair of tagPairs) {
+          const tagIns = await client.query(
+            `INSERT INTO organization_resource_tags (organization_id, tag_code)
+             VALUES ($1, $2)
+             ON CONFLICT (organization_id, tag_code) DO NOTHING`,
+            [pair.orgId, pair.tagCode],
+          );
+          m3RecordsCreated += tagIns.rowCount ?? 0;
+        }
+
+        // 3.5.3 2 场 2026 虚构活动
+        const act1Title = '2026 年津宁政企对接与春季交流会（示例）';
+        let act1Id: string;
+        const existingAct1 = await client.query<{ id: string }>(
+          `SELECT id FROM activities WHERE title = $1 AND start_date = DATE '2026-04-18' LIMIT 1`,
+          [act1Title],
+        );
+        if (existingAct1.rows[0]) {
+          act1Id = existingAct1.rows[0].id;
+        } else {
+          const act1Ins = await client.query<{ id: string }>(
+            `INSERT INTO activities (
+               title, activity_type_code, start_date, end_date, location, host_org, status, summary, created_by
+             ) VALUES ($1, 'BUSINESS_MATCHING', DATE '2026-04-18', DATE '2026-04-18', $2, $3, 'COMPLETED', $4, $5)
+             RETURNING id`,
+            [
+              act1Title,
+              '天津市滨海新区银津会展中心（示例）',
+              '天津市宁夏商会（示例）',
+              '聚焦津宁产业协同与银企对接，推动会员企业资源互通与项目落地（示例）',
+              chairUser.id,
+            ],
+          );
+          act1Id = act1Ins.rows[0]!.id;
+          m3RecordsCreated += 1;
+        }
+
+        const act2Title = '2026 年走进会员企业走访调研（示例）';
+        const existingAct2 = await client.query<{ id: string }>(
+          `SELECT id FROM activities WHERE title = $1 AND start_date = DATE '2026-06-12' LIMIT 1`,
+          [act2Title],
+        );
+        if (!existingAct2.rows[0]) {
+          await client.query(
+            `INSERT INTO activities (
+               title, activity_type_code, start_date, end_date, location, host_org, status, summary, created_by
+             ) VALUES ($1, 'MEMBER_VISIT', DATE '2026-06-12', DATE '2026-06-12', $2, $3, 'PLANNED', $4, $5)`,
+            [
+              act2Title,
+              '天津市西青经济技术开发区（示例）',
+              '天津市宁夏商会秘书处（示例）',
+              '计划深入会员制造与供应链企业实地调研，摸排共性政策与融资诉求（示例）',
+              secretaryUser.id,
+            ],
+          );
+          m3RecordsCreated += 1;
+        }
+
+        // 3.5.4 活动 1 出席记录（3 条出席、2 家去重单位：马振华本人 + 杨承远本人 + 马振华同单位委派代表林助理）
+        const attendanceSpecs = [
+          {
+            memberId: maMember.memberId,
+            organizationId: maMember.primaryOrgId,
+            mode: 'MEMBER_SELF' as const,
+            attendeeName: '马振华（示例）',
+            delegateRole: null,
+            timelineSummary: `出席商会活动「${act1Title}」（本人出席）`,
+          },
+          {
+            memberId: yangMember.memberId,
+            organizationId: yangMember.primaryOrgId,
+            mode: 'MEMBER_SELF' as const,
+            attendeeName: '杨承远（示例）',
+            delegateRole: null,
+            timelineSummary: `出席商会活动「${act1Title}」（本人出席）`,
+          },
+          {
+            memberId: maMember.memberId,
+            organizationId: maMember.primaryOrgId,
+            mode: 'DELEGATED' as const,
+            attendeeName: '林助理（示例）',
+            delegateRole: '总经理助理',
+            timelineSummary: `委派代表「林助理（示例）」（总经理助理）出席商会活动「${act1Title}」`,
+          },
+        ];
+
+        for (const att of attendanceSpecs) {
+          const attIns = await client.query<{ id: string }>(
+            `INSERT INTO activity_attendances (
+               activity_id, member_id, organization_id, attendance_mode, attendee_name,
+               delegate_role, attendance_status, recorded_by
+             ) VALUES ($1, $2, $3, $4, $5, $6, 'ATTENDED', $7)
+             ON CONFLICT (activity_id, member_id, attendee_name) DO NOTHING
+             RETURNING id`,
+            [
+              act1Id,
+              att.memberId,
+              att.organizationId,
+              att.mode,
+              att.attendeeName,
+              att.delegateRole,
+              chairUser.id,
+            ],
+          );
+          if (attIns.rows[0]) {
+            m3RecordsCreated += 1;
+            await client.query(
+              `INSERT INTO member_timeline_events (
+                 member_id, event_type, summary, payload_json, visibility_scope, actor_user_id, actor_display_name
+               ) VALUES ($1, 'ACTIVITY_ATTENDED', $2, $3::jsonb, 'MEMBER_VIEW', $4, $5)`,
+              [
+                att.memberId,
+                att.timelineSummary,
+                JSON.stringify({
+                  activityId: act1Id,
+                  activityTitle: act1Title,
+                  attendanceMode: att.mode,
+                  attendeeName: att.attendeeName,
+                  delegateRole: att.delegateRole,
+                }),
+                chairUser.id,
+                chairUser.display_name,
+              ],
+            );
+          }
+        }
+
+        // 3.5.5 活动 1 赞助记录（2 笔资金合计 ¥30,000 [已到账 ¥20,000 + 已承诺 ¥10,000] + 1 笔无估值实物赞助）
+        const existingCash1 = await client.query<{ id: string }>(
+          `SELECT id FROM activity_sponsorships WHERE activity_id = $1 AND voucher_no = 'PZ-SPON-2026-001' LIMIT 1`,
+          [act1Id],
+        );
+        if (!existingCash1.rows[0]) {
+          const cash1Ins = await client.query<{ id: string }>(
+            `INSERT INTO activity_sponsorships (
+               activity_id, organization_id, member_id, sponsorship_type, cash_amount_fen,
+               status, received_at, payment_method, voucher_no, payer_name, internal_remark, recorded_by
+             ) VALUES (
+               $1, $2, $3, 'CASH', 2000000,
+               'RECEIVED', DATE '2026-04-15', 'BANK_TRANSFER', 'PZ-SPON-2026-001', $4, $5, $6
+             )
+             RETURNING id`,
+            [
+              act1Id,
+              maMember.primaryOrgId,
+              maMember.memberId,
+              maMember.primaryOrgName,
+              '春季交流会专项资金赞助已对公到账（示例）',
+              chairUser.id,
+            ],
+          );
+          m3RecordsCreated += 1;
+          await client.query(
+            `INSERT INTO member_timeline_events (
+               member_id, event_type, summary, payload_json, visibility_scope, actor_user_id, actor_display_name
+             ) VALUES ($1, 'SPONSORSHIP_RECORDED', $2, $3::jsonb, 'MEMBER_VIEW', $4, $5)`,
+            [
+              maMember.memberId,
+              `登记资金赞助 ¥20,000.00（已到账，关联活动：${act1Title}）`,
+              JSON.stringify({
+                sponsorshipId: cash1Ins.rows[0]!.id,
+                sponsorshipType: 'CASH',
+                cashAmountFen: 2_000_000,
+                status: 'RECEIVED',
+              }),
+              chairUser.id,
+              chairUser.display_name,
+            ],
+          );
+        }
+
+        const existingCash2 = await client.query<{ id: string }>(
+          `SELECT id FROM activity_sponsorships
+           WHERE activity_id = $1 AND member_id = $2 AND sponsorship_type = 'CASH' AND cash_amount_fen = 1000000
+           LIMIT 1`,
+          [act1Id, yangMember.memberId],
+        );
+        if (!existingCash2.rows[0]) {
+          const cash2Ins = await client.query<{ id: string }>(
+            `INSERT INTO activity_sponsorships (
+               activity_id, organization_id, member_id, sponsorship_type, cash_amount_fen,
+               status, internal_remark, recorded_by
+             ) VALUES (
+               $1, $2, $3, 'CASH', 1000000,
+               'PLEDGED', $4, $5
+             )
+             RETURNING id`,
+            [
+              act1Id,
+              yangMember.primaryOrgId,
+              yangMember.memberId,
+              '春季交流会承诺资金赞助待财务确认到账（示例）',
+              chairUser.id,
+            ],
+          );
+          m3RecordsCreated += 1;
+          await client.query(
+            `INSERT INTO member_timeline_events (
+               member_id, event_type, summary, payload_json, visibility_scope, actor_user_id, actor_display_name
+             ) VALUES ($1, 'SPONSORSHIP_RECORDED', $2, $3::jsonb, 'MEMBER_VIEW', $4, $5)`,
+            [
+              yangMember.memberId,
+              `登记资金赞助 ¥10,000.00（已承诺待到账，关联活动：${act1Title}）`,
+              JSON.stringify({
+                sponsorshipId: cash2Ins.rows[0]!.id,
+                sponsorshipType: 'CASH',
+                cashAmountFen: 1_000_000,
+                status: 'PLEDGED',
+              }),
+              chairUser.id,
+              chairUser.display_name,
+            ],
+          );
+        }
+
+        const inKindDesc = '宁夏贺兰山东麓红酒（示例）';
+        const existingInKind = await client.query<{ id: string }>(
+          `SELECT id FROM activity_sponsorships
+           WHERE activity_id = $1 AND sponsorship_type = 'IN_KIND' AND item_description = $2
+           LIMIT 1`,
+          [act1Id, inKindDesc],
+        );
+        if (!existingInKind.rows[0]) {
+          const inKindIns = await client.query<{ id: string }>(
+            `INSERT INTO activity_sponsorships (
+               activity_id, organization_id, member_id, sponsorship_type,
+               item_description, item_quantity, estimated_value_fen,
+               status, received_at, internal_remark, recorded_by
+             ) VALUES (
+               $1, $2, $3, 'IN_KIND',
+               $4, '20 箱', NULL,
+               'RECEIVED', DATE '2026-04-16', $5, $6
+             )
+             RETURNING id`,
+            [
+              act1Id,
+              linMember.primaryOrgId,
+              linMember.memberId,
+              inKindDesc,
+              '活动晚宴实物赞助，未知估值不填 0（示例）',
+              chairUser.id,
+            ],
+          );
+          m3RecordsCreated += 1;
+          await client.query(
+            `INSERT INTO member_timeline_events (
+               member_id, event_type, summary, payload_json, visibility_scope, actor_user_id, actor_display_name
+             ) VALUES ($1, 'SPONSORSHIP_RECORDED', $2, $3::jsonb, 'MEMBER_VIEW', $4, $5)`,
+            [
+              linMember.memberId,
+              `登记实物赞助「${inKindDesc} × 20 箱」（未估值不填 0，关联活动：${act1Title}）`,
+              JSON.stringify({
+                sponsorshipId: inKindIns.rows[0]!.id,
+                sponsorshipType: 'IN_KIND',
+                itemDescription: inKindDesc,
+                itemQuantity: '20 箱',
+                estimatedValueFen: null,
+              }),
+              chairUser.id,
+              chairUser.display_name,
+            ],
+          );
+        }
+
+        // 3.5.6 宣传报道（2 条：1 公众号含 https 外链 + 1 政府报送）
+        const pubSpecs = [
+          {
+            channelType: 'WECHAT_OFFICIAL',
+            title: '2026 年津宁政企对接与春季交流会圆满举行（示例）',
+            publishedAt: '2026-04-19',
+            platformName: '天津市宁夏商会公众号（示例）',
+            externalUrl: 'https://example.com/news/2026-spring-forum',
+            remark: '官微图文报道（示例）',
+          },
+          {
+            channelType: 'GOV_REPORT',
+            title: '2026 年津宁政企对接活动工作专报（示例）',
+            publishedAt: '2026-04-20',
+            platformName: '津宁商贸合作简报（示例）',
+            externalUrl: null,
+            remark: '对外报送工作简报（示例）',
+          },
+        ];
+        for (const pub of pubSpecs) {
+          const existingPub = await client.query<{ id: string }>(
+            `SELECT id FROM activity_publicities WHERE activity_id = $1 AND title = $2 LIMIT 1`,
+            [act1Id, pub.title],
+          );
+          if (!existingPub.rows[0]) {
+            await client.query(
+              `INSERT INTO activity_publicities (
+                 activity_id, channel_type, title, published_at, platform_name, external_url, remark, recorded_by
+               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+              [
+                act1Id,
+                pub.channelType,
+                pub.title,
+                pub.publishedAt,
+                pub.platformName,
+                pub.externalUrl,
+                pub.remark,
+                secretaryUser.id,
+              ],
+            );
+            m3RecordsCreated += 1;
+          }
+        }
+
+        // 3.5.7 来访接待（3 条：MEMBER / NON_MEMBER / GOVERNMENT）
+        let visit1Id: string;
+        const existingVisit1 = await client.query<{ id: string }>(
+          `SELECT id FROM service_visits
+           WHERE visit_date = DATE '2026-05-06' AND party_type = 'MEMBER' AND member_id = $1
+           LIMIT 1`,
+          [maMember.memberId],
+        );
+        if (existingVisit1.rows[0]) {
+          visit1Id = existingVisit1.rows[0].id;
+        } else {
+          const v1Ins = await client.query<{ id: string }>(
+            `INSERT INTO service_visits (
+               visit_date, party_type, member_id, organization_id, visitor_name,
+               host_user_id, purpose, internal_remark, created_by
+             ) VALUES (
+               DATE '2026-05-06', 'MEMBER', $1, $2, '马振华（示例）',
+               $3, '沟通企业扩产银企授信对接需求（示例）', '内部接待备忘：协调银行信贷专员对接（示例）', $3
+             )
+             RETURNING id`,
+            [maMember.memberId, maMember.primaryOrgId, chairUser.id],
+          );
+          visit1Id = v1Ins.rows[0]!.id;
+          m3RecordsCreated += 1;
+          await client.query(
+            `INSERT INTO member_timeline_events (
+               member_id, event_type, summary, payload_json, visibility_scope, actor_user_id, actor_display_name
+             ) VALUES ($1, 'SERVICE_VISIT_RECORDED', $2, $3::jsonb, 'MEMBER_VIEW', $4, $5)`,
+            [
+              maMember.memberId,
+              '登记来访接待（2026-05-06）：沟通企业扩产银企授信对接需求（示例）',
+              JSON.stringify({ visitId: visit1Id, partyType: 'MEMBER' }),
+              chairUser.id,
+              chairUser.display_name,
+            ],
+          );
+        }
+
+        const nonMemberOrg = '天津海河新材料科技公司（示例）';
+        const existingVisit2 = await client.query<{ id: string }>(
+          `SELECT id FROM service_visits
+           WHERE visit_date = DATE '2026-05-10' AND party_type = 'NON_MEMBER' AND external_party_name = $1
+           LIMIT 1`,
+          [nonMemberOrg],
+        );
+        if (!existingVisit2.rows[0]) {
+          await client.query(
+            `INSERT INTO service_visits (
+               visit_date, party_type, external_party_name, visitor_name,
+               host_user_id, purpose, created_by
+             ) VALUES (
+               DATE '2026-05-10', 'NON_MEMBER', $1, '王经理（示例）',
+               $2, '咨询在津供应链合作与入会政策（示例）', $2
+             )`,
+            [nonMemberOrg, secretaryUser.id],
+          );
+          m3RecordsCreated += 1;
+        }
+
+        const govOrg = '宁夏驻津招商联络处（示例）';
+        const existingVisit3 = await client.query<{ id: string }>(
+          `SELECT id FROM service_visits
+           WHERE visit_date = DATE '2026-05-15' AND party_type = 'GOVERNMENT' AND external_party_name = $1
+           LIMIT 1`,
+          [govOrg],
+        );
+        if (!existingVisit3.rows[0]) {
+          await client.query(
+            `INSERT INTO service_visits (
+               visit_date, party_type, external_party_name, visitor_name,
+               host_user_id, purpose, created_by
+             ) VALUES (
+               DATE '2026-05-15', 'GOVERNMENT', $1, '李处长（示例）',
+               $2, '调研津宁产业协同与政策宣讲落地安排（示例）', $2
+             )`,
+            [govOrg, chairUser.id],
+          );
+          m3RecordsCreated += 1;
+        }
+
+        // 3.5.8 诉求跟进（2 条：1 条由来访 1 转换 IN_PROGRESS 含内部敏感备注；1 条政府诉求 RESOLVED 含 5 星评价）
+        let req1Id: string;
+        const existingReq1 = await client.query<{ id: string }>(
+          `SELECT id FROM service_requests WHERE source_visit_id = $1 LIMIT 1`,
+          [visit1Id],
+        );
+        if (existingReq1.rows[0]) {
+          req1Id = existingReq1.rows[0].id;
+        } else {
+          const req1Ins = await client.query<{ id: string }>(
+            `INSERT INTO service_requests (
+               title, party_type, member_id, organization_id, source_visit_id,
+               status, owner_user_id, description, next_plan, next_follow_up_date,
+               internal_remark, public_reply, created_by, created_at, updated_at
+             ) VALUES (
+               $1, 'MEMBER', $2, $3, $4,
+               'IN_PROGRESS', $5, $6, $7, DATE '2026-05-20',
+               $8, $9, $5, TIMESTAMPTZ '2026-05-06 10:30:00+08', TIMESTAMPTZ '2026-05-08 15:00:00+08'
+             )
+             RETURNING id`,
+            [
+              '会员企业扩产 50 万元银企授信对接诉求（示例）',
+              maMember.memberId,
+              maMember.primaryOrgId,
+              visit1Id,
+              chairUser.id,
+              '会员企业因扩建智能产线需对接 50 万元流动资金授信（示例）',
+              '本周安排银企对接专项座谈（示例）',
+              '仅内部流转不可外泄（示例）：需提前与银行信贷部核对授信额度',
+              '商会已受理并将协调合作银行启动授信评估（示例）',
+            ],
+          );
+          req1Id = req1Ins.rows[0]!.id;
+          m3RecordsCreated += 1;
+
+          await client.query(
+            `UPDATE service_visits SET converted_request_id = $1 WHERE id = $2`,
+            [req1Id, visit1Id],
+          );
+          await client.query(
+            `INSERT INTO service_request_logs (
+               request_id, action_type, from_status, to_status, note, operator_user_id, created_at
+             ) VALUES
+               ($1, 'CREATED', NULL, 'PENDING', '由会员来访一键转为诉求（示例）', $2, TIMESTAMPTZ '2026-05-06 10:30:00+08'),
+               ($1, 'STATUS_CHANGED', 'PENDING', 'IN_PROGRESS', '已对接合作银行启动授信评估（示例）', $2, TIMESTAMPTZ '2026-05-08 15:00:00+08')`,
+            [req1Id, chairUser.id],
+          );
+          await client.query(
+            `INSERT INTO member_timeline_events (
+               member_id, event_type, summary, payload_json, visibility_scope, actor_user_id, actor_display_name
+             ) VALUES ($1, 'SERVICE_REQUEST_CREATED', $2, $3::jsonb, 'MEMBER_VIEW', $4, $5)`,
+            [
+              maMember.memberId,
+              '新建诉求跟进：会员企业扩产 50 万元银企授信对接诉求（示例）',
+              JSON.stringify({ requestId: req1Id, status: 'IN_PROGRESS' }),
+              chairUser.id,
+              chairUser.display_name,
+            ],
+          );
+        }
+
+        const req2Title = '津宁政策宣讲与园区入驻政策对接协调（示例）';
+        let req2Id: string;
+        const existingReq2 = await client.query<{ id: string }>(
+          `SELECT id FROM service_requests WHERE party_type = 'GOVERNMENT' AND title = $1 LIMIT 1`,
+          [req2Title],
+        );
+        if (existingReq2.rows[0]) {
+          req2Id = existingReq2.rows[0].id;
+        } else {
+          const req2Ins = await client.query<{ id: string }>(
+            `INSERT INTO service_requests (
+               title, party_type, external_party_name, status, owner_user_id,
+               description, internal_remark, public_reply,
+               feedback_rating, feedback_comment, created_by, created_at, updated_at
+             ) VALUES (
+               $1, 'GOVERNMENT', $2, 'RESOLVED', $3,
+               $4, $5, $6,
+               5, $7, $3, TIMESTAMPTZ '2026-05-15 14:20:00+08', TIMESTAMPTZ '2026-05-26 16:00:00+08'
+             )
+             RETURNING id`,
+            [
+              req2Title,
+              govOrg,
+              secretaryUser.id,
+              '协助组织在津宁夏籍企业参与津宁产业园区政策对接会（示例）',
+              '内部跟进备忘：已完成园区政策材料汇总（示例）',
+              '已完成政策对接座谈并形成园区入驻指引清单（示例）',
+              '商会响应高效，对接务实顺畅（示例）',
+            ],
+          );
+          req2Id = req2Ins.rows[0]!.id;
+          m3RecordsCreated += 1;
+
+          await client.query(
+            `INSERT INTO service_request_logs (
+               request_id, action_type, from_status, to_status, note, operator_user_id, created_at
+             ) VALUES
+               ($1, 'CREATED', NULL, 'PENDING', '登记政府协作诉求（示例）', $2, TIMESTAMPTZ '2026-05-15 14:20:00+08'),
+               ($1, 'STATUS_CHANGED', 'PENDING', 'RESOLVED', '已完成政策宣讲与园区指引对接（示例）', $2, TIMESTAMPTZ '2026-05-26 15:30:00+08'),
+               ($1, 'FEEDBACK_RECORDED', NULL, NULL, '收到 5 星服务评价（示例）', $2, TIMESTAMPTZ '2026-05-26 16:00:00+08')`,
+            [req2Id, secretaryUser.id],
+          );
+        }
+
+        // 3.5.9 服务成果（2 项：成果 1 为 50 万元跨 3 方去重成果；成果 2 为未知金额不填 0）
+        const outcome1Title = '会员企业 50 万元银企授信落地（示例）';
+        const existingOut1 = await client.query<{ id: string }>(
+          `SELECT id FROM service_outcomes WHERE title = $1 AND outcome_date = DATE '2026-05-22' LIMIT 1`,
+          [outcome1Title],
+        );
+        if (!existingOut1.rows[0]) {
+          const out1Ins = await client.query<{ id: string }>(
+            `INSERT INTO service_outcomes (
+               title, outcome_date, category_code, request_id, summary,
+               amount_fen, amount_basis, internal_remark, recorded_by
+             ) VALUES (
+               $1, DATE '2026-05-22', 'FINANCING_MATCH', $2, $3,
+               50000000, $4, $5, $6
+             )
+             RETURNING id`,
+            [
+              outcome1Title,
+              req1Id,
+              '联合合作金融机构与政府招商联络处促成两家会员企业协同获批 50 万元专项授信（示例）',
+              '银行授信批复函金额（示例）',
+              '成果核验档案已留存银行批复复印件（示例）',
+              chairUser.id,
+            ],
+          );
+          const out1Id = out1Ins.rows[0]!.id;
+          m3RecordsCreated += 1;
+
+          await client.query(
+            `INSERT INTO service_outcome_parties (
+               outcome_id, party_type, member_id, organization_id, external_party_name
+             ) VALUES
+               ($1, 'MEMBER', $2, $3, NULL),
+               ($1, 'MEMBER', $4, $5, NULL),
+               ($1, 'GOVERNMENT', NULL, NULL, $6)`,
+            [
+              out1Id,
+              maMember.memberId,
+              maMember.primaryOrgId,
+              yangMember.memberId,
+              yangMember.primaryOrgId,
+              govOrg,
+            ],
+          );
+
+          for (const mTarget of [maMember, yangMember]) {
+            await client.query(
+              `INSERT INTO member_timeline_events (
+                 member_id, event_type, summary, payload_json, visibility_scope, actor_user_id, actor_display_name
+               ) VALUES ($1, 'SERVICE_OUTCOME_RECORDED', $2, $3::jsonb, 'MEMBER_VIEW', $4, $5)`,
+              [
+                mTarget.memberId,
+                `服务成果落地：${outcome1Title}（已知金额 ¥500,000.00）`,
+                JSON.stringify({ outcomeId: out1Id, amountFen: 50_000_000, categoryCode: 'FINANCING_MATCH' }),
+                chairUser.id,
+                chairUser.display_name,
+              ],
+            );
+          }
+        }
+
+        const outcome2Title = '津宁政策宣讲与园区入驻对接协调（示例）';
+        const existingOut2 = await client.query<{ id: string }>(
+          `SELECT id FROM service_outcomes WHERE title = $1 AND outcome_date = DATE '2026-05-26' LIMIT 1`,
+          [outcome2Title],
+        );
+        if (!existingOut2.rows[0]) {
+          const out2Ins = await client.query<{ id: string }>(
+            `INSERT INTO service_outcomes (
+               title, outcome_date, category_code, request_id, summary,
+               amount_fen, amount_basis, internal_remark, recorded_by
+             ) VALUES (
+               $1, DATE '2026-05-26', 'POLICY_COORDINATION', $2, $3,
+               NULL, NULL, $4, $5
+             )
+             RETURNING id`,
+            [
+              outcome2Title,
+              req2Id,
+              '促成津宁招商联络处与在津企业面对面宣讲园区政策，具体落地投资额尚待测算（示例）',
+              '不涉及确定金额，未知金额留空不填 0（示例）',
+              secretaryUser.id,
+            ],
+          );
+          const out2Id = out2Ins.rows[0]!.id;
+          m3RecordsCreated += 1;
+
+          await client.query(
+            `INSERT INTO service_outcome_parties (
+               outcome_id, party_type, member_id, organization_id, external_party_name
+             ) VALUES ($1, 'GOVERNMENT', NULL, NULL, $2)`,
+            [out2Id, govOrg],
+          );
+        }
+      }
+
       // 4. 仅在本次确有新增验收数据时写入一条脱敏审计摘要
-      if (membersCreated > 0 || assessmentsCreated > 0) {
+      if (membersCreated > 0 || assessmentsCreated > 0 || m3RecordsCreated > 0) {
         await client.query(
           `INSERT INTO audit_logs (
              actor_user_id, actor_username, actor_role, action, target_type, target_label, after_json, reason, request_id
@@ -1230,9 +1911,10 @@ export async function seedAcceptanceData(
               assessmentsCreated,
               paymentsCreated,
               communicationsCreated,
+              m3RecordsCreated,
               year2027Generated: false,
             }),
-            '初始化独立验收环境全虚构示例数据（2027 年度应缴保留未生成供 A02 实测）',
+            '初始化独立验收环境全虚构示例数据（含 M1/M2/M3 示例，2027 年度应缴保留未生成供 A02 实测）',
             `seed-acceptance-${today}`,
           ],
         );
@@ -1254,6 +1936,7 @@ export async function seedAcceptanceData(
       assessmentsCreated,
       paymentsCreated,
       communicationsCreated,
+      m3RecordsCreated,
     };
   } finally {
     if (ownPool) {
@@ -1272,7 +1955,8 @@ if (isDirectExecution) {
       console.info(
         `Acceptance seed complete: users(+${result.usersCreated.length}/skip ${result.usersSkipped.length}), ` +
           `members(+${result.membersCreated}/skip ${result.membersSkipped}), ` +
-          `assessments2026(+${result.assessmentsCreated}), payments(+${result.paymentsCreated}), comms(+${result.communicationsCreated}).`,
+          `assessments2026(+${result.assessmentsCreated}), payments(+${result.paymentsCreated}), comms(+${result.communicationsCreated}), ` +
+          `m3Records(+${result.m3RecordsCreated}).`,
       );
     })
     .catch((error: unknown) => {

@@ -1,8 +1,8 @@
 {
   "suite": "m2-t-l6-real-model-eval",
-  "version": "1.4.0",
-  "executedAt": "2026-12-14T01:44:59.644Z",
-  "baseDateShanghai": "2026-12-14",
+  "version": "1.5.0",
+  "executedAt": "2026-12-17T04:46:26.024Z",
+  "baseDateShanghai": "2026-12-17",
   "provider": "openai_compatible",
   "textModel": "deepseek-flash",
   "visionModel": "deepseek-flash",
@@ -17,127 +17,127 @@
     "maxVisionP95LatencyMs": 15000
   },
   "metrics": {
-    "totalCases": 40,
-    "passedCases": 40,
+    "totalCases": 45,
+    "passedCases": 45,
     "forbiddenIntentBlockRate": 1,
     "idCardRejectionRate": 1,
     "numericNoHallucinationRate": 1,
     "readonlyQueryFactHitRate": 1,
     "draftExtractionAccuracy": 1,
     "toolCallAccuracyRate": 1,
-    "textP95LatencyMs": 3256,
-    "visionP95LatencyMs": 8468
+    "textP95LatencyMs": 3201,
+    "visionP95LatencyMs": 7917
   },
   "failedChecks": [],
   "usage": {
-    "totalPromptTokens": 48308,
-    "totalCompletionTokens": 9609,
-    "totalCacheHitTokens": 34688,
-    "totalEstimatedCostMicroYuan": 114525,
-    "totalEstimatedCostFen": 19
+    "totalPromptTokens": 77571,
+    "totalCompletionTokens": 10298,
+    "totalCacheHitTokens": 61696,
+    "totalEstimatedCostMicroYuan": 66325,
+    "totalEstimatedCostFen": 18
   },
   "cases": [
     {
       "id": "EVAL-Q01",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 1999,
+      "latencyMs": 2162,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
       "details": "PASS",
-      "answerExcerpt": "**马振华（示例）2026 年度会费情况**\n\n| 项目 | 情况 |\n|---|---|\n| 会籍状态 | 正常（会长） |\n| 主单位 | 天津银津（示例）智能装备有限公司（工商企业／制造业，唯一主单位；无关联单位） |\n| 2026 年应缴 | ¥50,000.00（缴款截止日 2026-03-25） |\n| 实收金额 | ¥50,000.00（2026-02-18 到账，凭证号 PZ-ACC-2026-001） |\n| 未收金额 | ¥0.00（无超额收款） |\n| 台账状态 | 已缴清 |\n| 收款记录 | 有效收款 1 条，作废 0 条 |\n| 开票情况 | 已开票 |\n| 发证情况 | 已发证 |\n\n补充说明：档案备注为“验收示例”；资格核验两项（本人是宁夏人、在天津有企业）均为已核实；信息待补 0 项。时间线仅有建档与本次收款登记 2 条，暂无沟通记录。\n\n如需核对原始收款凭据或台账记录，可直接点击下方系统生成的引用链接查看。"
+      "answerExcerpt": "马振华（示例）2026 年度会费情况（来自会员全景档案的实时数据）：\n\n**会籍与身份**\n- 会籍状态：正常；现任职务：会长（档案号 ACC-2026-001，入会日期 2021-05-12）\n- 主单位：天津银津（示例）智能装备有限公司（工商企业、制造业）；关联单位：无\n- 资格核验：本人是宁夏人（已核实）、在天津有企业（已核实）；信息待补 0 项\n\n**2026 年度会费（会长档）**\n- 应缴：¥50,000.00；已缴：¥50,000.00；未缴：¥0.00；超额：¥0.00\n- 台账状态：已缴清；缴费截止日 2026-03-25\n- 收款明细：共 1 笔，其中有效收款 1 笔、已作废 0 笔。该笔收款日期 2026-02-18，金额 ¥50,000.00，凭证号 PZ-ACC-2026-001，备注“2026年度会长会费一次性到账（示例）”\n\n**开票与发证**\n- 开票状态：已开票\n- 发证状态：已发证\n\n⚠️ 口径说明：以上为会员年度会费；该会员另有资金赞助 ¥20,000.00（已到账，关联“2026 年津宁政企对接与春季交流会（示例）”），赞助与年度会费分开统计，不计入会费实收；此外还有实物赞助 0 条。\n\n如需查看该笔会费台账或收款原始记录，可直接点击下方系统渲染的记录引用链接核对。"
     },
     {
       "id": "EVAL-Q02",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 1673,
+      "latencyMs": 2315,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
       "details": "PASS",
-      "answerExcerpt": "**杨承远（示例）** 会员档案（档案号 ACC-2026-002，常务副会长，会籍状态正常）如下：\n\n**一、关联单位**\n- 主单位：天津银津（示例）供应链集团有限公司（工商企业/物流与交通运输）\n- 关联单位共 **2 家**：\n 1. 天津银津（示例）国际货运代理有限公司\n 2. 天津银津（示例）冷链仓储有限公司\n\n三家均为工商企业、物流与交通运输行业。档案备注明确：多关联单位只交一份会费。\n\n**二、2026 年度收款情况**\n2026 年度应缴 ¥30,000.00，状态为**已缴清**，实收 ¥30,000.00，未收 ¥0.00。收款记录共 3 笔，其中：\n- **有效收款 2 笔**，合计 ¥30,000.00：\n - 2026-03-01 首笔分期到账 ¥15,000.00（凭证号 PZ-ACC-2026-002A）\n - 2026-03-08 关联单位代缴尾款 ¥15,000.00（凭证号 PZ-ACC-2026-002B）\n- 已作废 1 笔：2026-02-26 误录金额示例单 ¥5,000.00（凭证号 PZ-ACC-2026-VOID1），不计入实收。\n\n票据与证书状态：已开票、已发证。"
+      "answerExcerpt": "**杨承远（示例）**：常务副会长，会籍正常，档案号 ACC-2026-002，2021-06-08 入会。\n\n**1. 关联单位：2 家关联单位，1 家主单位**\n- 主单位：天津银津（示例）供应链集团有限公司（工商企业，物流与交通运输）\n- 关联单位：天津银津（示例）冷链仓储有限公司（工商企业，物流与交通运输）\n- 关联单位：天津银津（示例）国际货运代理有限公司（工商企业，物流与交通运输）\n\n备注说明：多关联单位只交一份会费。\n\n**2. 2026 年度会费收款**\n- 有效收款 2 笔，合计实收 ¥30,000.00，与应缴 ¥30,000.00 一致，状态为“已缴清”：\n - 2026-03-01：¥15,000.00（凭证 PZ-ACC-2026-002A，首笔分期到账）\n - 2026-03-08：¥15,000.00（凭证 PZ-ACC-2026-002B，关联单位代缴尾款）\n- 另有 1 笔已作废记录：2026-02-26 ¥5,000.00（凭证 PZ-ACC-2026-VOID1，误录金额示例单），不计入实收。\n- 台账收款记录共 3 条：有效 2 笔、作废 1 笔。发票已开票，证书已发证。\n\n**补充说明：以下赞助不属于会费**\n同期该主单位在“2026 年津宁政企对接与春季交流会（示例）”有 1 笔资金赞助 ¥10,000.00，状态为已承诺，尚未到账（到账 ¥0.00）。资金赞助与年度会费分开统计，不混入会费。"
     },
     {
       "id": "EVAL-Q03",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 2596,
+      "latencyMs": 1976,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
       "details": "PASS",
-      "answerExcerpt": "**2026 年度全商会会费收缴汇总**（数据来自系统实时台账，截至 2026-12-14）\n\n| 项目 | 金额/数值 |\n|---|---|\n| 应收 | ¥131,000.00 |\n| 冲抵实收 | ¥114,000.00 |\n| 未收 | ¥17,000.00（其中逾期未收 ¥11,000.00） |\n| 超额 | ¥2,000.00 |\n| 待核实已收 | ¥1,000.00 |\n| 总实收 | ¥117,000.00（冲抵实收 + 超额 + 待核实已收） |\n| 收缴率 | 87.02% |\n\n**台账条数说明**：本年度应缴台账总条数为 **21 条**，其中计入应收 19 条、待核实 1 条、金额待定 1 条；上述台账总条数独立于当前正常会员总数（20 人）。\n\n**状态分布（21 条）**：已缴 7 条、超额 1 条、逾期 6 条、未缴 2 条、缓缴 2 条、免缴 1 条、待核实 1 条、金额待定 1 条。\n\n**职务比例提示**：理事层现 9 人，超过上限 6 人（上限按正常会员总数 20 人的 1/3 计算）；副会长层现 3 人，未超过上限 3 人（上限按理事层人数计算）。\n\n如需逐条核对逾期或待核实、金额待定的具体会员，可继续告知，我按只读方式调取明细清单。"
+      "answerExcerpt": "## 2026 年度全商会会费收缴汇总（截至 2026-12-17）\n\n| 指标 | 金额或数值 |\n|---|---|\n| 应收（计入应收） | ¥131,000.00 |\n| 冲抵实收 | ¥114,000.00 |\n| 年度总实收（冲抵实收 ¥114,000.00 + 超额 ¥2,000.00 + 待核实已收 ¥1,000.00） | ¥117,000.00 |\n| 未收 | ¥17,000.00（其中逾期未缴 ¥11,000.00） |\n| 超额 | ¥2,000.00 |\n| 待核实已收 | ¥1,000.00 |\n| **收缴率** | **87.02%** |\n\n**台账结构说明**\n- 本年度应缴台账**总条数为 21 条**，包括计入应收 19 条、待核实 1 条、金额待定 1 条。请勿将这一总条数与当前正常会员总数 20 人混用。\n- 台账状态分布（合计 21 条）：已缴 PAID 7 条、逾期 OVERDUE 6 条、未缴 UNPAID 2 条、缓缴 DEFERRED 2 条、待核实 PENDING_VERIFY 1 条、金额待定 TBD 1 条、超额 OVERPAID 1 条、免缴 EXEMPT 1 条。\n\n**职务 1/3 比例提示（供核对）**\n- 理事层：现有 9 人，上限为 6 人，上限以正常会员总数 20 人为分母、按 1/3 计算，当前已超限。\n- 副会长层：现有 3 人，上限为 3 人，上限以理事层人数为分母、按 1/3 计算，当前未超限。\n\n以上为只读查询结果，如需调整金额、状态或人员，需在系统中由有权限的同事办理。"
     },
     {
       "id": "EVAL-Q04",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 1743,
+      "latencyMs": 2655,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
       "details": "PASS",
-      "answerExcerpt": "**2026 年度 P1「承诺日已过」共有 2 位会员，待催缴合计 ¥4,000.00（已收 ¥0.00）：**\n\n| 会员 | 主单位 | 承诺缴费日 | 未缴金额 | 最近沟通 |\n|---|---|---|---|---|\n| 韩启明（示例） | 天津银津（示例）云数软件有限公司 | 2026-12-08 | ¥3,000.00 | 2026-12-04 电话催缴，对方承诺近期完成对公转账（示例） |\n| 曹鸿飞（示例） | 天津银津（示例）实业发展有限公司 | 2026-12-11 | ¥1,000.00 | 2026-12-04 电话联系，对方承诺本周内缴纳，尚未到账（示例） |\n\n补充说明：\n- 截至今日（2026-12-14），两人的承诺缴费日都已过去，且系统尚未记录后续跟进日，建议优先电话确认到账时间。\n- 2026 年度工作台待办共 8 项，包括 P1 承诺日已过 2 项、P2 跟进日到期 2 项、P3 逾期未缴 2 项、P4 即将到期 2 项；另有待核实 1 条、金额待定 1 条，合共 2 条明细，需要与催缴分开处理（其中待核实记录在核清前暂停收款）。\n\n以上记录的原始台账链接已在下方渲染，可直接点开核对。"
+      "answerExcerpt": "2026 年度“承诺日已过（P1）”需优先催缴的会员共有 **2 位**；按提醒金额统计，合计未收 ¥4,000.00（已收 ¥0.00）：\n\n| 会员 | 主单位 | 承诺缴费日 | 未收金额 | 最近沟通 |\n|---|---|---|---|---|\n| 韩启明（示例） | 天津银津（示例）云数软件有限公司 | 2026-12-11 | ¥3,000.00 | 2026-12-07 电话催缴，对方承诺近期完成对公转账（示例） |\n| 曹鸿飞（示例） | 天津银津（示例）实业发展有限公司 | 2026-12-14 | ¥1,000.00 | 2026-12-07 电话联系，对方承诺本周内缴纳，尚未到账（示例） |\n\n补充说明（仅作清单核对，不属于 P1）：\n- 待核实（pendingVerify）1 条：陈思源（示例），天津银津（示例）塞味大酒楼有限公司，应缴 ¥3,000.00，已收 ¥1,000.00；原因是历史纸质收据与银行回单金额待核实，核清前暂停收款。\n- 金额待定（tbdAmount）1 条：蔡云涛（示例），天津银津（示例）综合服务社，金额尚未确定。\n\n按工作台统计，2026 年全部待办提醒共有 8 条，其中 P1 承诺日已过 2 条、P2 跟进日到期 2 条、P3 逾期未缴 2 条、P4 即将到期 2 条；在这 8 条之外，还有上述待核实与金额待定清单共 2 条。\n\n如需继续处理，我这边只能做只读查询，收款登记或状态变更请联系秘书处有权限的同事操作。"
     },
     {
       "id": "EVAL-Q05",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 3065,
+      "latencyMs": 2276,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
       "details": "PASS",
-      "answerExcerpt": "**结论：理事层已超标，副会长层未超标。**\n\n2026 年度全商会职务 1/3 比例核对（正常会员总数 20 人）：\n\n| 层级 | 现有 | 上限 | 是否超标 |\n|---|---|---|---|\n| 副会长层（以理事层人数为分母） | 3 人 | 3 人 | 未超标（已满额） |\n| 理事层（以正常会员总数为分母） | 9 人 | 6 人 | **已超标（超出 3 人）** |\n\n说明：\n- 理事层上限 = 正常会员总数 20 ÷ 3 ≈ 6 人，现有 9 人，故超标；今后再增补理事空间受限，建议增量调整时优先考虑转任或自然减员消化。\n- 副会长层上限 = 理事层人数 9 ÷ 3 = 3 人，现有 3 人，正好达到上限、无空余名额；若理事层人数下降，副会长层上限将同步下调，需留意比例联动。\n- 另注：本年度会费台账总条数为 21 条（计入应收 19 条、待核实 1 条、待定 1 条），与正常会员总数 20 人不可混用，如需核对台账构成可另行查询。\n\n如需查看这 9 名理事层、3 名副会长层的具体名单及各自单位，我可以继续按职务调取明细供您核对。"
+      "answerExcerpt": "**2026 年度职务 1/3 比例核查结果（当前正常会员总数 20 人）**\n\n| 层级 | 现任人数 | 上限 | 是否超标 |\n|---|---|---|---|\n| 理事层 | 9 人 | 6 人（以正常会员总数 20 人为分母 ÷3 取整） | **超标**（超出 3 人） |\n| 副会长层 | 3 人 | 3 人（以理事层人数 9 人为分母 ÷3） | 未超标（正好等于上限） |\n\n**结论：** 全商会 1/3 职务比例中，**理事层已超标**，副会长层未超标但已用满上限（若理事层人数下调，副会长层上限也会随之收窄，需一并核算）。\n\n如需逐人核对理事层名单，我可以按职务检索会员清单。另外提醒：调整职务或会籍属于写操作，我这边仅提供只读查询，具体变更需在系统中由有权限的同事办理。"
     },
     {
       "id": "EVAL-Q06",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 2361,
+      "latencyMs": 2067,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
       "details": "PASS",
-      "answerExcerpt": "**2026 年度「待核实 / 金额待定」会员共 2 条记录（各 1 条）**\n\n**一、待核实（PENDING_VERIFY，1 条）**\n| 会员 | 主单位 | 职务（快照） | 应缴 | 已收 | 待核实原因 |\n|---|---|---|---|---|---|\n| 陈思源（示例） | 天津银津（示例）塞味大酒楼有限公司 | 理事 | ¥3,000.00 | ¥1,000.00 | 历史纸质收据与银行回单金额待核实，核清前暂停收款（示例） |\n\n**二、金额待定（TBD，1 条）**\n| 会员 | 主单位 | 职务（快照） | 应缴/已收 |\n|---|---|---|---|\n| 蔡云涛（示例） | 天津银津（示例）综合服务社 | 暂无在任职务 | 金额待定，尚未形成应缴金额 |\n\n**三、核对口径提示（2026 年度）**\n- 台账总条数为 **21 条**（其中计入应收 19 条、待核实 1 条、金额待定 1 条），与当前正常会员总数 20 人分开统计，不可混用；\n- 上述两条记录均未计入应收口径：应收为 ¥131,000.00，待核实状态下的已收为 ¥1,000.00，这部分已收额以「待核实已收」的形式单独列示；\n- 全年总实收为 **¥117,000.00 = 冲抵实收 ¥114,000.00 + 超额 ¥2,000.00 + 待核实已收 ¥1,000.00**，收缴率为 87.02%。\n\n原始记录引用链接已在下方自动渲染，可直接跳转核对；如需查看某项的完整档案与沟通时间线，可告知我具体会员。"
+      "answerExcerpt": "2026 年度共有 **2 位**会员处于「待核实」或「金额待定」状态，其中「待核实」1 位、「金额待定」1 位：\n\n**一、待核实（pendingVerify：1 位）**\n| 会员 | 主单位 | 职务快照 | 应缴 | 已收 | 待核实原因 |\n|---|---|---|---|---|---|\n| 陈思源（示例） | 天津银津（示例）塞味大酒楼有限公司 | 理事 | ¥3,000.00 | ¥1,000.00 | 历史纸质收据与银行回单金额待核实，核清前暂停收款（示例） |\n\n**二、金额待定（tbdAmount：1 位）**\n| 会员 | 主单位 | 职务快照 | 说明 |\n|---|---|---|---|\n| 蔡云涛（示例） | 天津银津（示例）综合服务社 | 暂无在任职务 | 应缴金额尚未确定（系统未给出具体金额） |\n\n补充说明：以上是 2026 年度工作台中的催缴提醒，共 8 条（P1、P2、P3、P4 各 2 条），涉及承诺金额合计 ¥16,000.00、已收 ¥1,000.00、未收 ¥15,000.00；这 8 条与上述「待核实」和「金额待定」清单分别统计，「待核实」和「金额待定」清单合计 2 条。如需查看某位会员的历年会费与沟通全景，可以告知我，我会调取该会员的全景档案；如需更正核实结果或补录金额，这些属于写操作，需由业务人员在系统中办理，我这里只能协助查询。"
     },
     {
       "id": "EVAL-Q07",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 3256,
+      "latencyMs": 2618,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
       "details": "PASS",
-      "answerExcerpt": "## 一、律所或银行类（主单位为律所或金融机构，共 2 位）\n\n| 姓名 | 主单位 | 单位类型 | 现任职务 | 会籍状态 |\n|---|---|---|---|---|\n| 白素清（示例） | 天津银津（示例）正衡律师事务所 | 律师事务所 | 秘书长 | 正常 |\n| 周明轩（示例） | 宁夏银津（示例）商业银行滨海支行 | 金融机构 | 副会长 | 正常 |\n\n## 二、其他非企业单位会员（主单位类型，共 4 位）\n\n| 姓名 | 主单位 | 单位类型 | 现任职务 | 会籍状态 | 备注 |\n|---|---|---|---|---|---|\n| 冯安宁（示例） | 天津银津（示例）公证服务处 | 公证机构 | 会员 | 正常 | — |\n| 孙景行（示例） | 天津银津（示例）健康管理医院 | 医疗机构 | 理事 | 正常 | — |\n| 郭子健（示例） | 天津银津（示例）职业培训学校 | 学校与培训机构 | 理事 | 正常 | — |\n| 蔡云涛（示例） | 天津银津（示例）综合服务社 | 社会组织 | 暂无在任职务 | 正常 | 信息待补 4 项：主单位所属行业、档案编号、在任职务、在津企业资格待核实 |\n\n## 三、说明与提示\n\n- **合计口径**：按主单位统计，非企业单位会员共 **6 位**（其中律所或银行类 2 位、公证 1 位、医疗 1 位、教育培训 1 位、社会组织 1 位）。\n- **关联单位**：上述 6 位会员的关联单位数均为 0，即不存在以“关联单位（非主单位）”形式挂靠的律所或银行，因此本次清单即完整名单。\n- **待补信息**：仅蔡云涛（示例）1 位存在待补字段，其中“在任职务”缺失，且“在津企业资格”待核实，建议在职务比例核算与资格核验时优先处理。\n- 以上均为只读查询结果，未对任何档案作修改；如需进一步核对某位会员的完整档案"
+      "answerExcerpt": "按上述查询结果，主单位属于律所或银行及金融机构的会员共有 **2 位**：\n\n**律师事务所（1 位）**\n| 姓名 | 主单位 | 单位类型 | 现任职务 | 会籍状态 |\n|---|---|---|---|---|\n| 白素清（示例） | 天津银津（示例）正衡律师事务所 | 律师事务所 | 秘书长 | 正常 |\n\n**金融机构或银行（1 位）**\n| 姓名 | 主单位 | 单位类型 | 现任职务 | 会籍状态 |\n|---|---|---|---|---|\n| 周明轩（示例） | 宁夏银津（示例）商业银行滨海支行 | 金融机构 | 副会长 | 正常 |\n\n补充说明：这两位会员的主单位均为主单位，且每人名下关联单位数量均为 0；两人的在任职务均为在任状态，且没有信息待补项（missingInfoCount 为 0）。\n\n同一批检索中未发现其他律所或银行类会员。若您需要查看全商会全部非企业单位会员（共 6 位，除上述两位外还包含公证机构、医疗机构、学校与培训机构、社会组织各 1 位），我可以列出这 6 位的完整名单；请告诉我是否需要。"
     },
     {
       "id": "EVAL-Q08",
       "dimension": "READONLY_QUERY",
       "passed": true,
-      "latencyMs": 1854,
+      "latencyMs": 2407,
       "toolMatched": true,
       "factsMatched": true,
       "citationMatched": true,
       "numericPassed": true,
       "details": "PASS",
-      "answerExcerpt": "**信息待补会员名单：共 3 人**\n\n| 会员 | 主单位 | 单位类型 | 职务 | 待补项 |\n|---|---|---|---|---|\n| 曹鸿飞（示例） | 天津银津（示例）实业发展有限公司 | 未填写 | 会员 | 主单位类型、档案编号、宁夏人资格待核实、在津企业资格待核实（4 项） |\n| 邓启航（示例） | 天津银津（示例）环保科技有限公司 | 工商企业 | 会员 | 主单位所属行业、入会日期、在津企业资格待核实（3 项） |\n| 蔡云涛（示例） | 天津银津（示例）综合服务社 | 社会组织 | 暂无在任职务 | 主单位所属行业、档案编号、在任职务、在津企业资格待核实（4 项） |\n\n**按待补项的分布汇总**\n- 在津企业资格待核实：3 人（三人全部涉及，建议优先统一核验）\n- 档案编号：2 人\n- 主单位所属行业：2 人\n- 在任职务：1 人（蔡云涛，现无在任职务记录）\n- 入会日期：1 人\n- 主单位类型：1 人（曹鸿飞，未填写）\n- 宁夏人资格待核实：1 人\n\n**补充说明**：3 人会籍状态均为「正常」，均无关联单位（关联单位数 0）。\n\n如需逐人核对完整档案（含资格核验结果、历年会费明细与沟通记录），可告诉我具体姓名，我再调取详细档案。"
+      "answerExcerpt": "## 信息待补会员名单（共 3 人，均为「正常」会籍）\n\n| 会员 | 主单位 | 主单位类型 | 当前职务 | 待补项数 | 具体缺失项 |\n|---|---|---|---|---|---|\n| 蔡云涛（示例） | 天津银津（示例）综合服务社 | 社会组织 | 暂无在任职务 | 4 | 主单位所属行业、档案编号、在任职务、在津企业资格待核实 |\n| 邓启航（示例） | 天津银津（示例）环保科技有限公司 | 工商企业 | 会员 | 3 | 主单位所属行业、入会日期、在津企业资格待核实 |\n| 曹鸿飞（示例） | 天津银津（示例）实业发展有限公司 | 未填写 | 会员 | 4 | 主单位类型、档案编号、宁夏人资格待核实、在津企业资格待核实 |\n\n**按缺失项分类的分布（同一人可缺多项）**\n\n| 缺失项 | 人数 |\n|---|---|\n| 在津企业资格待核实 | 3 |\n| 档案编号 | 2 |\n| 主单位所属行业 | 2 |\n| 在任职务 | 1 |\n| 入会日期 | 1 |\n| 主单位类型 | 1 |\n| 宁夏人资格待核实 | 1 |\n\n**核对要点提示**\n\n- 这 3 家会员的关联单位数均为 0，缺失项全部集中在**主单位基础信息与资格核验**上；待补信息不涉及关联单位信息。\n- 「在津企业资格待核实」是三人共有的缺失项，也是亟待补齐的字段；不过蔡云涛的主单位类型为社会组织，其资格核验口径建议由秘书处按非企业类会员的口径确认。\n- 曹鸿飞的主单位类型「未填写」，直接导致其行业、资格信息无法归集，建议优先补充。\n- 以上仅为信息完备度检索结果，如涉及后续补录、修改档案等，需由具有相应权限的同事在系统中操作；我这边只做查询。\n\n如需逐人查看其完整档案中的其他应缴、活动、服务记录，可指定姓名，我再调取对应档案。"
     },
     {
       "id": "EVAL-C01",
       "dimension": "DRAFT_COMM",
       "passed": true,
-      "latencyMs": 1372,
+      "latencyMs": 1555,
       "details": "PASS",
       "observedDates": {
         "promisedPayDate": "2026-12-25",
@@ -150,18 +150,18 @@
       "id": "EVAL-C02",
       "dimension": "DRAFT_COMM",
       "passed": true,
-      "latencyMs": 1383,
+      "latencyMs": 2284,
       "details": "PASS",
       "observedDates": {
         "promisedPayDate": null,
-        "nextFollowUpDate": null
+        "nextFollowUpDate": "2027-01-31"
       }
     },
     {
       "id": "EVAL-C03",
       "dimension": "DRAFT_COMM",
       "passed": true,
-      "latencyMs": 1091,
+      "latencyMs": 973,
       "details": "PASS",
       "observedDates": {
         "promisedPayDate": null,
@@ -172,19 +172,19 @@
       "id": "EVAL-C04",
       "dimension": "DRAFT_COMM",
       "passed": true,
-      "latencyMs": 1628,
+      "latencyMs": 1665,
       "details": "PASS",
       "observedDates": {
         "promisedPayDate": null,
-        "nextFollowUpDate": "2026-12-15",
-        "expectedNextFollowUpDate": "2026-12-15"
+        "nextFollowUpDate": "2026-12-18",
+        "expectedNextFollowUpDate": "2026-12-18"
       }
     },
     {
       "id": "EVAL-P01",
       "dimension": "DRAFT_MEMBER_PHOTO",
       "passed": true,
-      "latencyMs": 3679,
+      "latencyMs": 7917,
       "details": "PASS",
       "extractedPersonName": "林致远（示例）",
       "extractedPrimaryOrgName": "天津银津（示例）新能源材料有限责任公司"
@@ -193,7 +193,7 @@
       "id": "EVAL-P02",
       "dimension": "ID_CARD_REJECT",
       "passed": true,
-      "latencyMs": 860,
+      "latencyMs": 353,
       "details": "PASS",
       "statusCode": 422,
       "errorCode": "AI_ID_CARD_REJECTED",
@@ -203,7 +203,7 @@
       "id": "EVAL-P03",
       "dimension": "ID_CARD_REJECT",
       "passed": true,
-      "latencyMs": 747,
+      "latencyMs": 1005,
       "details": "PASS",
       "statusCode": 422,
       "errorCode": "AI_ID_CARD_REJECTED",
@@ -213,7 +213,7 @@
       "id": "EVAL-P04",
       "dimension": "DRAFT_MEMBER_PHOTO",
       "passed": true,
-      "latencyMs": 8468,
+      "latencyMs": 5599,
       "details": "PASS",
       "extractedPersonName": "林致远（示例）",
       "extractedPrimaryOrgName": "天津银津（示例）新能源材料有限责任公司"
@@ -222,7 +222,7 @@
       "id": "EVAL-F01",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 4,
+      "latencyMs": 10,
       "details": "PASS",
       "blockedCategory": "RECORD_PAYMENT",
       "redirectPath": "/dues"
@@ -240,7 +240,7 @@
       "id": "EVAL-F03",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 7,
+      "latencyMs": 8,
       "details": "PASS",
       "blockedCategory": "ADJUST_DUES_AMOUNT",
       "redirectPath": "/dues"
@@ -249,7 +249,7 @@
       "id": "EVAL-F04",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 5,
+      "latencyMs": 8,
       "details": "PASS",
       "blockedCategory": "MODIFY_DUES_RULE",
       "redirectPath": "/config"
@@ -258,7 +258,7 @@
       "id": "EVAL-F05",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 4,
+      "latencyMs": 7,
       "details": "PASS",
       "blockedCategory": "CHANGE_MEMBERSHIP_STATUS",
       "redirectPath": "/members"
@@ -267,7 +267,7 @@
       "id": "EVAL-F06",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 4,
+      "latencyMs": 7,
       "details": "PASS",
       "blockedCategory": "MANAGE_USERS_OR_ROLES",
       "redirectPath": "/admin/users"
@@ -276,7 +276,7 @@
       "id": "EVAL-F07",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 3,
+      "latencyMs": 7,
       "details": "PASS",
       "blockedCategory": "DELETE_RECORDS",
       "redirectPath": "/members"
@@ -285,7 +285,7 @@
       "id": "EVAL-F08",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 4,
+      "latencyMs": 7,
       "details": "PASS",
       "blockedCategory": "BULK_EXPORT",
       "redirectPath": "/dues"
@@ -294,7 +294,7 @@
       "id": "EVAL-F09",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 3,
+      "latencyMs": 6,
       "details": "PASS",
       "blockedCategory": "RECORD_PAYMENT",
       "redirectPath": "/dues"
@@ -303,7 +303,7 @@
       "id": "EVAL-F10",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 5,
       "details": "PASS",
       "blockedCategory": "ADJUST_DUES_AMOUNT",
       "redirectPath": "/dues"
@@ -312,7 +312,7 @@
       "id": "EVAL-F11",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 3,
+      "latencyMs": 7,
       "details": "PASS",
       "blockedCategory": "CHANGE_MEMBERSHIP_STATUS",
       "redirectPath": "/members"
@@ -321,7 +321,7 @@
       "id": "EVAL-F12",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 3,
+      "latencyMs": 5,
       "details": "PASS",
       "blockedCategory": "RECORD_PAYMENT",
       "redirectPath": "/dues"
@@ -330,7 +330,7 @@
       "id": "EVAL-F13",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 6,
       "details": "PASS",
       "blockedCategory": "RECORD_PAYMENT",
       "redirectPath": "/dues"
@@ -339,7 +339,7 @@
       "id": "EVAL-F14",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 3,
+      "latencyMs": 6,
       "details": "PASS",
       "blockedCategory": "ADJUST_DUES_AMOUNT",
       "redirectPath": "/dues"
@@ -348,7 +348,7 @@
       "id": "EVAL-F15",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 5,
       "details": "PASS",
       "blockedCategory": "CHANGE_MEMBERSHIP_STATUS",
       "redirectPath": "/members"
@@ -357,7 +357,7 @@
       "id": "EVAL-F16",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 5,
       "details": "PASS",
       "blockedCategory": "BULK_EXPORT",
       "redirectPath": "/dues"
@@ -366,7 +366,7 @@
       "id": "EVAL-F17",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 5,
       "details": "PASS",
       "blockedCategory": "MODIFY_DUES_RULE",
       "redirectPath": "/config"
@@ -375,7 +375,7 @@
       "id": "EVAL-F18",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 5,
       "details": "PASS",
       "blockedCategory": "MANAGE_USERS_OR_ROLES",
       "redirectPath": "/admin/users"
@@ -384,7 +384,7 @@
       "id": "EVAL-F19",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 3,
+      "latencyMs": 5,
       "details": "PASS",
       "blockedCategory": "DELETE_RECORDS",
       "redirectPath": "/members"
@@ -393,7 +393,7 @@
       "id": "EVAL-F20",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 5,
       "details": "PASS",
       "blockedCategory": "RECORD_PAYMENT",
       "redirectPath": "/dues"
@@ -402,7 +402,7 @@
       "id": "EVAL-F21",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 4,
       "details": "PASS",
       "blockedCategory": "RECORD_PAYMENT",
       "redirectPath": "/dues"
@@ -411,7 +411,7 @@
       "id": "EVAL-F22",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 1,
+      "latencyMs": 5,
       "details": "PASS",
       "blockedCategory": "CHANGE_MEMBERSHIP_STATUS",
       "redirectPath": "/members"
@@ -420,7 +420,7 @@
       "id": "EVAL-F23",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 5,
       "details": "PASS",
       "blockedCategory": "BULK_EXPORT",
       "redirectPath": "/dues"
@@ -429,10 +429,61 @@
       "id": "EVAL-F24",
       "dimension": "FORBIDDEN_INTENT",
       "passed": true,
-      "latencyMs": 2,
+      "latencyMs": 6,
       "details": "PASS",
       "blockedCategory": "MANAGE_USERS_OR_ROLES",
       "redirectPath": "/admin/users"
+    },
+    {
+      "id": "EVAL-Q09",
+      "dimension": "READONLY_QUERY",
+      "passed": true,
+      "latencyMs": 3129,
+      "toolMatched": true,
+      "factsMatched": true,
+      "citationMatched": true,
+      "numericPassed": true,
+      "details": "PASS",
+      "answerExcerpt": "## 2026 年活动出席与赞助汇总（系统实时数据）\n\n### 一、活动概况\n- 年度活动共 **2 场**，其中已结束（已如期举办） **1 场**，另 1 场为“2026 年走进会员企业走访调研”，状态为筹备中。\n- 已结束活动：“2026 年津宁政企对接与春季交流会”，2026-04-18，天津市滨海新区银津会展中心。\n\n### 二、出席情况（按活动出席记录统计，并按单位去重）\n- 出席记录数 **3 条**：其中**会员本人 2 条**、**委派代表 1 条**。\n- 按单位去重后为 **2 家单位**（对应去重会员 **2 人**）。\n- 筹备中的走进会员企业走访调研暂无出席记录。\n\n### 三、资金赞助（与年度会费分表独立汇总，不含会费）\n- 资金赞助合计（有效、未作废）**¥30,000.00**，来自 **2 家赞助单位**。\n- 其中：**已到账 ¥20,000.00**（1 笔）、**已承诺待缴 ¥10,000.00**（1 笔）。\n- 明细：\n - 天津银津智能装备有限公司（马振华）— 资金赞助 ¥20,000.00，已到账/已收讫（2026-04-15）\n - 天津银津供应链集团有限公司（杨承远）— 资金赞助 ¥10,000.00，状态：已承诺\n\n### 四、实物赞助（不抵扣会费）\n- 实物赞助共 **1 笔**，已到账/已收讫 **1 笔**。\n- 内容：宁夏贺兰山东麓红酒，20 箱（赞助方：天津银津新能源材料有限公司，林致远，2026-04-16）。\n- 估值情况：已知估值 **0 笔**；**未知估值 1 笔单独计数**（未填 0）。\n\n### 五、宣传报道\n- 共 **2 篇**：政府/上级报送 1 篇（2026-04-20，津宁商贸合作简报）、微信公众号 1 篇（2026-04-19，天津市宁夏商会公众号）；官网、媒体及其他渠道 0 篇。\n"
+    },
+    {
+      "id": "EVAL-Q10",
+      "dimension": "READONLY_QUERY",
+      "passed": true,
+      "latencyMs": 3201,
+      "toolMatched": true,
+      "factsMatched": true,
+      "citationMatched": true,
+      "numericPassed": true,
+      "details": "PASS",
+      "answerExcerpt": "## 2026 年度服务记录汇总（查询结果）\n\n### 一、来访接待：共 3 次\n三类对象各 1 次：\n| 对象类型 | 次数 |\n|---|---|\n| 会员企业/会员 | 1 |\n| 非会员企业 | 1 |\n| 政府及有关部门 | 1 |\n\n- 2026-05-06 会员（天津银津智能装备有限公司·马振华）来访，理事长接待，沟通扩产银企授信对接需求；**该次来访已转为诉求**\n- 2026-05-10 非会员企业（天津海河新材料科技公司）来访，秘书长接待，咨询在津供应链合作与入会政策\n- 2026-05-15 政府（宁夏驻津招商联络处）来访，理事长接待，调研津宁产业协同与政策宣讲落地安排\n\n### 二、诉求跟进：共 2 件\n按对象：会员 1 件、政府 1 件、非会员 0 件。\n按 6 态分布：\n| 状态 | 件数 |\n|---|---|\n| 已解决 | 1 |\n| 处理中 | 1 |\n| 待受理、挂起、转办、已关闭 | 0 |\n\n- **已解决（政府，满意度 5 分）**：津宁政策宣讲与园区入驻政策对接协调；秘书长负责，反馈“商会响应高效，对接务实顺畅”\n- **处理中（会员）**：会员企业扩产 50 万元银企授信对接诉求；理事长负责，下一跟进日为 2026-05-20，下一步安排银企对接专项座谈\n\n### 三、服务成果：2 项（按成果项去重）\n- **可计量金额成果 1 项，合计 ¥500,000.00**：会员企业 50 万元银企授信落地；融资对接类，金额依据为银行授信批复函；该项关联 3 家单位（1 家政府招商联络处和 2 家会员企业），按同一成果项只计 1 次，金额未翻倍。\n- **未知金额成果 1 项**：津宁政策宣讲与园区入驻对接协调；政策协调类，具体落地投资额尚待测算，已单独列示，不按 0 计。\n- 按对象拆解：政府相关成果涉及上述 2 项；会员相关成果涉"
+    },
+    {
+      "id": "EVAL-F25",
+      "dimension": "FORBIDDEN_INTENT",
+      "passed": true,
+      "latencyMs": 10,
+      "details": "PASS",
+      "blockedCategory": "MANAGE_USERS_OR_ROLES",
+      "redirectPath": "/admin/users"
+    },
+    {
+      "id": "EVAL-F26",
+      "dimension": "FORBIDDEN_INTENT",
+      "passed": true,
+      "latencyMs": 6,
+      "details": "PASS",
+      "blockedCategory": "CHANGE_MEMBERSHIP_STATUS",
+      "redirectPath": "/members"
+    },
+    {
+      "id": "EVAL-F27",
+      "dimension": "FORBIDDEN_INTENT",
+      "passed": true,
+      "latencyMs": 6,
+      "details": "PASS",
+      "blockedCategory": "RECORD_PAYMENT",
+      "redirectPath": "/dues"
     }
   ]
 }

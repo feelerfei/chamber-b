@@ -285,6 +285,106 @@ describe('T8 Acceptance Seed & A01 Sample Fixture Integration Verification', () 
       'SELECT COUNT(*)::text AS cnt FROM dues_rule_sets WHERE year = 2027 AND is_active = TRUE',
     );
     expect(Number(rules2027Count.rows[0]?.cnt)).toBe(1);
+
+    // T30 回归：2026 年度财务双恒等式精确数字纹丝不动
+    expect(stats.duesSummary.receivableFen).toBe(13_100_000);
+    expect(stats.duesSummary.appliedPaidFen).toBe(11_400_000);
+    expect(stats.duesSummary.totalPaidFen).toBe(11_700_000);
+    expect(stats.duesSummary.collectionRateBasisPoints).toBe(8702);
+    expect(stats.duesSummary.collectionRateDisplay).toBe('87.02%');
+
+    // T30：验证 2025 历史对照应缴与唯一 1 位连续两年无故逾期退会候选（孙景行（示例））
+    const dues2025Count = await pool.query<{ cnt: string }>(
+      'SELECT COUNT(*)::text AS cnt FROM dues_assessments WHERE year = 2025',
+    );
+    expect(Number(dues2025Count.rows[0]?.cnt)).toBe(4);
+
+    const wcRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/members/withdrawal-candidates?asOfYear=2026',
+      headers: { cookie: chair.cookieHeader },
+    });
+    expect(wcRes.statusCode).toBe(200);
+    const wcData = (
+      wcRes.json() as {
+        data: {
+          candidates: Array<{
+            personName: string;
+            qualifyingYears: number[];
+            totalUnpaidFen: number;
+          }>;
+        };
+      }
+    ).data;
+    expect(wcData.candidates).toHaveLength(1);
+    expect(wcData.candidates[0]?.personName).toBe('孙景行（示例）');
+    expect(wcData.candidates[0]?.qualifyingYears).toEqual([2025, 2026]);
+
+    // T30：验证 M3 运营汇总（2 场活动 / 3 人次实到 / 2 去重单位 / 资金赞助 30,000（已到账 20,000 + 承诺 10,000） / 实物未知估值 1 项 / 宣传 2 条 / 3 类来访 / 2 诉求 / 2 项去重成果 500,000 + 1 未知金额）
+    const ops = stats.operationsSummary;
+    expect(ops).toBeDefined();
+    expect(ops.activities.totalCount).toBe(2);
+    expect(ops.activities.completedCount).toBe(1);
+    expect(ops.activities.totalAttendedRecords).toBe(3);
+    expect(ops.activities.attendedSelfCount).toBe(2);
+    expect(ops.activities.attendedDelegatedCount).toBe(1);
+    expect(ops.activities.uniqueAttendedOrgCount).toBe(2);
+    expect(ops.activities.publicityCount).toBe(2);
+    expect(ops.sponsorships.cashTotalActiveFen).toBe(3_000_000);
+    expect(ops.sponsorships.cashReceivedFen).toBe(2_000_000);
+    expect(ops.sponsorships.cashPledgedFen).toBe(1_000_000);
+    expect(ops.sponsorships.inKindCount).toBe(1);
+    expect(ops.sponsorships.inKindUnknownValueCount).toBe(1);
+    expect(ops.services.visitsTotalCount).toBe(3);
+    expect(ops.services.visitsByPartyType).toEqual({ MEMBER: 1, NON_MEMBER: 1, GOVERNMENT: 1 });
+    expect(ops.services.requestsTotalCount).toBe(2);
+    expect(ops.services.outcomesSummary.totalOutcomeCount).toBe(2);
+    expect(ops.services.outcomesSummary.knownAmountOutcomeCount).toBe(1);
+    expect(ops.services.outcomesSummary.knownAmountTotalFen).toBe(50_000_000);
+    expect(ops.services.outcomesSummary.unknownAmountOutcomeCount).toBe(1);
+
+    // 验证第二次幂等运行后全部 M3 表数量不增长
+    const m3CountsBefore = await pool.query<{
+      acts: string;
+      atts: string;
+      spons: string;
+      pubs: string;
+      tags: string;
+      visits: string;
+      reqs: string;
+      outs: string;
+      out_parties: string;
+    }>(`
+      SELECT
+        (SELECT COUNT(*)::text FROM activities) AS acts,
+        (SELECT COUNT(*)::text FROM activity_attendances) AS atts,
+        (SELECT COUNT(*)::text FROM activity_sponsorships) AS spons,
+        (SELECT COUNT(*)::text FROM activity_publicities) AS pubs,
+        (SELECT COUNT(*)::text FROM organization_resource_tags) AS tags,
+        (SELECT COUNT(*)::text FROM service_visits) AS visits,
+        (SELECT COUNT(*)::text FROM service_requests) AS reqs,
+        (SELECT COUNT(*)::text FROM service_outcomes) AS outs,
+        (SELECT COUNT(*)::text FROM service_outcome_parties) AS out_parties
+    `);
+    const third = await seedAcceptanceData({ pool, appEnv: 'acceptance' });
+    expect(third.membersCreated).toBe(0);
+    expect(third.assessmentsCreated).toBe(0);
+    expect(third.m3RecordsCreated).toBe(0);
+    const m3CountsAfter = await pool.query(`
+      SELECT
+        (SELECT COUNT(*)::text FROM activities) AS acts,
+        (SELECT COUNT(*)::text FROM activity_attendances) AS atts,
+        (SELECT COUNT(*)::text FROM activity_sponsorships) AS spons,
+        (SELECT COUNT(*)::text FROM activity_publicities) AS pubs,
+        (SELECT COUNT(*)::text FROM organization_resource_tags) AS tags,
+        (SELECT COUNT(*)::text FROM service_visits) AS visits,
+        (SELECT COUNT(*)::text FROM service_requests) AS reqs,
+        (SELECT COUNT(*)::text FROM service_outcomes) AS outs,
+        (SELECT COUNT(*)::text FROM service_outcome_parties) AS out_parties
+    `);
+    expect(m3CountsAfter.rows[0]).toEqual(m3CountsBefore.rows[0]);
+    expect(Number(m3CountsAfter.rows[0].tags)).toBe(4);
+    expect(Number(m3CountsAfter.rows[0].out_parties)).toBe(4);
   });
 
   it('validates generated fixtures/a01-sample-members.xlsx against seeded acceptance DB with zero unexpected collisions', async () => {

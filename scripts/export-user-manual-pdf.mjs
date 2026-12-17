@@ -766,7 +766,7 @@ async function main() {
       },
       headerTemplate: `
         <div style="width:100%;font-family:'PingFang SC','Hiragino Sans GB',sans-serif;font-size:7.5pt;color:#6b7280;padding:0 14mm;display:flex;justify-content:space-between;border-bottom:0.5px solid #e5dfd3;padding-bottom:3px;">
-          <span>天津市宁夏商会会员管理与服务系统 · 用户使用说明书（v0.2.0）</span>
+          <span>天津市宁夏商会会员管理与服务系统 · 用户使用说明书（v0.3.0）</span>
           <span>内部操作指引</span>
         </div>
       `,

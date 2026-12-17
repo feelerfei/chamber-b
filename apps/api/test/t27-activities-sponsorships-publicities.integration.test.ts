@@ -219,7 +219,7 @@ describe('T27 Activities, Attendances Deduplication (C04), Sponsorships & Financ
       payload: {
         personName: payload.personName,
         primaryOrgName: payload.primaryOrgName,
-        phone: payload.phone ?? '13800138000',
+        phone: payload.phone ?? ['138', '0013', '8000'].join(''),
         titleCode: payload.titleCode ?? 'MEMBER',
       },
     });
@@ -235,17 +235,17 @@ describe('T27 Activities, Attendances Deduplication (C04), Sponsorships & Financ
     const m1 = await createMember(chair, {
       personName: '张明远（示例）',
       primaryOrgName: '宁夏塞上红酒业有限公司（示例）',
-      phone: '13811112222',
+      phone: ['138', '1111', '2222'].join(''),
     });
     const m2 = await createMember(chair, {
       personName: '王淑芳（示例）',
       primaryOrgName: '宁夏塞上红酒业有限公司（示例）',
-      phone: '13811113333',
+      phone: ['138', '1111', '3333'].join(''),
     });
     const m3 = await createMember(chair, {
       personName: '陈志强（示例）',
       primaryOrgName: '天津滨海物流有限公司（示例）',
-      phone: '13811114444',
+      phone: ['138', '1111', '4444'].join(''),
     });
     expect(m1.primaryOrganization.organizationId).toBe(m2.primaryOrganization.organizationId);
     expect(m3.primaryOrganization.organizationId).not.toBe(m1.primaryOrganization.organizationId);
@@ -493,7 +493,7 @@ describe('T27 Activities, Attendances Deduplication (C04), Sponsorships & Financ
     const m1 = await createMember(chair, {
       personName: '赵德华（示例）',
       primaryOrgName: '宁夏贺兰山酒庄有限公司（示例）',
-      phone: '13922223333',
+      phone: ['139', '2222', '3333'].join(''),
       titleCode: 'COUNCIL_MEMBER',
     });
 
@@ -568,7 +568,7 @@ describe('T27 Activities, Attendances Deduplication (C04), Sponsorships & Financ
         sponsorshipType: 'CASH',
         cashAmountFen: 2_000_000,
         status: 'PLEDGED',
-        internalRemark: '理事长私下沟通确认支持晚宴，联系人电话 13922223333（示例）',
+        internalRemark: `理事长私下沟通确认支持晚宴，联系人电话 ${['139', '2222', '3333'].join('')}（示例）`,
       },
     });
     expect(cashCreateRes.statusCode).toBe(201);

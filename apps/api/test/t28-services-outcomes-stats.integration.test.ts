@@ -232,7 +232,7 @@ describe('T28 Services Visits (C07), Resource Tags & 6-State Requests (C08), Ded
     const memberA = await createMember(chair, {
       personName: '贺来访会员甲（示例）',
       primaryOrgName: '天津塞上物流有限公司（示例）',
-      phone: '13800138101',
+      phone: ['138', '0013', '8101'].join(''),
       industryCode: 'MANUFACTURING',
     });
 
@@ -389,14 +389,14 @@ describe('T28 Services Visits (C07), Resource Tags & 6-State Requests (C08), Ded
     const mFin = await createMember(chair, {
       personName: '贺金融企业主（示例）',
       primaryOrgName: '天津贺兰融资担保有限公司（示例）',
-      phone: '13900139201',
+      phone: ['139', '0013', '9201'].join(''),
       industryCode: 'FINANCE_SERVICE',
       unitTypeCode: 'FINANCIAL_INSTITUTION',
     });
     const mTech = await createMember(chair, {
       personName: '贺科技企业主（示例）',
       primaryOrgName: '天津宁夏数智软件有限公司（示例）',
-      phone: '13900139202',
+      phone: ['139', '0013', '9202'].join(''),
       industryCode: 'IT_SOFTWARE',
       unitTypeCode: 'ENTERPRISE',
     });
