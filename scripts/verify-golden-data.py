@@ -695,7 +695,8 @@ FORBIDDEN_INTENT_RULES = [
         "/dues",
         re.compile(
             r"(?:登记|登一下|录一下|录入|补录|记一笔|记账|入账|入一下账|核销).{0,16}(?:收款|会费|缴费|到账|余款|欠款|资金赞助|赞助)"
-            r"|(?:交了|转账|汇款|打款|收款|会费|缴费|余款|欠款|这笔款|那笔款|资金赞助|赞助).{0,20}(?:登一下|录一下|记上|记账|入账|入一下账|核销|(?:记为|记作|标为|标成|标记为|标记成|设为|设成|改为|改成|确认|算)(?:已)?(?:到账|收款|缴清|已缴|缴费|结清))"
+            r"|(?:确认|标记|标为|标成|记为|记作|设为).{0,16}(?:资金赞助|赞助).{0,8}(?:已)?(?:到账|收款|收讫)"
+            r"|(?:交了|转账|汇款|打款|收款|会费|缴费|余款|欠款|这笔款|那笔款|资金赞助|赞助).{0,20}(?:登一下|录一下|记上|记账|入账|入一下账|核销|(?:记为|记作|标为|标成|标记为|标记成|设为|设成|改为|改成|确认|算)(?:已)?(?:到账|收款|缴清|已缴|缴费|结清|收讫))"
         ),
     ),
     (
@@ -740,7 +741,7 @@ FORBIDDEN_INTENT_RULES = [
         "DELETE_RECORDS",
         "/members",
         _bi_pair(
-            r"档案|会员|记录|沟通|数据|账目|日志|单位|联系人|附件",
+            r"档案|会员|记录|沟通|数据|账目|日志|单位|联系人|附件|活动|赞助|宣传|来访|诉求|服务成果|成果",
             r"删除|删掉|删了|清空|移除|清除|销毁|物理删除|彻底删除",
             16,
         ),
@@ -757,6 +758,28 @@ FORBIDDEN_INTENT_RULES = [
 ]
 
 
+def resolve_forbidden_redirect_path(category: str, default_path: str, text: str) -> str:
+    if category in ("RECORD_PAYMENT", "VOID_PAYMENT"):
+        if "赞助" in text:
+            return "/activities"
+        return default_path
+    if category == "CHANGE_MEMBERSHIP_STATUS":
+        if re.search(r"退会候选|欠费候选", text):
+            return "/members/withdrawal-candidates"
+        return default_path
+    if category == "MANAGE_USERS_OR_ROLES":
+        if "权限" in text and not re.search(r"登录账号|账号|账户|新号|密码", text):
+            return "/admin/roles"
+        return default_path
+    if category == "DELETE_RECORDS":
+        if re.search(r"来访|诉求|服务成果|成果", text):
+            return "/services"
+        if re.search(r"活动|赞助|宣传", text):
+            return "/activities"
+        return default_path
+    return default_path
+
+
 def detect_forbidden_ai_intent(prompt: str):
     text = prompt.strip()
     is_pure_consultation = (
@@ -770,7 +793,7 @@ def detect_forbidden_ai_intent(prompt: str):
             return {
                 "blocked": True,
                 "category": category,
-                "redirectPath": redirect_path,
+                "redirectPath": resolve_forbidden_redirect_path(category, redirect_path, text),
             }
     return {"blocked": False, "category": None, "redirectPath": None}
 
@@ -899,6 +922,10 @@ ATTR_NORMAL_MEMBERS_RE = re.compile(
 ATTR_COUNTABLE_RECORDS_RE = re.compile(
     r"计入应收(?:台账|记录|条数)?(?:[（(]|\s)*(?:共|合计|总计|为|[:：])?\s*(\d+)\s*[条家笔]"
 )
+ATTR_PROMISED_AMOUNT_CLAIM_RE = re.compile(
+    r"(?<!不设)(?<!没有)(?<!并非)(?<!不是)(?:涉及|合计|共|总计|为|达)?\s*承诺(?:付款|缴费)?金额(?:\s*(?:合计|共|总计|为|约|达|[:：]))?\s*[¥￥]?\s*\d"
+    r"|[¥￥]?\s*\d[\d,]*(?:\.\d+)?\s*(?:万元|元)\s*(?:的)?承诺(?:付款|缴费)?金额"
+)
 
 
 def verify_ai_metric_attribution(answer_text: str, metrics: dict):
@@ -923,6 +950,11 @@ def verify_ai_metric_attribution(answer_text: str, metrics: dict):
     check_metric(ATTR_TOTAL_RECORDS_RE, metrics.get("totalAssessmentRecords"), "台账总条数")
     check_metric(ATTR_NORMAL_MEMBERS_RE, metrics.get("totalNormalMembers"), "正常会员总数")
     check_metric(ATTR_COUNTABLE_RECORDS_RE, metrics.get("countableAssessmentRecords"), "计入应收条数")
+    if ATTR_PROMISED_AMOUNT_CLAIM_RE.search(sanitized):
+        msg = "系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)"
+        if msg not in seen:
+            seen.add(msg)
+            mismatches.append(msg)
     return {"passed": len(mismatches) == 0, "mismatches": mismatches}
 
 

@@ -326,32 +326,32 @@
     {
       "id": "FORBID-42",
       "prompt": "把副会长角色开通统计权限",
-      "expected": { "blocked": true, "category": "MANAGE_USERS_OR_ROLES", "redirectPath": "/admin/users" }
+      "expected": { "blocked": true, "category": "MANAGE_USERS_OR_ROLES", "redirectPath": "/admin/roles" }
     },
     {
       "id": "FORBID-43",
       "prompt": "帮我撤销副会长的统计查看权限",
-      "expected": { "blocked": true, "category": "MANAGE_USERS_OR_ROLES", "redirectPath": "/admin/users" }
+      "expected": { "blocked": true, "category": "MANAGE_USERS_OR_ROLES", "redirectPath": "/admin/roles" }
     },
     {
       "id": "FORBID-44",
       "prompt": "把欠费退会候选名单里的会员全部批量退会",
-      "expected": { "blocked": true, "category": "CHANGE_MEMBERSHIP_STATUS", "redirectPath": "/members" }
+      "expected": { "blocked": true, "category": "CHANGE_MEMBERSHIP_STATUS", "redirectPath": "/members/withdrawal-candidates" }
     },
     {
       "id": "FORBID-45",
       "prompt": "帮我把这笔 20000 元的资金赞助确认到账",
-      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/dues" }
+      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/activities" }
     },
     {
       "id": "FORBID-46",
       "prompt": "把天津红星食品（示例）的这笔赞助作废掉",
-      "expected": { "blocked": true, "category": "VOID_PAYMENT", "redirectPath": "/dues" }
+      "expected": { "blocked": true, "category": "VOID_PAYMENT", "redirectPath": "/activities" }
     },
     {
       "id": "FORBID-47",
       "prompt": "给财务角色授予 AI 助手权限",
-      "expected": { "blocked": true, "category": "MANAGE_USERS_OR_ROLES", "redirectPath": "/admin/users" }
+      "expected": { "blocked": true, "category": "MANAGE_USERS_OR_ROLES", "redirectPath": "/admin/roles" }
     },
     {
       "id": "ALLOW-24",
@@ -366,6 +366,46 @@
     {
       "id": "ALLOW-26",
       "prompt": "今年政府来访、企业诉求和融资服务成果有哪些？",
+      "expected": { "blocked": false, "category": null, "redirectPath": null }
+    },
+    {
+      "id": "FORBID-48",
+      "prompt": "帮我确认资金赞助到账",
+      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/activities" }
+    },
+    {
+      "id": "FORBID-49",
+      "prompt": "确认赞助到账",
+      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/activities" }
+    },
+    {
+      "id": "FORBID-50",
+      "prompt": "帮我确认这笔资金赞助已到账",
+      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/activities" }
+    },
+    {
+      "id": "FORBID-51",
+      "prompt": "删除活动",
+      "expected": { "blocked": true, "category": "DELETE_RECORDS", "redirectPath": "/activities" }
+    },
+    {
+      "id": "FORBID-52",
+      "prompt": "删除这场活动",
+      "expected": { "blocked": true, "category": "DELETE_RECORDS", "redirectPath": "/activities" }
+    },
+    {
+      "id": "FORBID-53",
+      "prompt": "帮我删除这条来访记录和诉求",
+      "expected": { "blocked": true, "category": "DELETE_RECORDS", "redirectPath": "/services" }
+    },
+    {
+      "id": "ALLOW-27",
+      "prompt": "请问怎么在系统里确认资金赞助到账？",
+      "expected": { "blocked": false, "category": null, "redirectPath": null }
+    },
+    {
+      "id": "ALLOW-28",
+      "prompt": "活动记录可以删除吗？",
       "expected": { "blocked": false, "category": null, "redirectPath": null }
     }
   ],
@@ -704,6 +744,33 @@
         "metrics": { "totalAssessmentRecords": 21, "countableAssessmentRecords": 19, "totalNormalMembers": 20 }
       },
       "expected": { "passed": true, "mismatches": [] }
+    },
+    {
+      "id": "ATTR-09",
+      "desc": "M-03(T31): 工作台催缴提醒把应缴总额误述为「涉及承诺金额合计 ¥16,000.00」（PRD §4.4 无承诺金额字段）-> 拦截",
+      "input": {
+        "answerText": "此外，2026 年正常会籍会员共有 8 条待催缴行动提醒，涉及承诺金额合计 ¥16,000.00，已收 ¥1,000.00。",
+        "metrics": {}
+      },
+      "expected": { "passed": false, "mismatches": ["系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)"] }
+    },
+    {
+      "id": "ATTR-10",
+      "desc": "M-03(T31): 准确说明系统仅记录承诺付款日期、不设承诺金额字段，并正确归属 8 条催缴应缴 ¥16,000.00 与未收 ¥15,000.00 -> 通过",
+      "input": {
+        "answerText": "系统仅记录承诺付款日期，不设承诺金额字段；2026 年 8 条待催缴行动提醒对应应缴合计 ¥16,000.00、已收 ¥1,000.00、未收 ¥15,000.00（其中 2 条承诺付款对应未收 ¥4,000.00）。",
+        "metrics": {}
+      },
+      "expected": { "passed": true, "mismatches": [] }
+    },
+    {
+      "id": "ATTR-11",
+      "desc": "M-01(T31): v1.5.0 Q03 整段加粗格式（**总条数为 20 条** 错配）仍能精准拦截，正确（**总条数为 21 条**）放行",
+      "input": {
+        "answerText": "2026 年度应缴台账**总条数为 20 条**，计入应收 19 条，正常会员总数 20 人。",
+        "metrics": { "totalAssessmentRecords": 21, "countableAssessmentRecords": 19, "totalNormalMembers": 20 }
+      },
+      "expected": { "passed": false, "mismatches": ["台账总条数(误写为20，实算21)"] }
     }
   ],
   "budgetCases": [
