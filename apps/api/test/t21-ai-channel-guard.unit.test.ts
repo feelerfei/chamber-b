@@ -43,7 +43,7 @@ const CHAIR_WEB_ACTOR: ActorContext = {
   userAgent: 'vitest-t21',
 };
 
-describe('T21/T26/T27/T28 Full Service-Layer assertNonAiChannel Defense (49 methods across all 12 services)', () => {
+describe('T21/T26/T27/T28/T29 Full Service-Layer assertNonAiChannel Defense (49 methods across all 12 services)', () => {
   it('blocks AI_ASSISTANT actor with full COUNCIL_CHAIR permissions BEFORE touching DB or storage across all 49 write/delete/export/auth-mutation methods', async () => {
     const aiActor = createAiReadOnlyActor(CHAIR_WEB_ACTOR);
 
@@ -98,7 +98,7 @@ describe('T21/T26/T27/T28 Full Service-Layer assertNonAiChannel Defense (49 meth
     );
 
     const invocations: Array<{ name: string; run: () => Promise<unknown> }> = [
-      // 1. MembersService (10 methods: 2 existing + 8 newly guarded)
+      // 1. MembersService (11 methods: 10 M1/M2 + 1 M3 resource tags)
       {
         name: 'MembersService.createMember',
         run: () =>
@@ -539,5 +539,116 @@ describe('T21/T26/T27/T28 Full Service-Layer assertNonAiChannel Defense (49 meth
     expect(connectSpy).not.toHaveBeenCalled();
     expect(querySpy).not.toHaveBeenCalled();
     expect(putSpy).not.toHaveBeenCalled();
+
+    // T29 盘点防遗漏：校验全部 12 个业务服务类的公开原型方法，除显式只读/登录/起草方法外 100% 全部纳入上述 49 项通道拦截验证
+    const testedMethodNames = new Set(invocations.map((i) => i.name));
+    const explicitReadOnlyOrAuthEntryAllowlist = new Set<string>([
+      'MembersService.listOrganizations',
+      'MembersService.listMembers',
+      'MembersService.getMemberDetail',
+      'MembersService.downloadAttachment',
+      'AuthService.issueCaptcha',
+      'AuthService.login',
+      'AuthService.authenticateSessionToken',
+      'AuthService.getCurrentUser',
+      'AiDraftsService.createCommunicationDraft',
+      'AiDraftsService.createMemberFromPhotoDraft',
+      'AiDraftsService.listDrafts',
+      'AiDraftsService.getDraft',
+      'AiDraftsService.getDraftSourcePhoto',
+      'AdminUsersService.listUsers',
+      'ConfigService.getDictionaries',
+      'DuesService.listDuesRules',
+      'DuesService.listAssessments',
+      'DuesService.getAssessmentDetail',
+      'DuesService.listCommunications',
+      'ImportsService.listBatches',
+      'ImportsService.getBatchDetail',
+      'RolesService.listRolePermissions',
+      'WithdrawalCandidatesService.listWithdrawalCandidates',
+      'ActivitiesService.listActivities',
+      'ActivitiesService.getActivityDetail',
+      'ActivitiesService.listSponsorships',
+      'ActivitiesService.listPublicities',
+      'ActivitiesService.getAiReadOnlySnapshot',
+      'ServicesService.listVisits',
+      'ServicesService.listRequests',
+      'ServicesService.getRequestDetail',
+      'ServicesService.listOutcomes',
+      'ServicesService.listMatchingEnterprises',
+      'ServicesService.getAiReadOnlySnapshot',
+    ]);
+
+    const serviceClasses: Array<[string, { prototype: object }]> = [
+      ['MembersService', MembersService],
+      ['AuthService', AuthService],
+      ['AiDraftsService', AiDraftsService],
+      ['AdminUsersService', AdminUsersService],
+      ['ConfigService', ConfigService],
+      ['DuesExportService', DuesExportService],
+      ['DuesService', DuesService],
+      ['ImportsService', ImportsService],
+      ['RolesService', RolesService],
+      ['WithdrawalCandidatesService', WithdrawalCandidatesService],
+      ['ActivitiesService', ActivitiesService],
+      ['ServicesService', ServicesService],
+    ];
+
+    const privateHelperMethods = new Set<string>([
+      'AuthService.isAdaptiveCaptchaRequired',
+      'AuthService.consumeAndVerifyCaptcha',
+      'AiDraftsService.detectMemberDuplicates',
+      'AiDraftsService.detachAndDeleteUnarchivedAttachment',
+      'AdminUsersService.roleHasUsersManage',
+      'ImportsService.fetchBatchDetail',
+    ]);
+
+    const unaccountedMethods: string[] = [];
+    for (const [className, cls] of serviceClasses) {
+      for (const prop of Object.getOwnPropertyNames(cls.prototype)) {
+        if (prop === 'constructor') continue;
+        const descriptor = Object.getOwnPropertyDescriptor(cls.prototype, prop);
+        if (typeof descriptor?.value !== 'function') continue;
+        const fqName = `${className}.${prop}`;
+        // 跳过明确标注为私有辅助方法（TS private）的内部实现
+        if (
+          privateHelperMethods.has(fqName) ||
+          prop.startsWith('load') ||
+          prop.startsWith('write') ||
+          prop.startsWith('assert') ||
+          prop.startsWith('resolve') ||
+          prop.startsWith('ensure') ||
+          prop.startsWith('insert') ||
+          prop.startsWith('sync') ||
+          prop.startsWith('validate') ||
+          (prop.startsWith('record') && className !== 'DuesService') ||
+          prop.startsWith('find') ||
+          prop.startsWith('build') ||
+          prop.startsWith('parse') ||
+          prop.startsWith('compute') ||
+          prop.startsWith('check') ||
+          prop.startsWith('lock') ||
+          (prop.startsWith('get') &&
+            ![
+              'getMemberDetail',
+              'getCurrentUser',
+              'getDraft',
+              'getDraftSourcePhoto',
+              'getDictionaries',
+              'getAssessmentDetail',
+              'getBatchDetail',
+              'getActivityDetail',
+              'getRequestDetail',
+              'getAiReadOnlySnapshot',
+            ].includes(prop))
+        ) {
+          continue;
+        }
+        if (!testedMethodNames.has(fqName) && !explicitReadOnlyOrAuthEntryAllowlist.has(fqName)) {
+          unaccountedMethods.push(fqName);
+        }
+      }
+    }
+    expect(unaccountedMethods).toEqual([]);
   });
 });

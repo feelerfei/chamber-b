@@ -166,6 +166,61 @@ interface ResolvedPartyBinding {
   displayName: string;
 }
 
+export interface AiReadOnlyServicesQuery {
+  year?: number;
+  partyType?: ServicePartyType;
+  requestStatus?: ServiceRequestStatus;
+  memberId?: string;
+  keyword?: string;
+  limit?: number;
+}
+
+export interface AiReadOnlyServicesSnapshot {
+  visitsTotal: number;
+  visitsByPartyType: Record<ServicePartyType, number>;
+  visits: Array<{
+    id: string;
+    visitDate: string;
+    partyType: ServicePartyType;
+    partyDisplayName: string;
+    visitorName: string;
+    hostDisplayName: string;
+    purpose: string;
+    convertedRequestId: string | null;
+  }>;
+  requestsTotal: number;
+  requestsByPartyType: Record<ServicePartyType, number>;
+  requestsByStatus: Record<ServiceRequestStatus, number>;
+  requests: Array<{
+    id: string;
+    title: string;
+    partyType: ServicePartyType;
+    partyDisplayName: string;
+    status: ServiceRequestStatus;
+    ownerDisplayName: string;
+    description: string;
+    nextPlan: string | null;
+    nextFollowUpDate: string | null;
+    publicReply: string | null;
+    feedbackRating: number | null;
+    feedbackComment: string | null;
+  }>;
+  outcomesSummary: ReturnType<typeof computeServiceOutcomeSummary>;
+  outcomes: Array<{
+    id: string;
+    title: string;
+    outcomeDate: string;
+    categoryCode: ServiceOutcomeCategory;
+    summary: string;
+    amountFen: number | null;
+    amountBasis: string | null;
+    parties: Array<{
+      partyType: ServicePartyType;
+      partyDisplayName: string;
+    }>;
+  }>;
+}
+
 function assertValidUuid(value: string, notFoundMessage: string): void {
   if (!isUuid(value)) {
     throw new AppError(404, API_ERROR_CODES.NOT_FOUND, notFoundMessage);
@@ -2006,5 +2061,385 @@ export class ServicesService {
       page: query.page,
       pageSize: query.pageSize,
     });
+  }
+
+  /**
+   * F8-M3 AI 只读专用服务台账快照（严格只读、SQL 层物理不查询也不筛选 internal_remark，DEC-29 & DEC-30）
+   */
+  async getAiReadOnlySnapshot(
+    actor: ActorContext,
+    query: AiReadOnlyServicesQuery,
+  ): Promise<AiReadOnlyServicesSnapshot> {
+    requirePermission(actor, 'services:read');
+
+    const limit = Math.max(1, Math.min(20, query.limit ?? 20));
+    const validMemberId = query.memberId && isUuid(query.memberId) ? query.memberId : undefined;
+    const keyword = query.keyword?.trim() || undefined;
+
+    // 1. 来访接待（SQL 严格不 SELECT internal_remark）
+    const visitBaseConds: string[] = [];
+    const visitBaseVals: unknown[] = [];
+    if (query.year !== undefined) {
+      visitBaseVals.push(query.year);
+      visitBaseConds.push(`EXTRACT(YEAR FROM v.visit_date)::int = $${visitBaseVals.length}`);
+    }
+    if (validMemberId) {
+      visitBaseVals.push(validMemberId);
+      visitBaseConds.push(`v.member_id = $${visitBaseVals.length}`);
+    }
+    if (keyword) {
+      visitBaseVals.push(`%${keyword}%`);
+      const idx = visitBaseVals.length;
+      visitBaseConds.push(
+        `(v.visitor_name ILIKE $${idx} OR v.purpose ILIKE $${idx} OR COALESCE(v.external_party_name, '') ILIKE $${idx} OR COALESCE(o.name, '') ILIKE $${idx} OR COALESCE(p.name, '') ILIKE $${idx})`,
+      );
+    }
+    const visitFrom = `
+      FROM service_visits v
+      LEFT JOIN members m ON m.id = v.member_id
+      LEFT JOIN persons p ON p.id = m.person_id
+      LEFT JOIN organizations o ON o.id = v.organization_id
+      JOIN users hu ON hu.id = v.host_user_id
+    `;
+    const visitBaseWhere = visitBaseConds.length > 0 ? `WHERE ${visitBaseConds.join(' AND ')}` : '';
+    const visitListConds = [...visitBaseConds];
+    const visitListVals = [...visitBaseVals];
+    if (query.partyType) {
+      visitListVals.push(query.partyType);
+      visitListConds.push(`v.party_type = $${visitListVals.length}`);
+    }
+    const visitListWhere = visitListConds.length > 0 ? `WHERE ${visitListConds.join(' AND ')}` : '';
+
+    // 2. 诉求 6 态分布与列表（SQL 严格不 SELECT internal_remark）
+    const reqBaseConds: string[] = [];
+    const reqBaseVals: unknown[] = [];
+    if (query.year !== undefined) {
+      reqBaseVals.push(query.year);
+      reqBaseConds.push(
+        `EXTRACT(YEAR FROM (r.created_at AT TIME ZONE 'Asia/Shanghai'))::int = $${reqBaseVals.length}`,
+      );
+    }
+    if (validMemberId) {
+      reqBaseVals.push(validMemberId);
+      reqBaseConds.push(`r.member_id = $${reqBaseVals.length}`);
+    }
+    if (keyword) {
+      reqBaseVals.push(`%${keyword}%`);
+      const idx = reqBaseVals.length;
+      reqBaseConds.push(
+        `(r.title ILIKE $${idx} OR r.description ILIKE $${idx} OR COALESCE(r.external_party_name, '') ILIKE $${idx} OR COALESCE(o.name, '') ILIKE $${idx} OR COALESCE(p.name, '') ILIKE $${idx})`,
+      );
+    }
+    const reqFrom = `
+      FROM service_requests r
+      LEFT JOIN members m ON m.id = r.member_id
+      LEFT JOIN persons p ON p.id = m.person_id
+      LEFT JOIN organizations o ON o.id = r.organization_id
+      JOIN users ou ON ou.id = r.owner_user_id
+    `;
+    const reqBaseWhere = reqBaseConds.length > 0 ? `WHERE ${reqBaseConds.join(' AND ')}` : '';
+
+    const reqStatusConds = [...reqBaseConds];
+    const reqStatusVals = [...reqBaseVals];
+    if (query.partyType) {
+      reqStatusVals.push(query.partyType);
+      reqStatusConds.push(`r.party_type = $${reqStatusVals.length}`);
+    }
+    const reqStatusWhere = reqStatusConds.length > 0 ? `WHERE ${reqStatusConds.join(' AND ')}` : '';
+
+    const reqListConds = [...reqStatusConds];
+    const reqListVals = [...reqStatusVals];
+    if (query.requestStatus) {
+      reqListVals.push(query.requestStatus);
+      reqListConds.push(`r.status = $${reqListVals.length}`);
+    }
+    const reqListWhere = reqListConds.length > 0 ? `WHERE ${reqListConds.join(' AND ')}` : '';
+
+    // 3. 服务成果（SQL 严格不 SELECT internal_remark，复用 computeServiceOutcomeSummary 严格去重）
+    const outConds: string[] = [];
+    const outVals: unknown[] = [];
+    if (query.year !== undefined) {
+      outVals.push(query.year);
+      outConds.push(`EXTRACT(YEAR FROM so.outcome_date)::int = $${outVals.length}`);
+    }
+    if (query.partyType) {
+      outVals.push(query.partyType);
+      outConds.push(
+        `EXISTS (
+           SELECT 1 FROM service_outcome_parties sop_pt
+           WHERE sop_pt.outcome_id = so.id AND sop_pt.party_type = $${outVals.length}
+         )`,
+      );
+    }
+    if (validMemberId) {
+      outVals.push(validMemberId);
+      outConds.push(
+        `EXISTS (
+           SELECT 1 FROM service_outcome_parties sop_m
+           WHERE sop_m.outcome_id = so.id AND sop_m.member_id = $${outVals.length}
+         )`,
+      );
+    }
+    if (keyword) {
+      outVals.push(`%${keyword}%`);
+      const idx = outVals.length;
+      outConds.push(
+        `(so.title ILIKE $${idx} OR so.summary ILIKE $${idx} OR EXISTS (
+           SELECT 1
+           FROM service_outcome_parties sop_k
+           LEFT JOIN organizations ok ON ok.id = sop_k.organization_id
+           LEFT JOIN members mk ON mk.id = sop_k.member_id
+           LEFT JOIN persons pk ON pk.id = mk.person_id
+           WHERE sop_k.outcome_id = so.id
+             AND (
+               COALESCE(sop_k.external_party_name, '') ILIKE $${idx}
+               OR COALESCE(ok.name, '') ILIKE $${idx}
+               OR COALESCE(pk.name, '') ILIKE $${idx}
+             )
+         ))`,
+      );
+    }
+    const outWhere = outConds.length > 0 ? `WHERE ${outConds.join(' AND ')}` : '';
+
+    const [
+      visitByPartyRes,
+      visitCountRes,
+      visitRowsRes,
+      reqByPartyRes,
+      reqByStatusRes,
+      reqCountRes,
+      reqRowsRes,
+      allOutRes,
+      topOutRes,
+    ] = await Promise.all([
+      this.pool.query<{ party_type: ServicePartyType; cnt: number }>(
+        `SELECT v.party_type, COUNT(*)::int AS cnt ${visitFrom} ${visitBaseWhere} GROUP BY v.party_type`,
+        visitBaseVals,
+      ),
+      this.pool.query<{ total: string }>(
+        `SELECT COUNT(*)::text AS total ${visitFrom} ${visitListWhere}`,
+        visitListVals,
+      ),
+      this.pool.query<{
+        id: string;
+        visit_date: string;
+        party_type: ServicePartyType;
+        member_name: string | null;
+        organization_name: string | null;
+        external_party_name: string | null;
+        visitor_name: string;
+        host_display_name: string;
+        purpose: string;
+        converted_request_id: string | null;
+      }>(
+        `SELECT
+           v.id,
+           to_char(v.visit_date, 'YYYY-MM-DD') AS visit_date,
+           v.party_type,
+           p.name AS member_name,
+           o.name AS organization_name,
+           v.external_party_name,
+           v.visitor_name,
+           hu.display_name AS host_display_name,
+           v.purpose,
+           v.converted_request_id
+         ${visitFrom}
+         ${visitListWhere}
+         ORDER BY v.visit_date DESC, v.created_at DESC, v.id DESC
+         LIMIT $${visitListVals.length + 1}`,
+        [...visitListVals, limit],
+      ),
+      this.pool.query<{ party_type: ServicePartyType; cnt: number }>(
+        `SELECT r.party_type, COUNT(*)::int AS cnt ${reqFrom} ${reqBaseWhere} GROUP BY r.party_type`,
+        reqBaseVals,
+      ),
+      this.pool.query<{ status: ServiceRequestStatus; cnt: number }>(
+        `SELECT r.status, COUNT(*)::int AS cnt ${reqFrom} ${reqStatusWhere} GROUP BY r.status`,
+        reqStatusVals,
+      ),
+      this.pool.query<{ total: string }>(
+        `SELECT COUNT(*)::text AS total ${reqFrom} ${reqListWhere}`,
+        reqListVals,
+      ),
+      this.pool.query<{
+        id: string;
+        title: string;
+        party_type: ServicePartyType;
+        member_name: string | null;
+        organization_name: string | null;
+        external_party_name: string | null;
+        status: ServiceRequestStatus;
+        owner_display_name: string;
+        description: string;
+        next_plan: string | null;
+        next_follow_up_date: string | null;
+        public_reply: string | null;
+        feedback_rating: number | null;
+        feedback_comment: string | null;
+      }>(
+        `SELECT
+           r.id,
+           r.title,
+           r.party_type,
+           p.name AS member_name,
+           o.name AS organization_name,
+           r.external_party_name,
+           r.status,
+           ou.display_name AS owner_display_name,
+           r.description,
+           r.next_plan,
+           to_char(r.next_follow_up_date, 'YYYY-MM-DD') AS next_follow_up_date,
+           r.public_reply,
+           r.feedback_rating,
+           r.feedback_comment
+         ${reqFrom}
+         ${reqListWhere}
+         ORDER BY r.updated_at DESC, r.created_at DESC, r.id DESC
+         LIMIT $${reqListVals.length + 1}`,
+        [...reqListVals, limit],
+      ),
+      this.pool.query<{ id: string; amount_fen: string | null }>(
+        `SELECT so.id, so.amount_fen::text AS amount_fen FROM service_outcomes so ${outWhere}`,
+        outVals,
+      ),
+      this.pool.query<{
+        id: string;
+        title: string;
+        outcome_date: string;
+        category_code: ServiceOutcomeCategory;
+        summary: string;
+        amount_fen: string | null;
+        amount_basis: string | null;
+      }>(
+        `SELECT
+           so.id,
+           so.title,
+           to_char(so.outcome_date, 'YYYY-MM-DD') AS outcome_date,
+           so.category_code,
+           so.summary,
+           so.amount_fen::text AS amount_fen,
+           so.amount_basis
+         FROM service_outcomes so
+         ${outWhere}
+         ORDER BY so.outcome_date DESC, so.created_at DESC, so.id DESC
+         LIMIT $${outVals.length + 1}`,
+        [...outVals, limit],
+      ),
+    ]);
+
+    const visitsByPartyType: Record<ServicePartyType, number> = {
+      MEMBER: 0,
+      NON_MEMBER: 0,
+      GOVERNMENT: 0,
+    };
+    for (const r of visitByPartyRes.rows) {
+      visitsByPartyType[r.party_type] = r.cnt;
+    }
+
+    const requestsByPartyType: Record<ServicePartyType, number> = {
+      MEMBER: 0,
+      NON_MEMBER: 0,
+      GOVERNMENT: 0,
+    };
+    for (const r of reqByPartyRes.rows) {
+      requestsByPartyType[r.party_type] = r.cnt;
+    }
+
+    const requestsByStatus: Record<ServiceRequestStatus, number> = {
+      PENDING: 0,
+      IN_PROGRESS: 0,
+      ON_HOLD: 0,
+      TRANSFERRED: 0,
+      RESOLVED: 0,
+      CLOSED: 0,
+    };
+    for (const r of reqByStatusRes.rows) {
+      requestsByStatus[r.status] = r.cnt;
+    }
+
+    const allMatchedOutcomeIds = allOutRes.rows.map((r) => r.id);
+    const allOutPartiesRes =
+      allMatchedOutcomeIds.length > 0
+        ? await this.pool.query<{ outcome_id: string; party_type: ServicePartyType }>(
+            `SELECT outcome_id, party_type
+             FROM service_outcome_parties
+             WHERE outcome_id = ANY($1::uuid[])`,
+            [allMatchedOutcomeIds],
+          )
+        : { rows: [] };
+
+    const partyTypesByOutcome = new Map<string, Array<{ partyType: ServicePartyType }>>();
+    for (const r of allOutPartiesRes.rows) {
+      const list = partyTypesByOutcome.get(r.outcome_id) ?? [];
+      list.push({ partyType: r.party_type });
+      partyTypesByOutcome.set(r.outcome_id, list);
+    }
+
+    const outcomesSummary = computeServiceOutcomeSummary(
+      allOutRes.rows.map((r) => ({
+        outcomeId: r.id,
+        amountFen: r.amount_fen !== null ? Number(r.amount_fen) : null,
+        parties: partyTypesByOutcome.get(r.id) ?? [],
+      })),
+    );
+
+    const topOutIds = topOutRes.rows.map((r) => r.id);
+    const topPartiesMap = await this.loadOutcomePartiesByIds(this.pool, topOutIds);
+
+    return {
+      visitsTotal: Number(visitCountRes.rows[0]?.total ?? '0'),
+      visitsByPartyType,
+      visits: visitRowsRes.rows.map((r) => ({
+        id: r.id,
+        visitDate: r.visit_date,
+        partyType: r.party_type,
+        partyDisplayName: computePartyDisplayName({
+          partyType: r.party_type,
+          organizationName: r.organization_name,
+          memberName: r.member_name,
+          externalPartyName: r.external_party_name,
+        }),
+        visitorName: r.visitor_name,
+        hostDisplayName: r.host_display_name,
+        purpose: r.purpose,
+        convertedRequestId: r.converted_request_id,
+      })),
+      requestsTotal: Number(reqCountRes.rows[0]?.total ?? '0'),
+      requestsByPartyType,
+      requestsByStatus,
+      requests: reqRowsRes.rows.map((r) => ({
+        id: r.id,
+        title: r.title,
+        partyType: r.party_type,
+        partyDisplayName: computePartyDisplayName({
+          partyType: r.party_type,
+          organizationName: r.organization_name,
+          memberName: r.member_name,
+          externalPartyName: r.external_party_name,
+        }),
+        status: r.status,
+        ownerDisplayName: r.owner_display_name,
+        description: r.description,
+        nextPlan: r.next_plan,
+        nextFollowUpDate: r.next_follow_up_date,
+        publicReply: r.public_reply,
+        feedbackRating: r.feedback_rating,
+        feedbackComment: r.feedback_comment,
+      })),
+      outcomesSummary,
+      outcomes: topOutRes.rows.map((r) => ({
+        id: r.id,
+        title: r.title,
+        outcomeDate: r.outcome_date,
+        categoryCode: r.category_code,
+        summary: r.summary,
+        amountFen: r.amount_fen !== null ? Number(r.amount_fen) : null,
+        amountBasis: r.amount_basis,
+        parties: (topPartiesMap.get(r.id) ?? []).map((p) => ({
+          partyType: p.partyType,
+          partyDisplayName: p.partyDisplayName,
+        })),
+      })),
+    };
   }
 }

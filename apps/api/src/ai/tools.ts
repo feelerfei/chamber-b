@@ -1,4 +1,7 @@
 import {
+  ACTIVITY_STATUS_LABELS,
+  ATTENDANCE_MODE_LABELS,
+  ATTENDANCE_STATUS_LABELS,
   CERTIFICATE_STATUS_LABELS,
   COMM_METHOD_LABELS,
   COMM_REPLY_TYPE_LABELS,
@@ -6,18 +9,28 @@ import {
   INVOICE_STATUS_LABELS,
   MEMBERSHIP_STATUS_LABELS,
   MISSING_INFO_FIELD_LABELS,
+  PUBLICITY_CHANNEL_LABELS,
   QUALIFICATION_RESULT_LABELS,
   QUALIFICATION_TYPE_LABELS,
+  SERVICE_OUTCOME_CATEGORY_LABELS,
+  SERVICE_PARTY_TYPE_LABELS,
+  SERVICE_REQUEST_STATUS_LABELS,
+  SPONSORSHIP_STATUS_LABELS,
+  SPONSORSHIP_TYPE_LABELS,
   type AiCitationDto,
   type AiFactCardDto,
   type DuesStatus,
   type MembershipStatus,
   type MissingInfoField,
+  type ServicePartyType,
+  type ServiceRequestStatus,
   type StandardTitleCode,
 } from '@chamber/contracts';
 import {
   DUES_STATUSES,
   MEMBERSHIP_STATUSES,
+  SERVICE_PARTY_TYPES,
+  SERVICE_REQUEST_STATUSES,
   STANDARD_TITLE_CODES,
   formatFenAsCny,
   getShanghaiTodayDate,
@@ -30,8 +43,10 @@ import {
 import { z } from 'zod';
 import { hasPermission, type ActorContext } from '../security/actor.js';
 import { isUuid } from '../security/errors.js';
+import type { ActivitiesService } from '../services/activities.service.js';
 import type { DuesService } from '../services/dues.service.js';
 import type { MembersService } from '../services/members.service.js';
+import type { ServicesService } from '../services/services.service.js';
 import type { StatsService } from '../services/stats.service.js';
 import type { WorkbenchService } from '../services/workbench.service.js';
 import type { AiToolDefinition } from './provider.js';
@@ -42,6 +57,8 @@ export const ALLOWED_AI_READONLY_TOOL_NAMES = [
   'query_dues_assessments',
   'get_annual_stats',
   'get_workbench_reminders',
+  'query_activities_and_sponsorships',
+  'query_service_records',
 ] as const;
 
 export type AiReadOnlyToolName = (typeof ALLOWED_AI_READONLY_TOOL_NAMES)[number];
@@ -65,6 +82,8 @@ export interface AiReadOnlyToolDeps {
   duesService: DuesService;
   statsService: StatsService;
   workbenchService: WorkbenchService;
+  activitiesService?: ActivitiesService;
+  servicesService?: ServicesService;
 }
 
 /**
@@ -243,6 +262,23 @@ const GetWorkbenchRemindersArgsSchema = z.object({
   promisedDateTo: z.string().trim().optional(),
 });
 
+const QueryActivitiesAndSponsorshipsArgsSchema = z.object({
+  year: z.coerce.number().int().min(2000).max(2100).optional(),
+  activityId: z.string().trim().optional(),
+  memberId: z.string().trim().optional(),
+  keyword: z.string().trim().max(120).optional(),
+  limit: z.coerce.number().int().min(1).max(20).optional(),
+});
+
+const QueryServiceRecordsArgsSchema = z.object({
+  year: z.coerce.number().int().min(2000).max(2100).optional(),
+  partyType: z.enum(SERVICE_PARTY_TYPES).optional(),
+  requestStatus: z.enum(SERVICE_REQUEST_STATUSES).optional(),
+  memberId: z.string().trim().optional(),
+  keyword: z.string().trim().max(120).optional(),
+  limit: z.coerce.number().int().min(1).max(20).optional(),
+});
+
 export const AI_READONLY_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
   {
     name: 'search_members',
@@ -289,7 +325,7 @@ export const AI_READONLY_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
   {
     name: 'get_member_profile',
     description:
-      '只读查询单家会员完整档案，含主单位、全部关联单位、资格核验结果、历年会费应缴实收明细及最近 5 条沟通与时间线。',
+      '只读查询单家会员全景档案，含主单位、全部关联单位、资格核验结果、历年会费应缴实收与收款明细、近期沟通、活动参与（本人/委派代表）、企业赞助及商会服务（来访/诉求/服务成果）摘要与时间线。',
     parameters: {
       type: 'object',
       properties: {
@@ -345,6 +381,45 @@ export const AI_READONLY_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
         priorityLevel: { type: 'integer', minimum: 1, maximum: 4, description: '可选按 P1-P4 筛选' },
         promisedDateFrom: { type: 'string', description: '可选承诺缴费日起（YYYY-MM-DD）' },
         promisedDateTo: { type: 'string', description: '可选承诺缴费日止（YYYY-MM-DD）' },
+      },
+    },
+  },
+  {
+    name: 'query_activities_and_sponsorships',
+    description:
+      '只读查询商会活动出席去重统计（区分会员本人与委派代表、按单位去重）、企业资金赞助与实物赞助分开汇总（资金赞助绝不混入会费，实物未知估值不填 0，已作废排除）及宣传报道情况；支持按年度、活动 ID、会员 ID 或关键词筛选，最多返回 20 条。',
+    parameters: {
+      type: 'object',
+      properties: {
+        year: { type: 'integer', minimum: 2000, maximum: 2100, description: '活动/赞助年度（如 2026）' },
+        activityId: { type: 'string', description: '可选：活动 UUID' },
+        memberId: { type: 'string', description: '可选：会员 UUID（按单家会员筛选活动与赞助）' },
+        keyword: { type: 'string', description: '可选：活动标题、地点或赞助单位关键词' },
+        limit: { type: 'integer', minimum: 1, maximum: 20, description: '返回条数上限（<=20）' },
+      },
+    },
+  },
+  {
+    name: 'query_service_records',
+    description:
+      '只读查询商会来访接待（按会员/非会员/政府三类对象分计）、诉求 6 态分布（待受理/处理中/挂起/转办/已解决/已关闭）与多企业服务成果去重汇总（按成果项去重不按企业数翻倍，未知金额单独计数不填 0）；支持按年度、对象类型、诉求状态、会员 ID 或关键词筛选，最多返回 20 条。',
+    parameters: {
+      type: 'object',
+      properties: {
+        year: { type: 'integer', minimum: 2000, maximum: 2100, description: '服务年度（如 2026）' },
+        partyType: {
+          type: 'string',
+          enum: [...SERVICE_PARTY_TYPES],
+          description: '可选：服务对象三分类（MEMBER 会员 / NON_MEMBER 非会员 / GOVERNMENT 政府）',
+        },
+        requestStatus: {
+          type: 'string',
+          enum: [...SERVICE_REQUEST_STATUSES],
+          description: '可选：诉求状态筛选',
+        },
+        memberId: { type: 'string', description: '可选：会员 UUID' },
+        keyword: { type: 'string', description: '可选：企业/政府名称、来访事由、诉求或成果关键词' },
+        limit: { type: 'integer', minimum: 1, maximum: 20, description: '返回条数上限（<=20）' },
       },
     },
   },
@@ -436,6 +511,10 @@ export class AiReadOnlyToolRegistry {
         return this.executeGetAnnualStats(aiActor, rawArgs);
       case 'get_workbench_reminders':
         return this.executeGetWorkbenchReminders(aiActor, rawArgs, options);
+      case 'query_activities_and_sponsorships':
+        return this.executeQueryActivitiesAndSponsorships(aiActor, rawArgs, options);
+      case 'query_service_records':
+        return this.executeQueryServiceRecords(aiActor, rawArgs, options);
     }
   }
 
@@ -913,6 +992,235 @@ export class AiReadOnlyToolRegistry {
       })),
     }));
 
+    // F8-M3: 复用只读快照补充该会员活动参与（本人/委派）、赞助汇总与商会服务记录（严格不查不返 internalRemark）
+    let activitiesSummary: Record<string, unknown> | undefined;
+    let sponsorshipsSummary: Record<string, unknown> | undefined;
+    let servicesSummary: Record<string, unknown> | undefined;
+    const extraFactCards: AiFactCardDto[] = [];
+    const extraCitations: AiCitationDto[] = [];
+
+    if (this.deps.activitiesService && hasPermission(aiActor, 'activities:read')) {
+      try {
+        const actSnap = await this.deps.activitiesService.getAiReadOnlySnapshot(aiActor, {
+          memberId: detail.id,
+          limit: 10,
+        });
+        const attStats = actSnap.attendanceStats;
+        const spSum = actSnap.sponsorshipSummary;
+
+        pushFiniteNumbers(groundedNumbers, [
+          actSnap.activitiesTotal,
+          actSnap.attendedActivityCount,
+          attStats.registeredCount,
+          attStats.attendedRecordCount,
+          attStats.attendedSelfCount,
+          attStats.attendedDelegatedCount,
+          attStats.attendedUniqueOrgCount,
+          attStats.attendedUniqueMemberCount,
+          actSnap.sponsorshipTotal,
+          fenToYuanNumber(spSum.cashPledgedFen),
+          fenToYuanNumber(spSum.cashReceivedFen),
+          fenToYuanNumber(spSum.cashTotalActiveFen),
+          spSum.cashSponsorOrgCount,
+          spSum.inKindCount,
+          spSum.inKindReceivedCount,
+          spSum.inKindKnownValueCount,
+          fenToYuanNumber(spSum.inKindKnownValueTotalFen),
+          spSum.inKindUnknownValueCount,
+        ]);
+
+        const recentActivities = actSnap.memberAttendances.slice(0, 8).map((att) => ({
+          activityId: att.activityId,
+          activityTitle: maybeMaskText(att.activityTitle, options.maskPhoneForLlm) ?? att.activityTitle,
+          startDate: att.startDate,
+          organizationName: att.organizationName,
+          attendanceMode: att.attendanceMode,
+          attendanceModeLabel: ATTENDANCE_MODE_LABELS[att.attendanceMode],
+          attendeeName: maybeMaskText(att.attendeeName, options.maskPhoneForLlm) ?? att.attendeeName,
+          delegateRole: maybeMaskText(att.delegateRole, options.maskPhoneForLlm),
+          attendanceStatus: att.attendanceStatus,
+          attendanceStatusLabel: ATTENDANCE_STATUS_LABELS[att.attendanceStatus],
+          linkPath: `/activities/${att.activityId}`,
+        }));
+
+        const recentSponsorships = actSnap.sponsorships.slice(0, 8).map((sp) => {
+          pushFiniteNumbers(groundedNumbers, [
+            fenToYuanNumber(sp.cashAmountFen),
+            fenToYuanNumber(sp.estimatedValueFen),
+          ]);
+          return {
+            activityTitle: maybeMaskText(sp.activityTitle, options.maskPhoneForLlm),
+            sponsorOrgName: sp.sponsorOrgName,
+            sponsorshipType: sp.sponsorshipType,
+            sponsorshipTypeLabel: SPONSORSHIP_TYPE_LABELS[sp.sponsorshipType],
+            status: sp.status,
+            statusLabel: SPONSORSHIP_STATUS_LABELS[sp.status],
+            cashYuan: sp.cashAmountFen !== null ? formatFenAsCny(sp.cashAmountFen) : null,
+            itemDescription: maybeMaskText(sp.itemDescription, options.maskPhoneForLlm),
+            itemQuantity: maybeMaskText(sp.itemQuantity, options.maskPhoneForLlm),
+            estimatedValueYuan:
+              sp.estimatedValueFen !== null ? formatFenAsCny(sp.estimatedValueFen) : null,
+            receivedAt: sp.receivedAt,
+          };
+        });
+
+        activitiesSummary = {
+          attendedActivityCount: actSnap.attendedActivityCount,
+          registeredCount: attStats.registeredCount,
+          attendedRecordCount: attStats.attendedRecordCount,
+          attendedSelfCount: attStats.attendedSelfCount,
+          attendedDelegatedCount: attStats.attendedDelegatedCount,
+          recentActivities,
+        };
+
+        sponsorshipsSummary = {
+          sponsorshipAccountingNote: '资金赞助与年度会费分开统计，绝不混入会费；实物赞助不抵扣会费且未知估值不填 0。',
+          totalRecords: actSnap.sponsorshipTotal,
+          cashPledgedYuan: formatFenAsCny(spSum.cashPledgedFen),
+          cashReceivedYuan: formatFenAsCny(spSum.cashReceivedFen),
+          cashTotalActiveYuan: formatFenAsCny(spSum.cashTotalActiveFen),
+          inKindCount: spSum.inKindCount,
+          inKindReceivedCount: spSum.inKindReceivedCount,
+          inKindKnownValueCount: spSum.inKindKnownValueCount,
+          inKindKnownValueTotalYuan: formatFenAsCny(spSum.inKindKnownValueTotalFen),
+          inKindUnknownValueCount: spSum.inKindUnknownValueCount,
+          recentSponsorships,
+        };
+
+        if (actSnap.activitiesTotal > 0 || actSnap.sponsorshipTotal > 0) {
+          extraFactCards.push({
+            title: `${detail.personName} · 活动参与与赞助摘要`,
+            subtitle: '资金赞助与年度会费分开汇总',
+            metrics: [
+              { label: '参与活动数', value: `${actSnap.attendedActivityCount} 场` },
+              {
+                label: '本人 / 委派出席',
+                value: `${attStats.attendedSelfCount} 次 / ${attStats.attendedDelegatedCount} 次`,
+              },
+              { label: '资金赞助已到账', value: formatFenAsCny(spSum.cashReceivedFen) },
+              { label: '资金赞助已承诺', value: formatFenAsCny(spSum.cashPledgedFen) },
+              {
+                label: '实物赞助',
+                value:
+                  spSum.inKindUnknownValueCount > 0
+                    ? `${spSum.inKindCount} 项（未知估值 ${spSum.inKindUnknownValueCount} 项）`
+                    : `${spSum.inKindCount} 项`,
+              },
+            ],
+            linkPath: '/activities',
+          });
+        }
+
+        const seenActIds = new Set<string>();
+        for (const act of actSnap.activities.slice(0, 5)) {
+          if (!seenActIds.has(act.id)) {
+            seenActIds.add(act.id);
+            extraCitations.push({
+              label: `参与活动：${act.title}`,
+              path: `/activities/${act.id}`,
+              entityType: 'ACTIVITY',
+              entityId: act.id,
+            });
+          }
+        }
+      } catch {
+        // 忽略单模块只读快照异常，保守不中断基础会员档案查询
+      }
+    }
+
+    if (this.deps.servicesService && hasPermission(aiActor, 'services:read')) {
+      try {
+        const svcSnap = await this.deps.servicesService.getAiReadOnlySnapshot(aiActor, {
+          memberId: detail.id,
+          limit: 10,
+        });
+        const os = svcSnap.outcomesSummary;
+        pushFiniteNumbers(groundedNumbers, [
+          svcSnap.visitsTotal,
+          svcSnap.requestsTotal,
+          svcSnap.requestsByStatus.PENDING,
+          svcSnap.requestsByStatus.IN_PROGRESS,
+          svcSnap.requestsByStatus.ON_HOLD,
+          svcSnap.requestsByStatus.TRANSFERRED,
+          svcSnap.requestsByStatus.RESOLVED,
+          svcSnap.requestsByStatus.CLOSED,
+          os.totalOutcomeCount,
+          os.knownAmountOutcomeCount,
+          fenToYuanNumber(os.knownAmountTotalFen),
+          os.unknownAmountOutcomeCount,
+        ]);
+
+        const recentVisits = svcSnap.visits.slice(0, 5).map((v) => ({
+          visitDate: v.visitDate,
+          visitorName: maybeMaskText(v.visitorName, options.maskPhoneForLlm) ?? v.visitorName,
+          purpose: maybeMaskText(v.purpose, options.maskPhoneForLlm) ?? v.purpose,
+        }));
+
+        const recentRequests = svcSnap.requests.slice(0, 5).map((r) => {
+          pushFiniteNumbers(groundedNumbers, [r.feedbackRating]);
+          return {
+            title: maybeMaskText(r.title, options.maskPhoneForLlm) ?? r.title,
+            status: r.status,
+            statusLabel: SERVICE_REQUEST_STATUS_LABELS[r.status],
+            nextPlan: maybeMaskText(r.nextPlan, options.maskPhoneForLlm),
+            publicReply: maybeMaskText(r.publicReply, options.maskPhoneForLlm),
+            feedbackRating: r.feedbackRating,
+          };
+        });
+
+        const recentOutcomes = svcSnap.outcomes.slice(0, 5).map((o) => {
+          pushFiniteNumbers(groundedNumbers, [fenToYuanNumber(o.amountFen), o.parties.length]);
+          return {
+            title: maybeMaskText(o.title, options.maskPhoneForLlm) ?? o.title,
+            outcomeDate: o.outcomeDate,
+            categoryLabel: SERVICE_OUTCOME_CATEGORY_LABELS[o.categoryCode],
+            amountYuan: o.amountFen !== null ? formatFenAsCny(o.amountFen) : null,
+            amountBasis: maybeMaskText(o.amountBasis, options.maskPhoneForLlm),
+            summary: maybeMaskText(o.summary, options.maskPhoneForLlm) ?? o.summary,
+          };
+        });
+
+        servicesSummary = {
+          visitsCount: svcSnap.visitsTotal,
+          requestsCount: svcSnap.requestsTotal,
+          requestsByStatus: svcSnap.requestsByStatus,
+          outcomesCount: os.totalOutcomeCount,
+          outcomesKnownAmountCount: os.knownAmountOutcomeCount,
+          outcomesKnownAmountTotalYuan: formatFenAsCny(os.knownAmountTotalFen),
+          outcomesUnknownAmountCount: os.unknownAmountOutcomeCount,
+          recentVisits,
+          recentRequests,
+          recentOutcomes,
+        };
+
+        if (svcSnap.visitsTotal > 0 || svcSnap.requestsTotal > 0 || os.totalOutcomeCount > 0) {
+          extraFactCards.push({
+            title: `${detail.personName} · 商会服务记录`,
+            subtitle: '来访、诉求与服务成果（按项去重，不含内部备注）',
+            metrics: [
+              { label: '来访记录', value: `${svcSnap.visitsTotal} 次` },
+              { label: '诉求跟进', value: `${svcSnap.requestsTotal} 条` },
+              { label: '服务成果数', value: `${os.totalOutcomeCount} 项` },
+              {
+                label: '已知金额成果',
+                value: `${formatFenAsCny(os.knownAmountTotalFen)}（${os.knownAmountOutcomeCount} 项）`,
+              },
+              { label: '未知金额成果', value: `${os.unknownAmountOutcomeCount} 项` },
+            ],
+            linkPath: '/services',
+          });
+          extraCitations.push({
+            label: '查看来访、诉求与服务成果',
+            path: '/services',
+            entityType: 'SERVICE',
+            entityId: null,
+          });
+        }
+      } catch {
+        // 忽略单模块只读快照异常，保守不中断基础会员档案查询
+      }
+    }
+
     const llmPayload = {
       found: true,
       memberId: detail.id,
@@ -949,6 +1257,9 @@ export class AiReadOnlyToolRegistry {
       },
       totalCommunicationCount: recentCommunications.length,
       recentCommunications: topFiveComms,
+      ...(activitiesSummary ? { activitiesSummary } : {}),
+      ...(sponsorshipsSummary ? { sponsorshipsSummary } : {}),
+      ...(servicesSummary ? { servicesSummary } : {}),
       totalTimelineCount: detail.timeline.length,
       recentTimeline: recentTimelineItems.map((t) => ({
         occurredAt: t.occurredAt,
@@ -1004,6 +1315,8 @@ export class AiReadOnlyToolRegistry {
       });
     }
 
+    factCards.push(...extraFactCards);
+
     const citations: AiCitationDto[] = [
       {
         label: `会员档案：${detail.personName}`,
@@ -1017,6 +1330,7 @@ export class AiReadOnlyToolRegistry {
         entityType: 'DUES_ASSESSMENT' as const,
         entityId: a.assessmentId,
       })),
+      ...extraCitations,
     ];
 
     return {
@@ -1498,6 +1812,453 @@ export class AiReadOnlyToolRegistry {
       citations,
       groundedNumbers,
       argsSummary: sanitizeSensitiveObject({ ...args, year: yearArg }),
+    };
+  }
+
+  private async executeQueryActivitiesAndSponsorships(
+    aiActor: ActorContext,
+    rawArgs: Record<string, unknown>,
+    options: AiToolExecutionOptions,
+  ): Promise<AiToolExecutionOutput> {
+    if (!this.deps.activitiesService) {
+      return {
+        llmPayload: { error: '活动与赞助只读服务未装配' },
+        factCards: [],
+        citations: [],
+        groundedNumbers: [],
+        argsSummary: {},
+      };
+    }
+
+    const parsed = QueryActivitiesAndSponsorshipsArgsSchema.safeParse(rawArgs);
+    const args = parsed.success ? parsed.data : {};
+    const limit = args.limit ?? 20;
+
+    const snap = await this.deps.activitiesService.getAiReadOnlySnapshot(aiActor, {
+      year: args.year,
+      activityId: args.activityId && isUuid(args.activityId) ? args.activityId : undefined,
+      memberId: args.memberId && isUuid(args.memberId) ? args.memberId : undefined,
+      keyword: args.keyword,
+      limit,
+    });
+
+    const att = snap.attendanceStats;
+    const sp = snap.sponsorshipSummary;
+    const groundedNumbers: number[] = [];
+
+    pushFiniteNumbers(groundedNumbers, [
+      snap.activitiesTotal,
+      snap.completedActivitiesCount,
+      snap.attendedActivityCount,
+      snap.activities.length,
+      att.registeredCount,
+      att.attendedRecordCount,
+      att.attendedSelfCount,
+      att.attendedDelegatedCount,
+      att.attendedUniqueOrgCount,
+      att.attendedUniqueMemberCount,
+      snap.sponsorshipTotal,
+      snap.sponsorships.length,
+      fenToYuanNumber(sp.cashPledgedFen),
+      fenToYuanNumber(sp.cashReceivedFen),
+      fenToYuanNumber(sp.cashTotalActiveFen),
+      sp.cashSponsorOrgCount,
+      sp.inKindCount,
+      sp.inKindReceivedCount,
+      sp.inKindKnownValueCount,
+      fenToYuanNumber(sp.inKindKnownValueTotalFen),
+      sp.inKindUnknownValueCount,
+      snap.publicityTotal,
+      snap.publicityByChannel.WECHAT_OFFICIAL,
+      snap.publicityByChannel.WEBSITE,
+      snap.publicityByChannel.MEDIA,
+      snap.publicityByChannel.GOV_REPORT,
+      snap.publicityByChannel.OTHER,
+    ]);
+
+    const activitiesForLlm = snap.activities.map((a) => {
+      pushFiniteNumbers(groundedNumbers, [
+        a.attendanceStats.registeredCount,
+        a.attendanceStats.attendedRecordCount,
+        a.attendanceStats.attendedSelfCount,
+        a.attendanceStats.attendedDelegatedCount,
+        a.attendanceStats.attendedUniqueOrgCount,
+        a.attendanceStats.attendedUniqueMemberCount,
+        fenToYuanNumber(a.sponsorshipSummary.cashReceivedFen),
+        fenToYuanNumber(a.sponsorshipSummary.cashPledgedFen),
+        fenToYuanNumber(a.sponsorshipSummary.cashTotalActiveFen),
+        a.sponsorshipSummary.inKindCount,
+        a.publicityCount,
+      ]);
+      return {
+        activityId: a.id,
+        title: maybeMaskText(a.title, options.maskPhoneForLlm) ?? a.title,
+        activityTypeLabel: a.activityTypeLabel,
+        startDate: a.startDate,
+        endDate: a.endDate,
+        location: maybeMaskText(a.location, options.maskPhoneForLlm),
+        status: a.status,
+        statusLabel: ACTIVITY_STATUS_LABELS[a.status],
+        attendedRecordCount: a.attendanceStats.attendedRecordCount,
+        attendedSelfCount: a.attendanceStats.attendedSelfCount,
+        attendedDelegatedCount: a.attendanceStats.attendedDelegatedCount,
+        attendedUniqueOrgCount: a.attendanceStats.attendedUniqueOrgCount,
+        cashReceivedYuan: formatFenAsCny(a.sponsorshipSummary.cashReceivedFen),
+        cashPledgedYuan: formatFenAsCny(a.sponsorshipSummary.cashPledgedFen),
+        inKindCount: a.sponsorshipSummary.inKindCount,
+        publicityCount: a.publicityCount,
+        linkPath: `/activities/${a.id}`,
+      };
+    });
+
+    const sponsorshipsForLlm = snap.sponsorships.map((s) => {
+      pushFiniteNumbers(groundedNumbers, [
+        fenToYuanNumber(s.cashAmountFen),
+        fenToYuanNumber(s.estimatedValueFen),
+      ]);
+      return {
+        activityTitle: maybeMaskText(s.activityTitle, options.maskPhoneForLlm),
+        sponsorOrgName: s.sponsorOrgName,
+        memberName: maybeMaskText(s.memberName, options.maskPhoneForLlm),
+        sponsorshipType: s.sponsorshipType,
+        sponsorshipTypeLabel: SPONSORSHIP_TYPE_LABELS[s.sponsorshipType],
+        status: s.status,
+        statusLabel: SPONSORSHIP_STATUS_LABELS[s.status],
+        cashYuan: s.cashAmountFen !== null ? formatFenAsCny(s.cashAmountFen) : null,
+        itemDescription: maybeMaskText(s.itemDescription, options.maskPhoneForLlm),
+        itemQuantity: maybeMaskText(s.itemQuantity, options.maskPhoneForLlm),
+        estimatedValueYuan:
+          s.estimatedValueFen !== null ? formatFenAsCny(s.estimatedValueFen) : null,
+        receivedAt: s.receivedAt,
+      };
+    });
+
+    const publicitiesForLlm = snap.publicities.map((p) => ({
+      activityTitle: maybeMaskText(p.activityTitle, options.maskPhoneForLlm),
+      channelLabel: PUBLICITY_CHANNEL_LABELS[p.channelType],
+      title: maybeMaskText(p.title, options.maskPhoneForLlm) ?? p.title,
+      publishedAt: p.publishedAt,
+      platformName: maybeMaskText(p.platformName, options.maskPhoneForLlm) ?? p.platformName,
+    }));
+
+    const scopeLabel = args.year ? `${args.year} 年度` : '全部年度';
+    const primaryLinkPath =
+      args.activityId && isUuid(args.activityId)
+        ? `/activities/${args.activityId}`
+        : '/activities';
+
+    const factCards: AiFactCardDto[] = [
+      {
+        title: `${scopeLabel}活动出席与宣传汇总`,
+        subtitle: '本人与委派代表分开计数，实到单位严格去重',
+        metrics: [
+          { label: '活动总数', value: `${snap.activitiesTotal} 场（已结束 ${snap.completedActivitiesCount} 场）` },
+          {
+            label: '实到人次',
+            value: `${att.attendedRecordCount} 人次（本人 ${att.attendedSelfCount} / 委派 ${att.attendedDelegatedCount}）`,
+          },
+          { label: '实到去重单位', value: `${att.attendedUniqueOrgCount} 家` },
+          { label: '实到去重会员', value: `${att.attendedUniqueMemberCount} 人` },
+          { label: '宣传报道', value: `${snap.publicityTotal} 条` },
+        ],
+        linkPath: primaryLinkPath,
+      },
+      {
+        title: `${scopeLabel}企业赞助分开汇总`,
+        subtitle: '资金赞助与年度会费严格分表统计（已排除作废，实物未知估值不填 0）',
+        metrics: [
+          { label: '资金赞助已到账', value: formatFenAsCny(sp.cashReceivedFen) },
+          { label: '资金赞助已承诺', value: formatFenAsCny(sp.cashPledgedFen) },
+          { label: '资金有效合计', value: formatFenAsCny(sp.cashTotalActiveFen) },
+          { label: '资金赞助单位数', value: `${sp.cashSponsorOrgCount} 家` },
+          {
+            label: '实物赞助件数',
+            value: `${sp.inKindCount} 项（已收讫 ${sp.inKindReceivedCount} 项）`,
+          },
+          {
+            label: '实物估值统计',
+            value: `已知 ${sp.inKindKnownValueCount} 项（${formatFenAsCny(sp.inKindKnownValueTotalFen)}）/ 未知 ${sp.inKindUnknownValueCount} 项`,
+          },
+        ],
+        linkPath: '/activities',
+      },
+    ];
+
+    const citations: AiCitationDto[] = [
+      {
+        label: '查看活动、赞助与宣传台账',
+        path: '/activities',
+        entityType: 'ACTIVITY',
+        entityId: null,
+      },
+      ...snap.activities.slice(0, 8).map((a) => ({
+        label: `${a.title}（${a.startDate}）`,
+        path: `/activities/${a.id}`,
+        entityType: 'ACTIVITY' as const,
+        entityId: a.id,
+      })),
+    ];
+
+    return {
+      llmPayload: {
+        year: args.year ?? null,
+        sponsorshipAccountingNote:
+          '资金赞助与年度会费物理分表独立汇总，严禁将资金赞助混入会费应收/实收/收缴率；已作废赞助已排除；实物赞助不抵扣会费，未知估值单独计数绝不填 0。',
+        activitiesTotal: snap.activitiesTotal,
+        completedActivitiesCount: snap.completedActivitiesCount,
+        attendanceStats: {
+          registeredCount: att.registeredCount,
+          attendedRecordCount: att.attendedRecordCount,
+          attendedSelfCount: att.attendedSelfCount,
+          attendedDelegatedCount: att.attendedDelegatedCount,
+          attendedUniqueOrgCount: att.attendedUniqueOrgCount,
+          attendedUniqueMemberCount: att.attendedUniqueMemberCount,
+        },
+        sponsorshipSummary: {
+          cashPledgedYuan: formatFenAsCny(sp.cashPledgedFen),
+          cashReceivedYuan: formatFenAsCny(sp.cashReceivedFen),
+          cashTotalActiveYuan: formatFenAsCny(sp.cashTotalActiveFen),
+          cashSponsorOrgCount: sp.cashSponsorOrgCount,
+          inKindCount: sp.inKindCount,
+          inKindReceivedCount: sp.inKindReceivedCount,
+          inKindKnownValueCount: sp.inKindKnownValueCount,
+          inKindKnownValueTotalYuan: formatFenAsCny(sp.inKindKnownValueTotalFen),
+          inKindUnknownValueCount: sp.inKindUnknownValueCount,
+        },
+        publicityTotal: snap.publicityTotal,
+        publicityByChannel: snap.publicityByChannel,
+        activities: activitiesForLlm,
+        sponsorships: sponsorshipsForLlm,
+        publicities: publicitiesForLlm,
+      },
+      factCards,
+      citations,
+      groundedNumbers,
+      argsSummary: sanitizeSensitiveObject(args),
+    };
+  }
+
+  private async executeQueryServiceRecords(
+    aiActor: ActorContext,
+    rawArgs: Record<string, unknown>,
+    options: AiToolExecutionOptions,
+  ): Promise<AiToolExecutionOutput> {
+    if (!this.deps.servicesService) {
+      return {
+        llmPayload: { error: '来访、诉求与服务成果只读服务未装配' },
+        factCards: [],
+        citations: [],
+        groundedNumbers: [],
+        argsSummary: {},
+      };
+    }
+
+    const parsed = QueryServiceRecordsArgsSchema.safeParse(rawArgs);
+    const args = parsed.success ? parsed.data : {};
+    const limit = args.limit ?? 20;
+
+    const snap = await this.deps.servicesService.getAiReadOnlySnapshot(aiActor, {
+      year: args.year,
+      partyType: args.partyType as ServicePartyType | undefined,
+      requestStatus: args.requestStatus as ServiceRequestStatus | undefined,
+      memberId: args.memberId && isUuid(args.memberId) ? args.memberId : undefined,
+      keyword: args.keyword,
+      limit,
+    });
+
+    const os = snap.outcomesSummary;
+    const groundedNumbers: number[] = [];
+
+    pushFiniteNumbers(groundedNumbers, [
+      snap.visitsTotal,
+      snap.visitsByPartyType.MEMBER,
+      snap.visitsByPartyType.NON_MEMBER,
+      snap.visitsByPartyType.GOVERNMENT,
+      snap.requestsTotal,
+      snap.requestsByPartyType.MEMBER,
+      snap.requestsByPartyType.NON_MEMBER,
+      snap.requestsByPartyType.GOVERNMENT,
+      snap.requestsByStatus.PENDING,
+      snap.requestsByStatus.IN_PROGRESS,
+      snap.requestsByStatus.ON_HOLD,
+      snap.requestsByStatus.TRANSFERRED,
+      snap.requestsByStatus.RESOLVED,
+      snap.requestsByStatus.CLOSED,
+      os.totalOutcomeCount,
+      os.knownAmountOutcomeCount,
+      fenToYuanNumber(os.knownAmountTotalFen),
+      os.unknownAmountOutcomeCount,
+      os.byPartyType.MEMBER.outcomeCount,
+      os.byPartyType.MEMBER.knownAmountOutcomeCount,
+      fenToYuanNumber(os.byPartyType.MEMBER.knownAmountTotalFen),
+      os.byPartyType.MEMBER.unknownAmountOutcomeCount,
+      os.byPartyType.NON_MEMBER.outcomeCount,
+      os.byPartyType.NON_MEMBER.knownAmountOutcomeCount,
+      fenToYuanNumber(os.byPartyType.NON_MEMBER.knownAmountTotalFen),
+      os.byPartyType.NON_MEMBER.unknownAmountOutcomeCount,
+      os.byPartyType.GOVERNMENT.outcomeCount,
+      os.byPartyType.GOVERNMENT.knownAmountOutcomeCount,
+      fenToYuanNumber(os.byPartyType.GOVERNMENT.knownAmountTotalFen),
+      os.byPartyType.GOVERNMENT.unknownAmountOutcomeCount,
+    ]);
+
+    const visitsForLlm = snap.visits.map((v) => ({
+      visitDate: v.visitDate,
+      partyType: v.partyType,
+      partyTypeLabel: SERVICE_PARTY_TYPE_LABELS[v.partyType],
+      partyDisplayName: maybeMaskText(v.partyDisplayName, options.maskPhoneForLlm) ?? v.partyDisplayName,
+      visitorName: maybeMaskText(v.visitorName, options.maskPhoneForLlm) ?? v.visitorName,
+      hostDisplayName: v.hostDisplayName,
+      purpose: maybeMaskText(v.purpose, options.maskPhoneForLlm) ?? v.purpose,
+      convertedToRequest: v.convertedRequestId !== null,
+    }));
+
+    const requestsForLlm = snap.requests.map((r) => {
+      pushFiniteNumbers(groundedNumbers, [r.feedbackRating]);
+      return {
+        title: maybeMaskText(r.title, options.maskPhoneForLlm) ?? r.title,
+        partyType: r.partyType,
+        partyTypeLabel: SERVICE_PARTY_TYPE_LABELS[r.partyType],
+        partyDisplayName: maybeMaskText(r.partyDisplayName, options.maskPhoneForLlm) ?? r.partyDisplayName,
+        status: r.status,
+        statusLabel: SERVICE_REQUEST_STATUS_LABELS[r.status],
+        ownerDisplayName: r.ownerDisplayName,
+        description: maybeMaskText(r.description, options.maskPhoneForLlm) ?? r.description,
+        nextPlan: maybeMaskText(r.nextPlan, options.maskPhoneForLlm),
+        nextFollowUpDate: r.nextFollowUpDate,
+        publicReply: maybeMaskText(r.publicReply, options.maskPhoneForLlm),
+        feedbackRating: r.feedbackRating,
+        feedbackComment: maybeMaskText(r.feedbackComment, options.maskPhoneForLlm),
+      };
+    });
+
+    const outcomesForLlm = snap.outcomes.map((o) => {
+      pushFiniteNumbers(groundedNumbers, [fenToYuanNumber(o.amountFen), o.parties.length]);
+      return {
+        title: maybeMaskText(o.title, options.maskPhoneForLlm) ?? o.title,
+        outcomeDate: o.outcomeDate,
+        categoryLabel: SERVICE_OUTCOME_CATEGORY_LABELS[o.categoryCode],
+        summary: maybeMaskText(o.summary, options.maskPhoneForLlm) ?? o.summary,
+        amountYuan: o.amountFen !== null ? formatFenAsCny(o.amountFen) : null,
+        amountBasis: maybeMaskText(o.amountBasis, options.maskPhoneForLlm),
+        partyCount: o.parties.length,
+        parties: o.parties.map((p) => ({
+          partyTypeLabel: SERVICE_PARTY_TYPE_LABELS[p.partyType],
+          partyDisplayName: maybeMaskText(p.partyDisplayName, options.maskPhoneForLlm) ?? p.partyDisplayName,
+        })),
+      };
+    });
+
+    const scopeLabel = args.year ? `${args.year} 年度` : '全部年度';
+
+    const factCards: AiFactCardDto[] = [
+      {
+        title: `${scopeLabel}来访接待与诉求跟进`,
+        subtitle: '按会员 / 非会员 / 政府三类对象分计，诉求 6 态受控流转（不含内部备注）',
+        metrics: [
+          {
+            label: '来访总数',
+            value: `${snap.visitsTotal} 次（会员 ${snap.visitsByPartyType.MEMBER} / 非会员 ${snap.visitsByPartyType.NON_MEMBER} / 政府 ${snap.visitsByPartyType.GOVERNMENT}）`,
+          },
+          {
+            label: '诉求总数',
+            value: `${snap.requestsTotal} 条（会员 ${snap.requestsByPartyType.MEMBER} / 非会员 ${snap.requestsByPartyType.NON_MEMBER} / 政府 ${snap.requestsByPartyType.GOVERNMENT}）`,
+          },
+          {
+            label: '待受理 / 处理中',
+            value: `${snap.requestsByStatus.PENDING} 条 / ${snap.requestsByStatus.IN_PROGRESS} 条`,
+          },
+          {
+            label: '挂起 / 转办',
+            value: `${snap.requestsByStatus.ON_HOLD} 条 / ${snap.requestsByStatus.TRANSFERRED} 条`,
+          },
+          {
+            label: '已解决 / 已关闭',
+            value: `${snap.requestsByStatus.RESOLVED} 条 / ${snap.requestsByStatus.CLOSED} 条`,
+          },
+        ],
+        linkPath: '/services',
+      },
+      {
+        title: `${scopeLabel}服务成果去重汇总`,
+        subtitle: '同一成果关联多家企业仅计 1 次，未知金额单独列示绝不填 0',
+        metrics: [
+          { label: '去重成果总数', value: `${os.totalOutcomeCount} 项` },
+          {
+            label: '已知金额合计',
+            value: `${formatFenAsCny(os.knownAmountTotalFen)}（${os.knownAmountOutcomeCount} 项）`,
+          },
+          { label: '未知金额成果', value: `${os.unknownAmountOutcomeCount} 项` },
+          {
+            label: '涉会员成果',
+            value: `${os.byPartyType.MEMBER.outcomeCount} 项（${formatFenAsCny(os.byPartyType.MEMBER.knownAmountTotalFen)}）`,
+          },
+          {
+            label: '涉非会员成果',
+            value: `${os.byPartyType.NON_MEMBER.outcomeCount} 项（${formatFenAsCny(os.byPartyType.NON_MEMBER.knownAmountTotalFen)}）`,
+          },
+          {
+            label: '涉政府成果',
+            value: `${os.byPartyType.GOVERNMENT.outcomeCount} 项（${formatFenAsCny(os.byPartyType.GOVERNMENT.knownAmountTotalFen)}）`,
+          },
+        ],
+        linkPath: '/services',
+      },
+    ];
+
+    const citations: AiCitationDto[] = [
+      {
+        label: '查看来访、诉求与服务成果台账',
+        path: '/services',
+        entityType: 'SERVICE',
+        entityId: null,
+      },
+    ];
+
+    return {
+      llmPayload: {
+        year: args.year ?? null,
+        dedupAccountingNote:
+          '服务成果汇总严格按成果项去重，同一项成果关联多家企业或政府部门仅计 1 次且金额绝不翻倍；未知金额成果单独计入 unknownAmountOutcomeCount，绝不填 0。',
+        visitsTotal: snap.visitsTotal,
+        visitsByPartyType: snap.visitsByPartyType,
+        requestsTotal: snap.requestsTotal,
+        requestsByPartyType: snap.requestsByPartyType,
+        requestsByStatus: snap.requestsByStatus,
+        outcomesSummary: {
+          totalOutcomeCount: os.totalOutcomeCount,
+          knownAmountOutcomeCount: os.knownAmountOutcomeCount,
+          knownAmountTotalYuan: formatFenAsCny(os.knownAmountTotalFen),
+          unknownAmountOutcomeCount: os.unknownAmountOutcomeCount,
+          byPartyType: {
+            MEMBER: {
+              outcomeCount: os.byPartyType.MEMBER.outcomeCount,
+              knownAmountOutcomeCount: os.byPartyType.MEMBER.knownAmountOutcomeCount,
+              knownAmountTotalYuan: formatFenAsCny(os.byPartyType.MEMBER.knownAmountTotalFen),
+              unknownAmountOutcomeCount: os.byPartyType.MEMBER.unknownAmountOutcomeCount,
+            },
+            NON_MEMBER: {
+              outcomeCount: os.byPartyType.NON_MEMBER.outcomeCount,
+              knownAmountOutcomeCount: os.byPartyType.NON_MEMBER.knownAmountOutcomeCount,
+              knownAmountTotalYuan: formatFenAsCny(os.byPartyType.NON_MEMBER.knownAmountTotalFen),
+              unknownAmountOutcomeCount: os.byPartyType.NON_MEMBER.unknownAmountOutcomeCount,
+            },
+            GOVERNMENT: {
+              outcomeCount: os.byPartyType.GOVERNMENT.outcomeCount,
+              knownAmountOutcomeCount: os.byPartyType.GOVERNMENT.knownAmountOutcomeCount,
+              knownAmountTotalYuan: formatFenAsCny(os.byPartyType.GOVERNMENT.knownAmountTotalFen),
+              unknownAmountOutcomeCount: os.byPartyType.GOVERNMENT.unknownAmountOutcomeCount,
+            },
+          },
+        },
+        visits: visitsForLlm,
+        requests: requestsForLlm,
+        outcomes: outcomesForLlm,
+      },
+      factCards,
+      citations,
+      groundedNumbers,
+      argsSummary: sanitizeSensitiveObject(args),
     };
   }
 }

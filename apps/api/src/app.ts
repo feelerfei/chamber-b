@@ -149,6 +149,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     duesService,
     statsService,
     workbenchService,
+    activitiesService,
+    servicesService,
   });
   const aiChatService = new AiChatService(
     pool,

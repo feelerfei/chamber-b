@@ -91,6 +91,8 @@ export const AiCitationEntityTypeSchema = z.enum([
   'WORKBENCH',
   'CONFIG',
   'ADMIN_USERS',
+  'ACTIVITY',
+  'SERVICE',
 ]);
 
 export type AiCitationEntityType = z.infer<typeof AiCitationEntityTypeSchema>;

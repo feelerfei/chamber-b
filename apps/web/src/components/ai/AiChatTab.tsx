@@ -27,6 +27,8 @@ const QUICK_PROMPTS: readonly string[] = [
   '2026 年逾期的副会长有哪些',
   '理事长工作台当前有哪些待跟进提醒',
   '查询杨承远（示例）的会费和关联单位',
+  '2026 年活动出席与资金/实物赞助汇总',
+  '今年活动出席、赞助与服务成果汇总',
 ];
 
 interface AiChatTabProps {
@@ -351,7 +353,7 @@ export function AiChatTab({ budgetAllowed, aiEnabled }: AiChatTabProps) {
             <div className="py-10 px-4 text-center space-y-2">
               <div className="text-sm font-semibold text-pine">欢迎使用商会智能只读助手</div>
               <p className="text-xs text-ink-muted max-w-md mx-auto">
-                可点击上方快捷提问，或在下方输入查询需求（如会员档案、历年会费、年度收缴汇总、待催缴提醒）。高危写操作（登记/作废收款、调整应缴、改标准、退会、账号管理、导出）将被自动拦截并引导至正式管理页面。
+                可点击上方快捷提问，或在下方输入查询需求（如会员全景档案、历年会费、年度收缴汇总、待催缴提醒、活动出席与赞助、三类对象来访诉求与去重服务成果）。高危写操作（登记/作废收款或赞助、调整应缴、改标准、批量退会、动态修改角色权限、账号管理、导出）将被自动拦截并引导至正式管理页面。
               </p>
             </div>
           ) : (

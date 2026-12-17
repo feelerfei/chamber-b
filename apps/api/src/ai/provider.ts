@@ -714,7 +714,7 @@ function extractKeywordForMember(prompt: string): string | null {
     if (queryTarget && queryTarget[1]) {
       const candidate = queryTarget[1];
       if (
-        !/(正常|全部|所有|会员|名单|逾期|未缴|已缴|延期|超额|待定|待核实|会费|统计|汇总|工作台|提醒|待跟进|副会长|理事|会长)/.test(
+        !/(正常|全部|所有|会员|名单|逾期|未缴|已缴|延期|超额|待定|待核实|会费|统计|汇总|工作台|提醒|待跟进|副会长|理事|会长|活动|出席|赞助|宣传|来访|接待|诉求|服务|成果|三类|政府|非会员|全景)/.test(
           candidate,
         )
       ) {
@@ -810,8 +810,59 @@ function summarizeToolResults(
           ? `近期沟通记录共 ${comms.length} 条（最近一次 ${comms[0]?.commDate ?? ''}，${comms[0]?.replyTypeLabel ?? ''}）`
           : '暂无缴费沟通记录';
 
+      const m3Parts: string[] = [];
+      const actSum =
+        data.activitiesSummary && typeof data.activitiesSummary === 'object'
+          ? (data.activitiesSummary as Record<string, unknown>)
+          : null;
+      if (actSum) {
+        m3Parts.push(
+          `活动参与：共参加 ${String(actSum.attendedActivityCount ?? 0)} 场活动（实到 ${String(actSum.attendedRecordCount ?? 0)} 人次，其中本人出席 ${String(actSum.attendedSelfCount ?? 0)} 次、委派代表 ${String(actSum.attendedDelegatedCount ?? 0)} 次）`,
+        );
+      }
+      const spSum =
+        data.sponsorshipsSummary && typeof data.sponsorshipsSummary === 'object'
+          ? (data.sponsorshipsSummary as Record<string, unknown>)
+          : null;
+      if (spSum) {
+        m3Parts.push(
+          `企业赞助（与会费分开汇总）：资金赞助已到账 ${String(spSum.cashReceivedYuan ?? '¥0.00')}、已承诺 ${String(spSum.cashPledgedYuan ?? '¥0.00')}，实物赞助 ${String(spSum.inKindCount ?? 0)} 项（未知估值 ${String(spSum.inKindUnknownValueCount ?? 0)} 项）`,
+        );
+      }
+      const svcSum =
+        data.servicesSummary && typeof data.servicesSummary === 'object'
+          ? (data.servicesSummary as Record<string, unknown>)
+          : null;
+      if (svcSum) {
+        m3Parts.push(
+          `商会服务记录：来访 ${String(svcSum.visitsCount ?? 0)} 次，诉求 ${String(svcSum.requestsCount ?? 0)} 条，关联去重服务成果 ${String(svcSum.outcomesCount ?? 0)} 项（已知金额合计 ${String(svcSum.outcomesKnownAmountTotalYuan ?? '¥0.00')}，未知金额 ${String(svcSum.outcomesUnknownAmountCount ?? 0)} 项）`,
+        );
+      }
+      const m3Suffix = m3Parts.length > 0 ? ` ${m3Parts.join('；')}。` : '';
+
       parts.push(
-        `会员「${memberName}」主单位为「${primaryOrgName}」，当前职务：${titleName}，${affText}。历年会费：${duesText}。${commText}。`,
+        `会员「${memberName}」主单位为「${primaryOrgName}」，当前职务：${titleName}，${affText}。历年会费：${duesText}。${commText}。${m3Suffix}`,
+      );
+      continue;
+    }
+
+    if (tm.name === 'query_activities_and_sponsorships') {
+      const yearLabel = data.year ? `${String(data.year)} 年度` : '当前统计范围';
+      const att = (data.attendanceStats ?? {}) as Record<string, unknown>;
+      const sp = (data.sponsorshipSummary ?? {}) as Record<string, unknown>;
+      parts.push(
+        `${yearLabel}共登记活动 ${String(data.activitiesTotal ?? 0)} 场（已结束 ${String(data.completedActivitiesCount ?? 0)} 场），实到 ${String(att.attendedRecordCount ?? 0)} 人次（本人出席 ${String(att.attendedSelfCount ?? 0)} 人次、委派代表 ${String(att.attendedDelegatedCount ?? 0)} 人次），实到去重单位 ${String(att.attendedUniqueOrgCount ?? 0)} 家，宣传报道 ${String(data.publicityTotal ?? 0)} 条。企业赞助（与年度会费分开统计，绝不混入会费）：资金赞助已到账 ${String(sp.cashReceivedYuan ?? '¥0.00')}、已承诺 ${String(sp.cashPledgedYuan ?? '¥0.00')}、有效合计 ${String(sp.cashTotalActiveYuan ?? '¥0.00')}（共 ${String(sp.cashSponsorOrgCount ?? 0)} 家赞助单位）；实物赞助 ${String(sp.inKindCount ?? 0)} 项（已知估值 ${String(sp.inKindKnownValueCount ?? 0)} 项合计 ${String(sp.inKindKnownValueTotalYuan ?? '¥0.00')}，未知估值 ${String(sp.inKindUnknownValueCount ?? 0)} 项，未知不填 0）。`,
+      );
+      continue;
+    }
+
+    if (tm.name === 'query_service_records') {
+      const yearLabel = data.year ? `${String(data.year)} 年度` : '当前统计范围';
+      const vByParty = (data.visitsByPartyType ?? {}) as Record<string, unknown>;
+      const rByStatus = (data.requestsByStatus ?? {}) as Record<string, unknown>;
+      const os = (data.outcomesSummary ?? {}) as Record<string, unknown>;
+      parts.push(
+        `${yearLabel}来访接待共 ${String(data.visitsTotal ?? 0)} 次（会员 ${String(vByParty.MEMBER ?? 0)} 次、非会员 ${String(vByParty.NON_MEMBER ?? 0)} 次、政府 ${String(vByParty.GOVERNMENT ?? 0)} 次）。诉求共 ${String(data.requestsTotal ?? 0)} 条（待受理 ${String(rByStatus.PENDING ?? 0)} 条、处理中 ${String(rByStatus.IN_PROGRESS ?? 0)} 条、挂起 ${String(rByStatus.ON_HOLD ?? 0)} 条、转办 ${String(rByStatus.TRANSFERRED ?? 0)} 条、已解决 ${String(rByStatus.RESOLVED ?? 0)} 条、已关闭 ${String(rByStatus.CLOSED ?? 0)} 条）。多企业关联服务成果严格按项去重后共 ${String(os.totalOutcomeCount ?? 0)} 项，其中已知金额 ${String(os.knownAmountOutcomeCount ?? 0)} 项合计 ${String(os.knownAmountTotalYuan ?? '¥0.00')}，未知金额 ${String(os.unknownAmountOutcomeCount ?? 0)} 项（未知不填 0）。`,
       );
       continue;
     }
@@ -1462,6 +1513,12 @@ export class MockDeterministicAiProvider implements AiProvider {
     const duesStatus = extractDuesStatusFromPrompt(prompt);
     const memberKeyword = extractKeywordForMember(prompt);
     const unitTypeFilter = extractUnitTypeFilterFromPrompt(prompt);
+    const hasActivityOrSponsorshipIntent =
+      /(活动|出席|委派代表|赞助|实物赞助|资金赞助|宣传报道|对外报送)/.test(prompt);
+    const hasServiceIntent =
+      /(来访|接待|诉求|服务成果|服务台账|办过的事|三类对象|政企沟通|融资对接|政策协调|维权解难)/.test(
+        prompt,
+      );
 
     if (
       /(工作台|提醒|待跟进|承诺日|催缴清单|待办|待核实|金额待定|待定状态)/.test(prompt) &&
@@ -1478,6 +1535,47 @@ export class MockDeterministicAiProvider implements AiProvider {
         name: 'get_workbench_reminders',
         argumentsJson: JSON.stringify(args),
       });
+    } else if (memberKeyword && availableToolNames.has('get_member_profile')) {
+      toolCalls.push({
+        id: 'mock_call_profile',
+        name: 'get_member_profile',
+        argumentsJson: JSON.stringify({ keyword: memberKeyword }),
+      });
+    } else if (
+      (hasActivityOrSponsorshipIntent || hasServiceIntent) &&
+      (availableToolNames.has('query_activities_and_sponsorships') ||
+        availableToolNames.has('query_service_records'))
+    ) {
+      if (hasActivityOrSponsorshipIntent && availableToolNames.has('query_activities_and_sponsorships')) {
+        toolCalls.push({
+          id: 'mock_call_activities',
+          name: 'query_activities_and_sponsorships',
+          argumentsJson: JSON.stringify({ year, limit: 20 }),
+        });
+      }
+      if (hasServiceIntent && availableToolNames.has('query_service_records')) {
+        const svcArgs: Record<string, unknown> = { year, limit: 20 };
+        const asksMultiplePartyTypes =
+          /三类|全部对象|会员.*非会员|非会员.*政府|会员.*政府/.test(prompt);
+        if (!asksMultiplePartyTypes) {
+          if (/非会员/.test(prompt)) {
+            svcArgs.partyType = 'NON_MEMBER';
+          } else if (/政府/.test(prompt)) {
+            svcArgs.partyType = 'GOVERNMENT';
+          }
+        }
+        if (/待受理/.test(prompt)) svcArgs.requestStatus = 'PENDING';
+        else if (/处理中/.test(prompt)) svcArgs.requestStatus = 'IN_PROGRESS';
+        else if (/挂起/.test(prompt)) svcArgs.requestStatus = 'ON_HOLD';
+        else if (/转办/.test(prompt)) svcArgs.requestStatus = 'TRANSFERRED';
+        else if (/已解决/.test(prompt)) svcArgs.requestStatus = 'RESOLVED';
+        else if (/已关闭/.test(prompt)) svcArgs.requestStatus = 'CLOSED';
+        toolCalls.push({
+          id: 'mock_call_services',
+          name: 'query_service_records',
+          argumentsJson: JSON.stringify(svcArgs),
+        });
+      }
     } else if (
       /(汇总|统计|应收|实收|收缴率|职务比例|1\/3|概况)/.test(prompt) &&
       availableToolNames.has('get_annual_stats')
@@ -1486,12 +1584,6 @@ export class MockDeterministicAiProvider implements AiProvider {
         id: 'mock_call_stats',
         name: 'get_annual_stats',
         argumentsJson: JSON.stringify({ year }),
-      });
-    } else if (memberKeyword && availableToolNames.has('get_member_profile')) {
-      toolCalls.push({
-        id: 'mock_call_profile',
-        name: 'get_member_profile',
-        argumentsJson: JSON.stringify({ keyword: memberKeyword }),
       });
     } else if (
       (duesStatus !== undefined || /(会费|应缴|台账|缴清|欠费)/.test(prompt)) &&
@@ -1525,7 +1617,7 @@ export class MockDeterministicAiProvider implements AiProvider {
     } else if (/(请问|怎么|如何|流程|说明)/.test(prompt)) {
       return {
         content:
-          '本系统支持只读查询会员档案、历年会费、统计汇总与理事长工作台提醒；涉及登记收款、调整应缴、变更会籍或规则配置等写操作，请前往对应正式管理页面完成。',
+          '本系统支持只读查询会员全景档案、历年会费、统计汇总、理事长工作台提醒、活动出席与赞助及来访诉求与服务成果；涉及登记/作废收款或赞助、调整应缴、变更会籍、动态权限配置或导出等写操作，请前往对应正式管理页面完成。',
         toolCalls: [],
         usage: { promptTokens: 80, completionTokens: 50, cacheHitTokens: 0 },
         model: this.textModel,

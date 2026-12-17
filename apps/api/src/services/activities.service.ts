@@ -184,6 +184,71 @@ export interface ConfirmSponsorshipReceiptResult {
   replayed: boolean;
 }
 
+export interface AiReadOnlyActivitiesQuery {
+  year?: number;
+  activityId?: string;
+  memberId?: string;
+  keyword?: string;
+  limit?: number;
+}
+
+export interface AiReadOnlyActivitiesSnapshot {
+  activitiesTotal: number;
+  completedActivitiesCount: number;
+  attendedActivityCount: number;
+  attendanceStats: ReturnType<typeof computeActivityAttendanceStats>;
+  activities: Array<{
+    id: string;
+    title: string;
+    activityTypeLabel: string;
+    startDate: string;
+    endDate: string | null;
+    location: string | null;
+    status: ActivityStatus;
+    attendanceStats: ReturnType<typeof computeActivityAttendanceStats>;
+    sponsorshipSummary: ReturnType<typeof computeSponsorshipSummary>;
+    publicityCount: number;
+  }>;
+  memberAttendances: Array<{
+    activityId: string;
+    activityTitle: string;
+    startDate: string;
+    memberName: string;
+    organizationName: string;
+    attendanceMode: AttendanceMode;
+    attendeeName: string;
+    delegateRole: string | null;
+    attendanceStatus: AttendanceStatus;
+  }>;
+  sponsorshipSummary: ReturnType<typeof computeSponsorshipSummary>;
+  sponsorshipTotal: number;
+  sponsorships: Array<{
+    id: string;
+    activityId: string | null;
+    activityTitle: string | null;
+    sponsorOrgName: string;
+    memberName: string | null;
+    sponsorshipType: SponsorshipType;
+    cashAmountFen: number | null;
+    itemDescription: string | null;
+    itemQuantity: string | null;
+    estimatedValueFen: number | null;
+    status: SponsorshipStatus;
+    receivedAt: string | null;
+  }>;
+  publicityTotal: number;
+  publicityByChannel: Record<PublicityChannelType, number>;
+  publicities: Array<{
+    id: string;
+    activityId: string | null;
+    activityTitle: string | null;
+    channelType: PublicityChannelType;
+    title: string;
+    publishedAt: string;
+    platformName: string;
+  }>;
+}
+
 function assertValidUuid(value: string, notFoundMessage: string): void {
   if (!isUuid(value)) {
     throw new AppError(404, API_ERROR_CODES.NOT_FOUND, notFoundMessage);
@@ -2451,5 +2516,446 @@ export class ActivitiesService {
     } finally {
       client.release();
     }
+  }
+
+  /**
+   * F8-M3 AI 只读专用活动/出席/赞助/宣传快照（严格只读、SQL 层物理不查询 internal_remark）
+   */
+  async getAiReadOnlySnapshot(
+    actor: ActorContext,
+    query: AiReadOnlyActivitiesQuery,
+  ): Promise<AiReadOnlyActivitiesSnapshot> {
+    requirePermission(actor, 'activities:read');
+
+    const limit = Math.max(1, Math.min(20, query.limit ?? 20));
+    const validActivityId = query.activityId && isUuid(query.activityId) ? query.activityId : undefined;
+    const validMemberId = query.memberId && isUuid(query.memberId) ? query.memberId : undefined;
+    const keyword = query.keyword?.trim() || undefined;
+
+    // 1. 查询匹配的活动列表
+    const actConditions: string[] = [];
+    const actValues: unknown[] = [];
+    if (validActivityId) {
+      actValues.push(validActivityId);
+      actConditions.push(`a.id = $${actValues.length}`);
+    }
+    if (query.year !== undefined) {
+      actValues.push(query.year);
+      actConditions.push(`EXTRACT(YEAR FROM a.start_date)::int = $${actValues.length}`);
+    }
+    if (validMemberId) {
+      actValues.push(validMemberId);
+      actConditions.push(
+        `EXISTS (
+           SELECT 1 FROM activity_attendances aa_m
+           WHERE aa_m.activity_id = a.id AND aa_m.member_id = $${actValues.length}
+         )`,
+      );
+    }
+    if (keyword) {
+      actValues.push(`%${keyword}%`);
+      const idx = actValues.length;
+      actConditions.push(
+        `(a.title ILIKE $${idx} OR COALESCE(a.location, '') ILIKE $${idx} OR COALESCE(a.host_org, '') ILIKE $${idx} OR COALESCE(a.summary, '') ILIKE $${idx})`,
+      );
+    }
+    const actWhere = actConditions.length > 0 ? `WHERE ${actConditions.join(' AND ')}` : '';
+
+    const allMatchedActivitiesRes = await this.pool.query<{
+      id: string;
+      status: ActivityStatus;
+    }>(`SELECT a.id, a.status FROM activities a ${actWhere}`, actValues);
+
+    const allMatchedActivityIds = allMatchedActivitiesRes.rows.map((r) => r.id);
+    const activitiesTotal = allMatchedActivityIds.length;
+    const completedActivitiesCount = allMatchedActivitiesRes.rows.filter(
+      (r) => r.status === 'COMPLETED',
+    ).length;
+
+    const topActivitiesRes = await this.pool.query<ActivityRow>(
+      `SELECT
+         a.id,
+         a.title,
+         a.activity_type_code,
+         d.label AS activity_type_label,
+         to_char(a.start_date, 'YYYY-MM-DD') AS start_date,
+         to_char(a.end_date, 'YYYY-MM-DD') AS end_date,
+         a.location,
+         a.host_org,
+         a.status,
+         a.summary,
+         a.created_at,
+         a.updated_at
+       FROM activities a
+       LEFT JOIN dictionary_items d
+         ON d.dict_type = 'ACTIVITY_TYPE' AND d.code = a.activity_type_code
+       ${actWhere}
+       ORDER BY a.start_date DESC, a.created_at DESC, a.id DESC
+       LIMIT $${actValues.length + 1}`,
+      [...actValues, limit],
+    );
+
+    // 2. 查询出席统计（按活动集合或会员过滤）
+    let allAttRows: AttendanceStatRow[] = [];
+    if (allMatchedActivityIds.length > 0) {
+      if (validMemberId) {
+        const attRes = await this.pool.query<AttendanceStatRow>(
+          `SELECT activity_id, member_id, organization_id, attendance_mode, attendance_status
+           FROM activity_attendances
+           WHERE activity_id = ANY($1::uuid[]) AND member_id = $2`,
+          [allMatchedActivityIds, validMemberId],
+        );
+        allAttRows = attRes.rows;
+      } else {
+        const attRes = await this.pool.query<AttendanceStatRow>(
+          `SELECT activity_id, member_id, organization_id, attendance_mode, attendance_status
+           FROM activity_attendances
+           WHERE activity_id = ANY($1::uuid[])`,
+          [allMatchedActivityIds],
+        );
+        allAttRows = attRes.rows;
+      }
+    }
+
+    const overallAttendanceStats = computeActivityAttendanceStats(
+      allAttRows.map((r) => ({
+        activityId: r.activity_id,
+        memberId: r.member_id,
+        organizationId: r.organization_id,
+        attendanceMode: r.attendance_mode,
+        attendanceStatus: r.attendance_status,
+      })),
+    );
+    const attendedActivityCount = new Set(
+      allAttRows.filter((r) => r.attendance_status === 'ATTENDED').map((r) => r.activity_id),
+    ).size;
+
+    // 3. 当指定 memberId 或 activityId 时，返回出席明细（本人 vs 委派代表）
+    const memberAttendances: AiReadOnlyActivitiesSnapshot['memberAttendances'] = [];
+    if ((validMemberId || validActivityId) && allMatchedActivityIds.length > 0) {
+      const detailConds = [`aa.activity_id = ANY($1::uuid[])`];
+      const detailVals: unknown[] = [allMatchedActivityIds];
+      if (validMemberId) {
+        detailVals.push(validMemberId);
+        detailConds.push(`aa.member_id = $${detailVals.length}`);
+      }
+      const detailAttRes = await this.pool.query<{
+        activity_id: string;
+        activity_title: string;
+        start_date: string;
+        member_name: string;
+        organization_name: string;
+        attendance_mode: AttendanceMode;
+        attendee_name: string;
+        delegate_role: string | null;
+        attendance_status: AttendanceStatus;
+      }>(
+        `SELECT
+           aa.activity_id,
+           a.title AS activity_title,
+           to_char(a.start_date, 'YYYY-MM-DD') AS start_date,
+           p.name AS member_name,
+           o.name AS organization_name,
+           aa.attendance_mode,
+           aa.attendee_name,
+           aa.delegate_role,
+           aa.attendance_status
+         FROM activity_attendances aa
+         JOIN activities a ON a.id = aa.activity_id
+         JOIN members m ON m.id = aa.member_id
+         JOIN persons p ON p.id = m.person_id
+         JOIN organizations o ON o.id = aa.organization_id
+         WHERE ${detailConds.join(' AND ')}
+         ORDER BY a.start_date DESC, aa.created_at DESC
+         LIMIT $${detailVals.length + 1}`,
+        [...detailVals, limit],
+      );
+      for (const r of detailAttRes.rows) {
+        memberAttendances.push({
+          activityId: r.activity_id,
+          activityTitle: r.activity_title,
+          startDate: r.start_date,
+          memberName: r.member_name,
+          organizationName: r.organization_name,
+          attendanceMode: r.attendance_mode,
+          attendeeName: r.attendee_name,
+          delegateRole: r.delegate_role,
+          attendanceStatus: r.attendance_status,
+        });
+      }
+    }
+
+    // 4. 查询企业赞助（SQL 物理不查询 internal_remark，资金与实物分开汇总）
+    const spConds: string[] = [];
+    const spVals: unknown[] = [];
+    if (validActivityId) {
+      spVals.push(validActivityId);
+      spConds.push(`s.activity_id = $${spVals.length}`);
+    }
+    if (query.year !== undefined) {
+      spVals.push(query.year);
+      spConds.push(
+        `EXTRACT(YEAR FROM COALESCE(a.start_date, s.received_at, (s.created_at AT TIME ZONE 'Asia/Shanghai')::date))::int = $${spVals.length}`,
+      );
+    }
+    if (validMemberId) {
+      spVals.push(validMemberId);
+      const idx = spVals.length;
+      spConds.push(
+        `(s.member_id = $${idx} OR s.organization_id IN (SELECT organization_id FROM member_organizations WHERE member_id = $${idx}))`,
+      );
+    }
+    if (keyword) {
+      spVals.push(`%${keyword}%`);
+      const idx = spVals.length;
+      spConds.push(
+        `(COALESCE(o.name, s.external_sponsor_name, '') ILIKE $${idx} OR COALESCE(a.title, '') ILIKE $${idx} OR COALESCE(p.name, '') ILIKE $${idx} OR COALESCE(s.item_description, '') ILIKE $${idx})`,
+      );
+    }
+    const spWhere = spConds.length > 0 ? `WHERE ${spConds.join(' AND ')}` : '';
+
+    const [spSummaryRes, spListRes] = await Promise.all([
+      this.pool.query<SponsorshipSummaryRow>(
+        `SELECT
+           s.activity_id,
+           COALESCE('org:' || s.organization_id::text, 'ext:' || btrim(s.external_sponsor_name)) AS sponsor_key,
+           s.sponsorship_type,
+           s.status,
+           s.cash_amount_fen::text AS cash_amount_fen,
+           s.estimated_value_fen::text AS estimated_value_fen
+         FROM activity_sponsorships s
+         LEFT JOIN activities a ON a.id = s.activity_id
+         LEFT JOIN organizations o ON o.id = s.organization_id
+         LEFT JOIN members m ON m.id = s.member_id
+         LEFT JOIN persons p ON p.id = m.person_id
+         ${spWhere}`,
+        spVals,
+      ),
+      this.pool.query<{
+        id: string;
+        activity_id: string | null;
+        activity_title: string | null;
+        sponsor_org_name: string;
+        member_name: string | null;
+        sponsorship_type: SponsorshipType;
+        cash_amount_fen: string | null;
+        item_description: string | null;
+        item_quantity: string | null;
+        estimated_value_fen: string | null;
+        status: SponsorshipStatus;
+        received_at: string | null;
+      }>(
+        `SELECT
+           s.id,
+           s.activity_id,
+           a.title AS activity_title,
+           COALESCE(o.name, s.external_sponsor_name, '未知单位') AS sponsor_org_name,
+           p.name AS member_name,
+           s.sponsorship_type,
+           s.cash_amount_fen::text AS cash_amount_fen,
+           s.item_description,
+           s.item_quantity,
+           s.estimated_value_fen::text AS estimated_value_fen,
+           s.status,
+           to_char(s.received_at, 'YYYY-MM-DD') AS received_at
+         FROM activity_sponsorships s
+         LEFT JOIN activities a ON a.id = s.activity_id
+         LEFT JOIN organizations o ON o.id = s.organization_id
+         LEFT JOIN members m ON m.id = s.member_id
+         LEFT JOIN persons p ON p.id = m.person_id
+         ${spWhere}
+         ORDER BY s.created_at DESC, s.id DESC
+         LIMIT $${spVals.length + 1}`,
+        [...spVals, limit],
+      ),
+    ]);
+
+    const overallSponsorshipSummary = computeSponsorshipSummary(
+      spSummaryRes.rows.map((r) => ({
+        sponsorKey: r.sponsor_key,
+        sponsorshipType: r.sponsorship_type,
+        status: r.status,
+        cashAmountFen: r.cash_amount_fen !== null ? Number(r.cash_amount_fen) : null,
+        estimatedValueFen: r.estimated_value_fen !== null ? Number(r.estimated_value_fen) : null,
+      })),
+    );
+
+    // 5. 查询宣传报道
+    const pubConds: string[] = [];
+    const pubVals: unknown[] = [];
+    if (validActivityId) {
+      pubVals.push(validActivityId);
+      pubConds.push(`ap.activity_id = $${pubVals.length}`);
+    }
+    if (query.year !== undefined) {
+      pubVals.push(query.year);
+      pubConds.push(`EXTRACT(YEAR FROM ap.published_at)::int = $${pubVals.length}`);
+    }
+    if (validMemberId) {
+      if (allMatchedActivityIds.length > 0) {
+        pubVals.push(allMatchedActivityIds);
+        pubConds.push(`ap.activity_id = ANY($${pubVals.length}::uuid[])`);
+      } else {
+        pubConds.push('FALSE');
+      }
+    }
+    if (keyword) {
+      pubVals.push(`%${keyword}%`);
+      const idx = pubVals.length;
+      pubConds.push(
+        `(ap.title ILIKE $${idx} OR ap.platform_name ILIKE $${idx} OR COALESCE(a.title, '') ILIKE $${idx})`,
+      );
+    }
+    const pubWhere = pubConds.length > 0 ? `WHERE ${pubConds.join(' AND ')}` : '';
+
+    const [pubChanRes, pubListRes] = await Promise.all([
+      this.pool.query<{ channel_type: PublicityChannelType; cnt: string }>(
+        `SELECT ap.channel_type, COUNT(*)::text AS cnt
+         FROM activity_publicities ap
+         LEFT JOIN activities a ON a.id = ap.activity_id
+         ${pubWhere}
+         GROUP BY ap.channel_type`,
+        pubVals,
+      ),
+      this.pool.query<{
+        id: string;
+        activity_id: string | null;
+        activity_title: string | null;
+        channel_type: PublicityChannelType;
+        title: string;
+        published_at: string;
+        platform_name: string;
+      }>(
+        `SELECT
+           ap.id,
+           ap.activity_id,
+           a.title AS activity_title,
+           ap.channel_type,
+           ap.title,
+           to_char(ap.published_at, 'YYYY-MM-DD') AS published_at,
+           ap.platform_name
+         FROM activity_publicities ap
+         LEFT JOIN activities a ON a.id = ap.activity_id
+         ${pubWhere}
+         ORDER BY ap.published_at DESC, ap.created_at DESC
+         LIMIT $${pubVals.length + 1}`,
+        [...pubVals, limit],
+      ),
+    ]);
+
+    const publicityByChannel: Record<PublicityChannelType, number> = {
+      WECHAT_OFFICIAL: 0,
+      WEBSITE: 0,
+      MEDIA: 0,
+      GOV_REPORT: 0,
+      OTHER: 0,
+    };
+    let publicityTotal = 0;
+    for (const row of pubChanRes.rows) {
+      const cnt = Number(row.cnt);
+      if ((PUBLICITY_CHANNEL_TYPES as readonly string[]).includes(row.channel_type)) {
+        publicityByChannel[row.channel_type] = cnt;
+      }
+      publicityTotal += cnt;
+    }
+
+    // 6. 为 topActivities 聚合单场出席与赞助摘要
+    const topActIds = topActivitiesRes.rows.map((r) => r.id);
+    const attByAct = new Map<string, AttendanceStatRow[]>();
+    const spByAct = new Map<string, SponsorshipSummaryRow[]>();
+    const pubCountByAct = new Map<string, number>();
+
+    for (const r of allAttRows) {
+      const list = attByAct.get(r.activity_id) ?? [];
+      list.push(r);
+      attByAct.set(r.activity_id, list);
+    }
+    for (const r of spSummaryRes.rows) {
+      if (!r.activity_id) continue;
+      const list = spByAct.get(r.activity_id) ?? [];
+      list.push(r);
+      spByAct.set(r.activity_id, list);
+    }
+    if (topActIds.length > 0) {
+      const actPubRes = await this.pool.query<{ activity_id: string; cnt: string }>(
+        `SELECT activity_id, COUNT(*)::text AS cnt
+         FROM activity_publicities
+         WHERE activity_id = ANY($1::uuid[])
+         GROUP BY activity_id`,
+        [topActIds],
+      );
+      for (const r of actPubRes.rows) {
+        pubCountByAct.set(r.activity_id, Number(r.cnt));
+      }
+    }
+
+    const activities = topActivitiesRes.rows.map((row) => {
+      const aRows = attByAct.get(row.id) ?? [];
+      const sRows = spByAct.get(row.id) ?? [];
+      return {
+        id: row.id,
+        title: row.title,
+        activityTypeLabel: row.activity_type_label ?? row.activity_type_code,
+        startDate: row.start_date,
+        endDate: row.end_date,
+        location: row.location,
+        status: row.status,
+        attendanceStats: computeActivityAttendanceStats(
+          aRows.map((r) => ({
+            activityId: r.activity_id,
+            memberId: r.member_id,
+            organizationId: r.organization_id,
+            attendanceMode: r.attendance_mode,
+            attendanceStatus: r.attendance_status,
+          })),
+        ),
+        sponsorshipSummary: computeSponsorshipSummary(
+          sRows.map((r) => ({
+            sponsorKey: r.sponsor_key,
+            sponsorshipType: r.sponsorship_type,
+            status: r.status,
+            cashAmountFen: r.cash_amount_fen !== null ? Number(r.cash_amount_fen) : null,
+            estimatedValueFen: r.estimated_value_fen !== null ? Number(r.estimated_value_fen) : null,
+          })),
+        ),
+        publicityCount: pubCountByAct.get(row.id) ?? 0,
+      };
+    });
+
+    return {
+      activitiesTotal,
+      completedActivitiesCount,
+      attendedActivityCount,
+      attendanceStats: overallAttendanceStats,
+      activities,
+      memberAttendances,
+      sponsorshipSummary: overallSponsorshipSummary,
+      sponsorshipTotal: spSummaryRes.rows.length,
+      sponsorships: spListRes.rows.map((r) => ({
+        id: r.id,
+        activityId: r.activity_id,
+        activityTitle: r.activity_title,
+        sponsorOrgName: r.sponsor_org_name,
+        memberName: r.member_name,
+        sponsorshipType: r.sponsorship_type,
+        cashAmountFen: r.cash_amount_fen !== null ? Number(r.cash_amount_fen) : null,
+        itemDescription: r.item_description,
+        itemQuantity: r.item_quantity,
+        estimatedValueFen: r.estimated_value_fen !== null ? Number(r.estimated_value_fen) : null,
+        status: r.status,
+        receivedAt: r.received_at,
+      })),
+      publicityTotal,
+      publicityByChannel,
+      publicities: pubListRes.rows.map((r) => ({
+        id: r.id,
+        activityId: r.activity_id,
+        activityTitle: r.activity_title,
+        channelType: r.channel_type,
+        title: r.title,
+        publishedAt: r.published_at,
+        platformName: r.platform_name,
+      })),
+    };
   }
 }
