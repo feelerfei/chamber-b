@@ -17,6 +17,8 @@ import { DuesExportService } from '../src/services/dues-export.service.js';
 import { DuesService } from '../src/services/dues.service.js';
 import { ImportsService } from '../src/services/imports.service.js';
 import { MembersService } from '../src/services/members.service.js';
+import { RolesService } from '../src/services/roles.service.js';
+import { WithdrawalCandidatesService } from '../src/services/withdrawal-candidates.service.js';
 import type { StorageAdapter } from '../src/storage/storage-adapter.js';
 
 const UUID_1 = '11111111-1111-4111-8111-111111111111';
@@ -39,8 +41,8 @@ const CHAIR_WEB_ACTOR: ActorContext = {
   userAgent: 'vitest-t21',
 };
 
-describe('T21 G3-01 Full Service-Layer assertNonAiChannel Defense (32 methods across all 8 services)', () => {
-  it('blocks AI_ASSISTANT actor with full COUNCIL_CHAIR permissions BEFORE touching DB or storage across all 32 write/delete/export/auth-mutation methods', async () => {
+describe('T21/T26 Full Service-Layer assertNonAiChannel Defense (34 methods across all 10 services)', () => {
+  it('blocks AI_ASSISTANT actor with full COUNCIL_CHAIR permissions BEFORE touching DB or storage across all 34 write/delete/export/auth-mutation methods', async () => {
     const aiActor = createAiReadOnlyActor(CHAIR_WEB_ACTOR);
 
     const connectSpy = vi.fn().mockImplementation(() => {
@@ -73,6 +75,12 @@ describe('T21 G3-01 Full Service-Layer assertNonAiChannel Defense (32 methods ac
     const configService = new ConfigService(mockPool, auditService);
     const adminUsersService = new AdminUsersService(mockPool, env, auditService);
     const importsService = new ImportsService(mockPool, auditService);
+    const rolesService = new RolesService(mockPool, auditService);
+    const withdrawalCandidatesService = new WithdrawalCandidatesService(
+      mockPool,
+      membersService,
+      auditService,
+    );
     const authService = new AuthService(mockPool, env, auditService);
     const aiUsageService = new AiUsageService(mockPool, auditService, mockProvider);
     const aiDraftsService = new AiDraftsService(
@@ -347,9 +355,29 @@ describe('T21 G3-01 Full Service-Layer assertNonAiChannel Defense (32 methods ac
         name: 'ImportsService.confirmBatch',
         run: () => importsService.confirmBatch(aiActor, UUID_1),
       },
+
+      // 9. RolesService (1 M3 method)
+      {
+        name: 'RolesService.updateRolePermissions',
+        run: () =>
+          rolesService.updateRolePermissions(aiActor, 'VICE_PRESIDENT', {
+            permissions: ['stats:read'],
+            reason: 'AI 越权修改角色权限（示例）',
+          }),
+      },
+
+      // 10. WithdrawalCandidatesService (1 M3 method)
+      {
+        name: 'WithdrawalCandidatesService.reviewWithdrawalCandidate',
+        run: () =>
+          withdrawalCandidatesService.reviewWithdrawalCandidate(aiActor, UUID_1, {
+            action: 'CONFIRM_WITHDRAW',
+            reason: 'AI 越权退会确认（示例）',
+          }),
+      },
     ];
 
-    expect(invocations).toHaveLength(32);
+    expect(invocations).toHaveLength(34);
 
     for (const item of invocations) {
       let caught: unknown;

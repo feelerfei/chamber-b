@@ -2,6 +2,7 @@ import {
   API_ERROR_CODES,
   AuthUserDtoSchema,
   CaptchaResponseDataSchema,
+  resolveDefaultRouteForPermissions,
   type AuthUserDto,
   type CaptchaResponseData,
   type ChangePasswordRequest,
@@ -511,7 +512,7 @@ export class AuthService {
         roleName: user.role_name,
         status: user.status,
         permissions,
-        defaultRoute: user.default_route,
+        defaultRoute: resolveDefaultRouteForPermissions(permissions),
         lastLoginAt: loginTimeRes.rows[0]?.last_login_at.toISOString() ?? null,
       });
 
@@ -613,7 +614,7 @@ export class AuthService {
       displayName: row.display_name,
       roleCode: row.role_code,
       roleName: row.role_name,
-      defaultRoute: row.default_route,
+      defaultRoute: resolveDefaultRouteForPermissions(permissions),
       permissions,
       sessionId: row.session_id,
       csrfSecret: row.csrf_secret,

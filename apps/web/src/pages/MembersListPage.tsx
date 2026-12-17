@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Search,
   UserPlus,
+  UserX,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -53,6 +54,7 @@ export function MembersListPage() {
 
   const canWrite = hasPermission('members:write');
   const canReadPhone = hasPermission('members:read_phone');
+  const canReviewWithdrawal = hasPermission('members:withdrawal_review');
 
   const parseMissingParam = (raw: string | null): 'all' | 'true' | 'false' =>
     raw === 'true' ? 'true' : raw === 'false' ? 'false' : 'all';
@@ -297,6 +299,16 @@ export function MembersListPage() {
                 <Filter className="w-3.5 h-3.5 text-pine" aria-hidden="true" />
                 筛选
               </button>
+              {canReviewWithdrawal ? (
+                <Link
+                  to="/members/withdrawal-candidates"
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 hover:bg-amber-100"
+                >
+                  <UserX className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">退会候选</span>
+                  <span className="sm:hidden">候选</span>
+                </Link>
+              ) : null}
               {canWrite ? (
                 <button
                   type="button"
@@ -459,6 +471,16 @@ export function MembersListPage() {
           ) : items.length === 0 ? (
             <div className="p-8 text-center space-y-2">
               <div className="text-sm text-ink-muted">暂无符合条件的会员档案</div>
+              {canReviewWithdrawal ? (
+                <Link
+                  to="/members/withdrawal-candidates"
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 hover:bg-amber-100"
+                >
+                  <UserX className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">退会候选</span>
+                  <span className="sm:hidden">候选</span>
+                </Link>
+              ) : null}
               {canWrite ? (
                 <button
                   type="button"

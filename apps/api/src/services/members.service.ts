@@ -1498,6 +1498,7 @@ export class MembersService {
     actor: ActorContext,
     memberId: string,
     input: ChangeMemberStatusRequest,
+    txClient?: PoolClient,
   ): Promise<MemberDetailDto> {
     requirePermission(actor, 'members:status_change');
     assertNonAiChannel(actor);
@@ -1506,9 +1507,12 @@ export class MembersService {
     }
 
     const reason = input.reason.trim();
-    const client = await this.pool.connect();
+    const ownTransaction = !txClient;
+    const client = txClient ?? (await this.pool.connect());
     try {
-      await client.query('BEGIN');
+      if (ownTransaction) {
+        await client.query('BEGIN');
+      }
 
       const targetRes = await client.query<{
         id: string;
@@ -1582,13 +1586,19 @@ export class MembersService {
       });
 
       const detail = await this.loadMemberDetail(client, actor, memberId);
-      await client.query('COMMIT');
+      if (ownTransaction) {
+        await client.query('COMMIT');
+      }
       return detail;
     } catch (error) {
-      await client.query('ROLLBACK');
+      if (ownTransaction) {
+        await client.query('ROLLBACK');
+      }
       throw error;
     } finally {
-      client.release();
+      if (ownTransaction) {
+        client.release();
+      }
     }
   }
 

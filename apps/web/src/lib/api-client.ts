@@ -1,6 +1,7 @@
 import type {
   AddOrganizationContactRequest,
   AdjustDuesAmountRequest,
+  AdminRolesResponseData,
   AdminUserDto,
   AiChatRequest,
   AiChatResponseData,
@@ -49,6 +50,7 @@ import type {
   ResetAdminUserPasswordRequest,
   SaveImportDecisionsRequest,
   StatsOverviewResponseData,
+  SystemRoleCode,
   UpdateAdminUserRequest,
   UpdateDictionaryItemsRequest,
   UpdateDuesDeferralRequest,
@@ -56,10 +58,15 @@ import type {
   UpdateDuesPendingVerifyRequest,
   UpdateMemberRequest,
   UpdateQualificationRequest,
+  UpdateRolePermissionsRequest,
+  UpdateRolePermissionsResponseData,
   UpdateSystemConfigsRequest,
   UpsertDuesRuleSetRequest,
   UpsertMemberOrganizationRequest,
   VoidDuesPaymentRequest,
+  WithdrawalCandidatesResponseData,
+  WithdrawalDecisionRequest,
+  WithdrawalDecisionResponseData,
   WorkbenchRemindersResponseData,
 } from '@chamber/contracts';
 
@@ -336,6 +343,45 @@ export const adminUsersApi = {
   ): Promise<{ reset: boolean; userId: string }> {
     return apiRequest<{ reset: boolean; userId: string }>(
       `/api/v1/admin/users/${encodeURIComponent(userId)}/reset-password`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
+  },
+};
+
+export const adminRolesApi = {
+  list(): Promise<AdminRolesResponseData> {
+    return apiRequest<AdminRolesResponseData>('/api/v1/admin/roles');
+  },
+  updatePermissions(
+    roleCode: SystemRoleCode,
+    payload: UpdateRolePermissionsRequest,
+  ): Promise<UpdateRolePermissionsResponseData> {
+    return apiRequest<UpdateRolePermissionsResponseData>(
+      `/api/v1/admin/roles/${encodeURIComponent(roleCode)}/permissions`,
+      {
+        method: 'PUT',
+        body: payload,
+      },
+    );
+  },
+};
+
+export const withdrawalCandidatesApi = {
+  list(params: { asOfYear?: number } = {}): Promise<WithdrawalCandidatesResponseData> {
+    const qs = buildQueryString({ asOfYear: params.asOfYear });
+    return apiRequest<WithdrawalCandidatesResponseData>(
+      `/api/v1/members/withdrawal-candidates${qs}`,
+    );
+  },
+  decide(
+    memberId: string,
+    payload: WithdrawalDecisionRequest,
+  ): Promise<WithdrawalDecisionResponseData> {
+    return apiRequest<WithdrawalDecisionResponseData>(
+      `/api/v1/members/withdrawal-candidates/${encodeURIComponent(memberId)}/decision`,
       {
         method: 'POST',
         body: payload,

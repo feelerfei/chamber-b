@@ -1,4 +1,4 @@
-import type { WithdrawalReviewAction } from '@chamber/domain';
+import type { PermissionCode, WithdrawalReviewAction } from '@chamber/domain';
 import { z } from 'zod';
 import {
   DuesStatusSchema,
@@ -16,6 +16,47 @@ export const WITHDRAWAL_REVIEW_ACTION_LABELS: Readonly<Record<WithdrawalReviewAc
   CONFIRM_WITHDRAW: '确认办理退会',
   DEFER_REVIEW: '暂缓观察',
 };
+
+/**
+ * 动态权限配置涉及的敏感字段/敏感通道权限（变更时立即吊销目标角色在线会话，DEC-26）。
+ */
+export const SENSITIVE_ROLE_PERMISSIONS: readonly PermissionCode[] = [
+  'members:read_phone',
+  'dues:read_full',
+  'dues:read_finance',
+  'dues:export_full',
+  'dues:export_finance',
+  'sponsorships:finance',
+  'ai:use',
+] as const;
+
+/**
+ * 按角色当前实际权限集合动态推导默认落地页路由（Spec 06 §2.2.3，DEC-26）：
+ * 优先级：workbench:read -> /workbench > stats:read -> /stats >
+ * dues:read_full|dues:read_finance -> /dues > members:read -> /members >
+ * activities:read -> /activities > services:read -> /services >
+ * 其余获权治理模块 > /no-access。
+ */
+export function resolveDefaultRouteForPermissions(
+  permissions: readonly PermissionCode[],
+): string {
+  const permSet = new Set<PermissionCode>(permissions);
+  if (permSet.has('workbench:read')) return '/workbench';
+  if (permSet.has('stats:read')) return '/stats';
+  if (permSet.has('dues:read_full') || permSet.has('dues:read_finance')) return '/dues';
+  if (permSet.has('members:read')) return '/members';
+  if (permSet.has('activities:read')) return '/activities';
+  if (permSet.has('services:read')) return '/services';
+  if (permSet.has('sponsorships:finance')) return '/activities';
+  if (permSet.has('members:withdrawal_review')) return '/members/withdrawal-candidates';
+  if (permSet.has('roles:manage')) return '/admin/roles';
+  if (permSet.has('users:manage')) return '/admin/users';
+  if (permSet.has('config:manage')) return '/config';
+  if (permSet.has('audit:read')) return '/admin/audit-logs';
+  if (permSet.has('members:import')) return '/imports';
+  if (permSet.has('ai:use')) return '/ai';
+  return '/no-access';
+}
 
 const OptionalIsoDate = z
   .union([IsoDateSchema, z.literal(''), z.null()])

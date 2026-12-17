@@ -47,6 +47,8 @@ export function ConfigPage() {
     titleRatioDivisor: string;
     importAllowBlankTitle: boolean;
     sensitiveKeywordsText: string;
+    withdrawalConsecutiveYears: string;
+    withdrawalRequireZeroPaid: boolean;
   } | null>(null);
 
   const dictQuery = useQuery({
@@ -120,6 +122,13 @@ export function ConfigPage() {
       '手机',
       '电话',
     ]).join('、'),
+    withdrawalConsecutiveYears: String(
+      readConfigValue<number>('withdrawal_candidate_consecutive_years', 2),
+    ),
+    withdrawalRequireZeroPaid: readConfigValue<boolean>(
+      'withdrawal_candidate_require_zero_paid',
+      true,
+    ),
   };
 
   const updateDictRows = (
@@ -147,6 +156,7 @@ export function ConfigPage() {
     e.preventDefault();
     const leadDays = Number(currentSysForm.defaultReminderLeadDays);
     const ratioDivisor = Number(currentSysForm.titleRatioDivisor);
+    const withdrawalYears = Number(currentSysForm.withdrawalConsecutiveYears);
     const sensitiveKeywords = parseCommaList(currentSysForm.sensitiveKeywordsText);
 
     if (!Number.isInteger(leadDays) || leadDays < 0 || leadDays > 365) {
@@ -155,6 +165,10 @@ export function ConfigPage() {
     }
     if (!Number.isInteger(ratioDivisor) || ratioDivisor < 2 || ratioDivisor > 10) {
       setBannerError('职务比例上限除数须为 2 至 10 之间的整数');
+      return;
+    }
+    if (!Number.isInteger(withdrawalYears) || withdrawalYears < 2 || withdrawalYears > 5) {
+      setBannerError('欠费退会候选连续无故逾期年数须为 2 至 5 之间的整数');
       return;
     }
     if (sensitiveKeywords.length === 0) {
@@ -168,6 +182,8 @@ export function ConfigPage() {
         title_ratio_divisor: ratioDivisor,
         import_allow_blank_title: currentSysForm.importAllowBlankTitle,
         import_sensitive_header_keywords: sensitiveKeywords,
+        withdrawal_candidate_consecutive_years: withdrawalYears,
+        withdrawal_candidate_require_zero_paid: currentSysForm.withdrawalRequireZeroPaid,
       },
     });
   };
@@ -504,6 +520,51 @@ export function ConfigPage() {
                   多个关键词用顿号或逗号分隔，命中时跳过整列并提示经办人脱敏
                 </span>
               </label>
+
+              <div className="rounded-lg border border-warm-border bg-warm-paper/45 p-3.5 space-y-3">
+                <div className="font-semibold text-pine">
+                  欠费退会候选筛选口径（DEC-27 · 仅筛选候选，绝不自动退会）
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="block space-y-1">
+                    <span className="font-medium text-ink">连续无故逾期自然年数</span>
+                    <input
+                      type="number"
+                      min={2}
+                      max={5}
+                      value={currentSysForm.withdrawalConsecutiveYears}
+                      onChange={(e) =>
+                        setSysDraft({
+                          ...currentSysForm,
+                          withdrawalConsecutiveYears: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
+                    />
+                    <span className="text-[11px] text-ink-muted">默认 2 年（支持 2–5 年）</span>
+                  </label>
+
+                  <label className="flex items-start gap-2 rounded-lg border border-warm-border bg-white p-2.5 cursor-pointer self-start sm:mt-5">
+                    <input
+                      type="checkbox"
+                      checked={currentSysForm.withdrawalRequireZeroPaid}
+                      onChange={(e) =>
+                        setSysDraft({
+                          ...currentSysForm,
+                          withdrawalRequireZeroPaid: e.target.checked,
+                        })
+                      }
+                      className="mt-0.5 accent-pine"
+                    />
+                    <div className="space-y-0.5">
+                      <div className="font-medium text-ink">仅纳入有效实收严格为 0 的年度</div>
+                      <div className="text-[11px] text-ink-muted">
+                        默认开启（最保守口径）；关闭后有部分实收但仍逾期未清的年度也会计入
+                      </div>
+                    </div>
+                  </label>
+                </div>
+              </div>
 
               <div className="pt-2">
                 <button

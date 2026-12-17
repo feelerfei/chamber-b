@@ -20,7 +20,9 @@ import { registerConfigRoutes } from './routes/config.routes.js';
 import { registerDuesRoutes } from './routes/dues.routes.js';
 import { registerImportRoutes } from './routes/imports.routes.js';
 import { registerMemberRoutes } from './routes/members.routes.js';
+import { registerRolesRoutes } from './routes/roles.routes.js';
 import { registerStatsRoutes } from './routes/stats.routes.js';
+import { registerWithdrawalCandidateRoutes } from './routes/withdrawal-candidates.routes.js';
 import { registerWorkbenchRoutes } from './routes/workbench.routes.js';
 import { AppError } from './security/errors.js';
 import { MAX_ATTACHMENT_SIZE_BYTES } from './security/file-validation.js';
@@ -36,7 +38,9 @@ import { DuesExportService } from './services/dues-export.service.js';
 import { DuesService } from './services/dues.service.js';
 import { ImportsService } from './services/imports.service.js';
 import { MembersService } from './services/members.service.js';
+import { RolesService } from './services/roles.service.js';
 import { StatsService } from './services/stats.service.js';
+import { WithdrawalCandidatesService } from './services/withdrawal-candidates.service.js';
 import { WorkbenchService } from './services/workbench.service.js';
 import { LocalDiskStorage } from './storage/local-disk-storage.js';
 import type { StorageAdapter } from './storage/storage-adapter.js';
@@ -119,10 +123,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const auditService = new AuditService(pool);
   const authService = new AuthService(pool, env, auditService);
   const adminUsersService = new AdminUsersService(pool, env, auditService);
+  const rolesService = new RolesService(pool, auditService);
   const configService = new ConfigService(pool, auditService);
   const duesService = new DuesService(pool, auditService);
   const duesExportService = new DuesExportService(pool, auditService);
   const membersService = new MembersService(pool, storage, auditService);
+  const withdrawalCandidatesService = new WithdrawalCandidatesService(
+    pool,
+    membersService,
+    auditService,
+  );
   const importsService = new ImportsService(pool, auditService);
   const workbenchService = new WorkbenchService(pool);
   const statsService = new StatsService(pool);
@@ -265,10 +275,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   registerAuthRoutes(app, authService, env);
   registerAdminUserRoutes(app, adminUsersService, security);
+  registerRolesRoutes(app, rolesService, security);
   registerAuditLogRoutes(app, auditService, security);
   registerConfigRoutes(app, configService, aiUsageService, security);
   registerAiRoutes(app, aiUsageService, aiChatService, aiDraftsService, security);
   registerDuesRoutes(app, duesService, duesExportService, security);
+  // 静态前缀 /api/v1/members/withdrawal-candidates 注册在 /api/v1/members/:id 之前
+  registerWithdrawalCandidateRoutes(app, withdrawalCandidatesService, security);
   registerMemberRoutes(app, membersService, security);
   registerImportRoutes(app, importsService, security);
   registerWorkbenchRoutes(app, workbenchService, security);

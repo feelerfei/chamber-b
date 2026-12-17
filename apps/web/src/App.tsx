@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './lib/AuthProvider';
 import { useAuth } from './lib/auth-context';
 import { AdminAuditLogsPage } from './pages/AdminAuditLogsPage';
+import { AdminRolesPage } from './pages/AdminRolesPage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
 import { ConfigPage } from './pages/ConfigPage';
 import { DuesAssessmentDetailPage } from './pages/DuesAssessmentDetailPage';
@@ -14,6 +15,7 @@ import { MemberDetailPage } from './pages/MemberDetailPage';
 import { MembersListPage } from './pages/MembersListPage';
 import { NoAccessPage } from './pages/NoAccessPage';
 import { StatsPage } from './pages/StatsPage';
+import { WithdrawalCandidatesPage } from './pages/WithdrawalCandidatesPage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
 
 const AiAssistantPage = lazy(() =>
@@ -111,6 +113,14 @@ export function App() {
             }
           />
           <Route
+            path="/members/withdrawal-candidates"
+            element={
+              <RequirePermission anyOf={['members:withdrawal_review']}>
+                <WithdrawalCandidatesPage />
+              </RequirePermission>
+            }
+          />
+          <Route
             path="/members/:id"
             element={
               <RequirePermission anyOf={['members:read']}>
@@ -163,6 +173,14 @@ export function App() {
             element={
               <RequirePermission anyOf={['users:manage']}>
                 <AdminUsersPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/admin/roles"
+            element={
+              <RequirePermission anyOf={['roles:manage']}>
+                <AdminRolesPage />
               </RequirePermission>
             }
           />
