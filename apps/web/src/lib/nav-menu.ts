@@ -2,6 +2,7 @@ import type { PermissionCode } from '@chamber/contracts';
 import {
   BarChart3,
   Briefcase,
+  CalendarDays,
   FileSpreadsheet,
   ReceiptText,
   ScrollText,
@@ -57,6 +58,12 @@ export const NAV_MENU_ITEMS: readonly NavMenuItem[] = [
     label: '会费台账',
     icon: ReceiptText,
     anyPermissions: ['dues:read_full', 'dues:read_finance'],
+  },
+  {
+    to: '/activities',
+    label: '活动与赞助',
+    icon: CalendarDays,
+    anyPermissions: ['activities:read', 'sponsorships:finance'],
   },
   {
     to: '/stats',

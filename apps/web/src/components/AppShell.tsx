@@ -1,6 +1,7 @@
 import { KeyRound, Landmark, LogOut, Menu, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
+import { resolveActivitiesPageView } from '../lib/activities-ui';
 import { useAuth } from '../lib/auth-context';
 import { NAV_MENU_ITEMS } from '../lib/nav-menu';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
@@ -45,6 +46,9 @@ export function AppShell({ title, subtitle, children }: AppShellProps) {
   const visibleItems = NAV_MENU_ITEMS.filter((item) =>
     hasAnyPermission(item.anyPermissions),
   );
+  const activitiesNavLabel = user
+    ? resolveActivitiesPageView(user.permissions).navLabel
+    : '活动与赞助';
 
   const renderBrandHeader = () => (
     <div className="flex items-center gap-3 px-4 py-4 border-b border-white/10">
@@ -86,7 +90,9 @@ export function AppShell({ title, subtitle, children }: AppShellProps) {
               }}
             >
               <Icon className="w-4 h-4 text-bronze shrink-0" aria-hidden="true" />
-              <span className="truncate">{item.label}</span>
+              <span className="truncate">
+                {item.to === '/activities' ? activitiesNavLabel : item.label}
+              </span>
             </NavLink>
           );
         })

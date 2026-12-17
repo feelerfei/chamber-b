@@ -3,6 +3,8 @@ import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './lib/AuthProvider';
 import { useAuth } from './lib/auth-context';
+import { ActivitiesPage } from './pages/ActivitiesPage';
+import { ActivityDetailPage } from './pages/ActivityDetailPage';
 import { AdminAuditLogsPage } from './pages/AdminAuditLogsPage';
 import { AdminRolesPage } from './pages/AdminRolesPage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
@@ -149,6 +151,22 @@ export function App() {
             element={
               <RequirePermission anyOf={['dues:read_full', 'dues:read_finance']}>
                 <DuesAssessmentDetailPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/activities"
+            element={
+              <RequirePermission anyOf={['activities:read', 'sponsorships:finance']}>
+                <ActivitiesPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/activities/:id"
+            element={
+              <RequirePermission anyOf={['activities:read']}>
+                <ActivityDetailPage />
               </RequirePermission>
             }
           />

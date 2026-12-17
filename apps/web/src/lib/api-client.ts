@@ -1,4 +1,9 @@
 import type {
+  ActivityAttendanceDto,
+  ActivityDetailDto,
+  ActivityListItemDto,
+  ActivityPublicityDto,
+  ActivityStatus,
   AddOrganizationContactRequest,
   AdjustDuesAmountRequest,
   AdminRolesResponseData,
@@ -21,11 +26,16 @@ import type {
   ChangeMemberTitleRequest,
   ChangePasswordRequest,
   ConfirmAiDraftRequest,
+  ConfirmSponsorshipReceiptRequest,
+  CreateActivityRequest,
   CreateAdminUserRequest,
+  CreateAttendanceRequest,
   CreateCommunicationDraftRequest,
   CreateDuesCommunicationRequestInput,
   CreateDuesPaymentRequestInput,
   CreateMemberRequest,
+  CreatePublicityRequest,
+  CreateSponsorshipRequest,
   DictionariesResponseData,
   DictionaryType,
   DiscardAiDraftRequest,
@@ -36,8 +46,11 @@ import type {
   DuesPaymentActionResultDto,
   DuesRuleSetDto,
   DuesRulesResponseData,
+  FinanceSponsorshipDto,
+  FinanceSponsorshipListResponseData,
   FullDuesAssessmentDetailDto,
   FullDuesPaymentActionResultDto,
+  FullSponsorshipDto,
   GenerateDuesYearResultDto,
   ImportBatchDetailDto,
   ImportBatchListItemDto,
@@ -46,12 +59,19 @@ import type {
   MemberListItemDto,
   OrganizationSummaryDto,
   PaginatedData,
+  PublicityChannelType,
+  PublicityListResponseData,
   QualificationType,
   ResetAdminUserPasswordRequest,
   SaveImportDecisionsRequest,
+  SponsorshipListResponseData,
+  SponsorshipStatus,
+  SponsorshipType,
   StatsOverviewResponseData,
   SystemRoleCode,
+  UpdateActivityRequest,
   UpdateAdminUserRequest,
+  UpdateAttendanceRequest,
   UpdateDictionaryItemsRequest,
   UpdateDuesDeferralRequest,
   UpdateDuesInvoiceCertRequest,
@@ -64,6 +84,7 @@ import type {
   UpsertDuesRuleSetRequest,
   UpsertMemberOrganizationRequest,
   VoidDuesPaymentRequest,
+  VoidSponsorshipRequest,
   WithdrawalCandidatesResponseData,
   WithdrawalDecisionRequest,
   WithdrawalDecisionResponseData,
@@ -843,6 +864,169 @@ export const statsApi = {
   getOverview(params: { year?: number } = {}): Promise<StatsOverviewResponseData> {
     const qs = buildQueryString({ year: params.year });
     return apiRequest<StatsOverviewResponseData>(`/api/v1/stats/overview${qs}`);
+  },
+};
+
+export interface ActivitiesListParams {
+  page?: number;
+  pageSize?: number;
+  year?: number;
+  activityTypeCode?: string;
+  status?: ActivityStatus | '';
+  keyword?: string;
+}
+
+export const activitiesApi = {
+  list(params: ActivitiesListParams = {}): Promise<PaginatedData<ActivityListItemDto>> {
+    const qs = buildQueryString({
+      page: params.page,
+      pageSize: params.pageSize,
+      year: params.year,
+      activityTypeCode: params.activityTypeCode,
+      status: params.status || undefined,
+      keyword: params.keyword,
+    });
+    return apiRequest<PaginatedData<ActivityListItemDto>>(`/api/v1/activities${qs}`);
+  },
+  get(activityId: string): Promise<ActivityDetailDto> {
+    return apiRequest<ActivityDetailDto>(`/api/v1/activities/${encodeURIComponent(activityId)}`);
+  },
+  create(payload: CreateActivityRequest): Promise<ActivityDetailDto> {
+    return apiRequest<ActivityDetailDto>('/api/v1/activities', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  update(activityId: string, payload: UpdateActivityRequest): Promise<ActivityDetailDto> {
+    return apiRequest<ActivityDetailDto>(`/api/v1/activities/${encodeURIComponent(activityId)}`, {
+      method: 'PATCH',
+      body: payload,
+    });
+  },
+  createAttendance(
+    activityId: string,
+    payload: CreateAttendanceRequest,
+  ): Promise<ActivityAttendanceDto> {
+    return apiRequest<ActivityAttendanceDto>(
+      `/api/v1/activities/${encodeURIComponent(activityId)}/attendances`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
+  },
+  updateAttendance(
+    activityId: string,
+    attendanceId: string,
+    payload: UpdateAttendanceRequest,
+  ): Promise<ActivityAttendanceDto> {
+    return apiRequest<ActivityAttendanceDto>(
+      `/api/v1/activities/${encodeURIComponent(activityId)}/attendances/${encodeURIComponent(attendanceId)}`,
+      {
+        method: 'PATCH',
+        body: payload,
+      },
+    );
+  },
+  deleteAttendance(
+    activityId: string,
+    attendanceId: string,
+  ): Promise<{ deleted: true; id: string }> {
+    return apiRequest<{ deleted: true; id: string }>(
+      `/api/v1/activities/${encodeURIComponent(activityId)}/attendances/${encodeURIComponent(attendanceId)}`,
+      {
+        method: 'DELETE',
+      },
+    );
+  },
+};
+
+export interface SponsorshipsListParams {
+  page?: number;
+  pageSize?: number;
+  year?: number;
+  activityId?: string;
+  sponsorshipType?: SponsorshipType | '';
+  status?: SponsorshipStatus | '';
+  keyword?: string;
+}
+
+export const sponsorshipsApi = {
+  list(
+    params: SponsorshipsListParams = {},
+  ): Promise<SponsorshipListResponseData | FinanceSponsorshipListResponseData> {
+    const qs = buildQueryString({
+      page: params.page,
+      pageSize: params.pageSize,
+      year: params.year,
+      activityId: params.activityId,
+      sponsorshipType: params.sponsorshipType || undefined,
+      status: params.status || undefined,
+      keyword: params.keyword,
+    });
+    return apiRequest<SponsorshipListResponseData | FinanceSponsorshipListResponseData>(
+      `/api/v1/sponsorships${qs}`,
+    );
+  },
+  create(payload: CreateSponsorshipRequest): Promise<FullSponsorshipDto> {
+    return apiRequest<FullSponsorshipDto>('/api/v1/sponsorships', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  confirmReceipt(
+    sponsorshipId: string,
+    payload: ConfirmSponsorshipReceiptRequest,
+    idempotencyKey: string,
+  ): Promise<FullSponsorshipDto | FinanceSponsorshipDto> {
+    return apiRequest<FullSponsorshipDto | FinanceSponsorshipDto>(
+      `/api/v1/sponsorships/${encodeURIComponent(sponsorshipId)}/confirm-receipt`,
+      {
+        method: 'POST',
+        body: payload,
+        headers: {
+          'Idempotency-Key': idempotencyKey,
+        },
+      },
+    );
+  },
+  void(sponsorshipId: string, payload: VoidSponsorshipRequest): Promise<FullSponsorshipDto> {
+    return apiRequest<FullSponsorshipDto>(
+      `/api/v1/sponsorships/${encodeURIComponent(sponsorshipId)}/void`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
+  },
+};
+
+export interface PublicitiesListParams {
+  page?: number;
+  pageSize?: number;
+  year?: number;
+  activityId?: string;
+  channelType?: PublicityChannelType | '';
+  keyword?: string;
+}
+
+export const publicitiesApi = {
+  list(params: PublicitiesListParams = {}): Promise<PublicityListResponseData> {
+    const qs = buildQueryString({
+      page: params.page,
+      pageSize: params.pageSize,
+      year: params.year,
+      activityId: params.activityId,
+      channelType: params.channelType || undefined,
+      keyword: params.keyword,
+    });
+    return apiRequest<PublicityListResponseData>(`/api/v1/publicities${qs}`);
+  },
+  create(payload: CreatePublicityRequest): Promise<ActivityPublicityDto> {
+    return apiRequest<ActivityPublicityDto>('/api/v1/publicities', {
+      method: 'POST',
+      body: payload,
+    });
   },
 };
 

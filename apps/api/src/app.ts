@@ -12,6 +12,7 @@ import {
   type TrustProxyConfig,
 } from './config/env.js';
 import { createDbPool } from './db/pool.js';
+import { registerActivitiesRoutes } from './routes/activities.routes.js';
 import { registerAdminUserRoutes } from './routes/admin-users.routes.js';
 import { registerAiRoutes } from './routes/ai.routes.js';
 import { registerAuditLogRoutes } from './routes/audit-logs.routes.js';
@@ -27,6 +28,7 @@ import { registerWorkbenchRoutes } from './routes/workbench.routes.js';
 import { AppError } from './security/errors.js';
 import { MAX_ATTACHMENT_SIZE_BYTES } from './security/file-validation.js';
 import { createSecurityMiddleware } from './security/middleware.js';
+import { ActivitiesService } from './services/activities.service.js';
 import { AdminUsersService } from './services/admin-users.service.js';
 import { AiChatService } from './services/ai-chat.service.js';
 import { AiDraftsService } from './services/ai-drafts.service.js';
@@ -133,6 +135,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     membersService,
     auditService,
   );
+  const activitiesService = new ActivitiesService(pool, auditService);
   const importsService = new ImportsService(pool, auditService);
   const workbenchService = new WorkbenchService(pool);
   const statsService = new StatsService(pool);
@@ -286,6 +289,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   registerImportRoutes(app, importsService, security);
   registerWorkbenchRoutes(app, workbenchService, security);
   registerStatsRoutes(app, statsService, security);
+  registerActivitiesRoutes(app, activitiesService, security);
 
   if (ownPool) {
     app.addHook('onClose', async () => {

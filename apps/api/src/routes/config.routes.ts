@@ -50,7 +50,12 @@ export function registerConfigRoutes(
       const params = request.params as { type: string };
       const normalizedType = params.type.trim().toUpperCase();
 
-      if (normalizedType === 'UNIT_TYPE' || normalizedType === 'INDUSTRY') {
+      if (
+        normalizedType === 'UNIT_TYPE' ||
+        normalizedType === 'INDUSTRY' ||
+        normalizedType === 'ACTIVITY_TYPE' ||
+        normalizedType === 'RESOURCE_TAG'
+      ) {
         const input = UpdateDictionaryItemsRequestSchema.parse(request.body ?? {});
         const data = await configService.updateDictionaryItems(
           request.actor!,
@@ -69,7 +74,7 @@ export function registerConfigRoutes(
       throw new AppError(
         400,
         API_ERROR_CODES.VALIDATION_ERROR,
-        `不支持的配置字典类型：${params.type}（仅支持 UNIT_TYPE、INDUSTRY、SYSTEM_CONFIG）`,
+        `不支持的配置字典类型：${params.type}（仅支持 UNIT_TYPE、INDUSTRY、ACTIVITY_TYPE、RESOURCE_TAG、SYSTEM_CONFIG）`,
       );
     },
   );

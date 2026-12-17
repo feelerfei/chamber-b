@@ -52,6 +52,7 @@ import { AppShell } from '../components/AppShell';
 import { ModalDialog } from '../components/ModalDialog';
 import { RecordCommunicationDialog } from '../components/RecordCommunicationDialog';
 import { ApiClientError, configApi, membersApi, organizationsApi } from '../lib/api-client';
+import { getTimelineEventMeta } from '../lib/activities-ui';
 import { useAuth } from '../lib/auth-context';
 import {
   formatBeijingDateTime,
@@ -102,6 +103,7 @@ export function MemberDetailPage() {
   const canChangeStatus = hasPermission('members:status_change');
   const canReadPhone = hasPermission('members:read_phone');
   const canWriteComm = hasPermission('dues:comm_write');
+  const canReadActivities = hasPermission('activities:read');
 
   const [commTarget, setCommTarget] = useState<{
     assessmentId: string;
@@ -1139,19 +1141,44 @@ export function MemberDetailPage() {
                 <div className="text-xs text-ink-muted">暂无业务时间线记录。</div>
               ) : (
                 <ol className="space-y-3 border-l-2 border-warm-border pl-4">
-                  {detail.timeline.map((event) => (
-                    <li key={event.id} className="relative text-xs">
-                      <span
-                        className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-bronze ring-4 ring-warm-card"
-                        aria-hidden="true"
-                      />
-                      <div className="text-ink font-medium break-words">{event.summary}</div>
-                      <div className="mt-0.5 text-[11px] text-ink-muted">
-                        经办人：<span className="text-ink">{event.actorDisplayName}</span> ·{' '}
-                        {formatBeijingDateTime(event.occurredAt)}
-                      </div>
-                    </li>
-                  ))}
+                  {detail.timeline.map((event) => {
+                    const meta = getTimelineEventMeta(event.eventType);
+                    const linkedActivityId =
+                      typeof event.payload?.activityId === 'string' &&
+                      event.payload.activityId.length > 0
+                        ? event.payload.activityId
+                        : null;
+                    return (
+                      <li key={event.id} className="relative text-xs">
+                        <span
+                          className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-bronze ring-4 ring-warm-card"
+                          aria-hidden="true"
+                        />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium shrink-0 ${meta.badgeClass}`}
+                          >
+                            {meta.label}
+                          </span>
+                          <span className="text-ink font-medium break-words">{event.summary}</span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-muted">
+                          <span>
+                            经办人：<span className="text-ink">{event.actorDisplayName}</span>
+                          </span>
+                          <span>· {formatBeijingDateTime(event.occurredAt)}</span>
+                          {canReadActivities && linkedActivityId ? (
+                            <Link
+                              to={`/activities/${linkedActivityId}`}
+                              className="font-medium text-pine hover:underline"
+                            >
+                              查看关联活动 →
+                            </Link>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ol>
               )}
             </section>

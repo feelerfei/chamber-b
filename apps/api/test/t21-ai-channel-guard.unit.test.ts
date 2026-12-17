@@ -7,6 +7,7 @@ import { createAiReadOnlyActor } from '../src/ai/tools.js';
 import { getApiEnv } from '../src/config/env.js';
 import type { ActorContext } from '../src/security/actor.js';
 import { AppError } from '../src/security/errors.js';
+import { ActivitiesService } from '../src/services/activities.service.js';
 import { AdminUsersService } from '../src/services/admin-users.service.js';
 import { AiDraftsService } from '../src/services/ai-drafts.service.js';
 import { AiUsageService } from '../src/services/ai-usage.service.js';
@@ -41,8 +42,8 @@ const CHAIR_WEB_ACTOR: ActorContext = {
   userAgent: 'vitest-t21',
 };
 
-describe('T21/T26 Full Service-Layer assertNonAiChannel Defense (34 methods across all 10 services)', () => {
-  it('blocks AI_ASSISTANT actor with full COUNCIL_CHAIR permissions BEFORE touching DB or storage across all 34 write/delete/export/auth-mutation methods', async () => {
+describe('T21/T26/T27 Full Service-Layer assertNonAiChannel Defense (43 methods across all 11 services)', () => {
+  it('blocks AI_ASSISTANT actor with full COUNCIL_CHAIR permissions BEFORE touching DB or storage across all 43 write/delete/export/auth-mutation methods', async () => {
     const aiActor = createAiReadOnlyActor(CHAIR_WEB_ACTOR);
 
     const connectSpy = vi.fn().mockImplementation(() => {
@@ -81,6 +82,7 @@ describe('T21/T26 Full Service-Layer assertNonAiChannel Defense (34 methods acro
       membersService,
       auditService,
     );
+    const activitiesService = new ActivitiesService(mockPool, auditService);
     const authService = new AuthService(mockPool, env, auditService);
     const aiUsageService = new AiUsageService(mockPool, auditService, mockProvider);
     const aiDraftsService = new AiDraftsService(
@@ -375,9 +377,88 @@ describe('T21/T26 Full Service-Layer assertNonAiChannel Defense (34 methods acro
             reason: 'AI 越权退会确认（示例）',
           }),
       },
+
+      // 11. ActivitiesService (9 M3 methods)
+      {
+        name: 'ActivitiesService.createActivity',
+        run: () =>
+          activitiesService.createActivity(aiActor, {
+            title: 'AI 越权新建活动（示例）',
+            activityTypeCode: 'OTHER',
+            startDate: '2026-10-01',
+            status: 'PLANNED',
+          }),
+      },
+      {
+        name: 'ActivitiesService.updateActivity',
+        run: () =>
+          activitiesService.updateActivity(aiActor, UUID_1, {
+            status: 'COMPLETED',
+          }),
+      },
+      {
+        name: 'ActivitiesService.createAttendance',
+        run: () =>
+          activitiesService.createAttendance(aiActor, UUID_1, {
+            memberId: UUID_2,
+            attendanceMode: 'MEMBER_SELF',
+            attendanceStatus: 'ATTENDED',
+          }),
+      },
+      {
+        name: 'ActivitiesService.updateAttendance',
+        run: () =>
+          activitiesService.updateAttendance(aiActor, UUID_1, UUID_2, {
+            attendanceStatus: 'ATTENDED',
+          }),
+      },
+      {
+        name: 'ActivitiesService.deleteAttendance',
+        run: () => activitiesService.deleteAttendance(aiActor, UUID_1, UUID_2),
+      },
+      {
+        name: 'ActivitiesService.createSponsorship',
+        run: () =>
+          activitiesService.createSponsorship(aiActor, {
+            externalSponsorName: 'AI 越权赞助（示例）',
+            sponsorshipType: 'CASH',
+            cashAmountFen: 100_000,
+            status: 'PLEDGED',
+          }),
+      },
+      {
+        name: 'ActivitiesService.confirmSponsorshipReceipt',
+        run: () =>
+          activitiesService.confirmSponsorshipReceipt(
+            aiActor,
+            UUID_1,
+            {
+              receivedAt: '2026-10-01',
+              paymentMethod: 'BANK_TRANSFER',
+            },
+            'ai-idem-key',
+          ),
+      },
+      {
+        name: 'ActivitiesService.voidSponsorship',
+        run: () =>
+          activitiesService.voidSponsorship(aiActor, UUID_1, {
+            voidReason: 'AI 越权作废赞助（示例）',
+          }),
+      },
+      {
+        name: 'ActivitiesService.createPublicity',
+        run: () =>
+          activitiesService.createPublicity(aiActor, {
+            channelType: 'WEBSITE',
+            title: 'AI 越权宣传（示例）',
+            publishedAt: '2026-10-01',
+            platformName: '官网（示例）',
+          }),
+      },
     ];
 
-    expect(invocations).toHaveLength(34);
+    expect(invocations).toHaveLength(43);
 
     for (const item of invocations) {
       let caught: unknown;
