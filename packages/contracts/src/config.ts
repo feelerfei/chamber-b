@@ -40,6 +40,8 @@ export const DictionariesResponseDataSchema = z
   .object({
     unitTypes: z.array(DictionaryItemDtoSchema),
     industries: z.array(DictionaryItemDtoSchema),
+    activityTypes: z.array(DictionaryItemDtoSchema).default([]),
+    resourceTags: z.array(DictionaryItemDtoSchema).default([]),
     titles: z.array(TitleCatalogItemDtoSchema),
     systemConfigs: z.array(SystemConfigItemDtoSchema),
   })
@@ -140,6 +142,9 @@ export const UpdateSystemConfigsRequestSchema = z
         ai_daily_request_limit: z.coerce.number().int().min(0).max(1_000_000).optional(),
         // DEC-20: 发往大模型的只读查询载荷是否默认掩码脱敏手机号
         ai_mask_phone_for_llm: z.boolean().optional(),
+        // DEC-27: 欠费退会候选名单连续无故逾期年数（2..5）与零实收严格开关
+        withdrawal_candidate_consecutive_years: z.coerce.number().int().min(2).max(5).optional(),
+        withdrawal_candidate_require_zero_paid: z.boolean().optional(),
       })
       .strict(),
   })

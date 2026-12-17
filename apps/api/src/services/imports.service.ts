@@ -372,6 +372,7 @@ export class ImportsService {
       `SELECT dict_type, code, label, synonyms_json
        FROM dictionary_items
        WHERE is_active = TRUE
+         AND dict_type IN ('UNIT_TYPE', 'INDUSTRY')
        ORDER BY sort_order ASC, code ASC`,
     );
 

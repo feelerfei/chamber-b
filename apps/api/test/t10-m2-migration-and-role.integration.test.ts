@@ -73,10 +73,11 @@ describe('T10 M2 Migration 0004, RBAC ai:use & Least-Privilege Role Integration 
       '0002_seed_roles_and_defaults.sql',
       '0003_harden_audit_logs_truncate.sql',
       '0004_m2_ai_assistant.sql',
+      '0005_m3_operations_and_governance.sql',
     ]);
     expect(firstRun.skipped).toEqual([]);
 
-    // Re-running runMigrations must skip all 4 migrations
+    // Re-running runMigrations must skip all 5 migrations
     const secondRun = await runMigrations({ pool: adminPool, migrationsDir: MIGRATIONS_DIR });
     expect(secondRun.applied).toEqual([]);
     expect(secondRun.skipped).toEqual([
@@ -84,6 +85,7 @@ describe('T10 M2 Migration 0004, RBAC ai:use & Least-Privilege Role Integration 
       '0002_seed_roles_and_defaults.sql',
       '0003_harden_audit_logs_truncate.sql',
       '0004_m2_ai_assistant.sql',
+      '0005_m3_operations_and_governance.sql',
     ]);
 
     // Direct re-execution of 0004 SQL must also be idempotent
@@ -133,12 +135,12 @@ describe('T10 M2 Migration 0004, RBAC ai:use & Least-Privilege Role Integration 
     const totalRpRes = await adminPool.query<{ count: string }>(
       `SELECT COUNT(*)::text AS count FROM role_permissions`,
     );
-    expect(Number(totalRpRes.rows[0]?.count)).toBe(49);
+    expect(Number(totalRpRes.rows[0]?.count)).toBe(68);
 
     const distinctPermRes = await adminPool.query<{ count: string }>(
       `SELECT COUNT(DISTINCT permission_code)::text AS count FROM role_permissions`,
     );
-    expect(Number(distinctPermRes.rows[0]?.count)).toBe(21);
+    expect(Number(distinctPermRes.rows[0]?.count)).toBe(28);
 
     const configsRes = await adminPool.query<{ key: string; value_json: unknown }>(
       `SELECT key, value_json FROM system_configs
@@ -271,8 +273,8 @@ describe('T10 M2 Migration 0004, RBAC ai:use & Least-Privilege Role Integration 
       rolePassword: T10_APP_ROLE_PASSWORD,
     });
     expect(prov.roleName).toBe(T10_APP_ROLE);
-    // 33 business tables total minus audit_logs = 32
-    expect(prov.businessTablesGranted).toBe(32);
+    // 44 business tables total minus audit_logs = 43
+    expect(prov.businessTablesGranted).toBe(43);
     expect(prov.auditLogPrivileges).toEqual(['INSERT', 'SELECT']);
 
     for (const tableName of NEW_M2_AI_TABLES) {

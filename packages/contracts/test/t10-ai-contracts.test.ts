@@ -44,9 +44,9 @@ const SAMPLE_UUID = '11111111-1111-4111-8111-111111111111';
 const SAMPLE_PHONE = ['138', '0000', '9101'].join('');
 
 describe('T10 M2 AI Contracts & Privacy Strict Schemas', () => {
-  it('registers ai:use (21st permission) and aligns all AI Zod enums with @chamber/domain', () => {
+  it('registers ai:use and aligns all AI Zod enums with @chamber/domain', () => {
     expect(PERMISSION_CODES).toContain('ai:use');
-    expect(PERMISSION_CODES).toHaveLength(21);
+    expect(PERMISSION_CODES).toHaveLength(28);
     expect(PermissionCodeSchema.options).toEqual(PERMISSION_CODES);
 
     expect(AiDatePurposeSchema.options).toEqual(AI_DATE_PURPOSES);

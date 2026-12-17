@@ -29,7 +29,16 @@ const AUTHORIZED_DICTIONARY_READ_PERMISSIONS: readonly PermissionCode[] = [
   'stats:read',
   'workbench:read',
   'config:manage',
+  'activities:read',
+  'services:read',
 ];
+
+const DICTIONARY_TYPE_LABELS: Readonly<Record<DictionaryType, string>> = {
+  UNIT_TYPE: '单位类型字典',
+  INDUSTRY: '行业与同义词字典',
+  ACTIVITY_TYPE: '活动类型字典',
+  RESOURCE_TAG: '企业资源标签字典',
+};
 
 const SYSTEM_CONFIG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   default_reminder_lead_days: '默认会费到期提醒提前天数（自然日）',
@@ -41,6 +50,10 @@ const SYSTEM_CONFIG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   ai_daily_budget_fen: 'DEC-21: 每日全系统 AI 调用费用熔断上限（单位：分，默认 2000 即 20.00 元）',
   ai_daily_request_limit: 'DEC-21: 每日全系统 AI 最大调用次数熔断上限（默认 200 次）',
   ai_mask_phone_for_llm: 'DEC-20: 只读查询工具返回给大模型的结构化载荷是否默认掩码脱敏手机号',
+  withdrawal_candidate_consecutive_years:
+    'DEC-27: 欠费退会候选名单要求的连续无故逾期自然年数（默认 2，支持 2–5）',
+  withdrawal_candidate_require_zero_paid:
+    'DEC-27: 欠费退会候选名单是否仅纳入有效实收严格为 0 的逾期年度（默认 true，最保守口径）',
 };
 
 interface DictionaryItemRow {
@@ -112,12 +125,18 @@ export class ConfigService {
 
     const unitTypes: DictionaryItemDto[] = [];
     const industries: DictionaryItemDto[] = [];
+    const activityTypes: DictionaryItemDto[] = [];
+    const resourceTags: DictionaryItemDto[] = [];
     for (const row of dictRes.rows) {
       const dto = mapDictionaryRow(row);
       if (row.dict_type === 'UNIT_TYPE') {
         unitTypes.push(dto);
-      } else {
+      } else if (row.dict_type === 'INDUSTRY') {
         industries.push(dto);
+      } else if (row.dict_type === 'ACTIVITY_TYPE') {
+        activityTypes.push(dto);
+      } else if (row.dict_type === 'RESOURCE_TAG') {
+        resourceTags.push(dto);
       }
     }
 
@@ -134,6 +153,8 @@ export class ConfigService {
     return DictionariesResponseDataSchema.parse({
       unitTypes,
       industries,
+      activityTypes,
+      resourceTags,
       titles,
       systemConfigs: visibleConfigs.map(mapSystemConfigRow),
     });
@@ -224,7 +245,7 @@ export class ConfigService {
         action: 'CONFIG_DICTIONARY_UPDATED',
         targetType: 'DICTIONARY',
         targetId: dictType,
-        targetLabel: dictType === 'UNIT_TYPE' ? '单位类型字典' : '行业与同义词字典',
+        targetLabel: DICTIONARY_TYPE_LABELS[dictType],
         before: { items: beforeItems },
         after: { items: afterItems },
         requestId: actor.requestId,

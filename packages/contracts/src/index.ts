@@ -18,3 +18,6 @@ export * from './dues.js';
 export * from './workbench.js';
 export * from './stats.js';
 export * from './ai.js';
+export * from './m3-governance.js';
+export * from './m3-activities.js';
+export * from './m3-services.js';

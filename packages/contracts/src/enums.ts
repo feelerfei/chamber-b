@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  ACTIVITY_STATUSES,
   AI_BUDGET_BLOCK_REASONS,
   AI_CONFIRMED_TARGET_TYPES,
   AI_DATE_PURPOSES,
@@ -10,6 +11,8 @@ import {
   AI_PROVIDER_MODES,
   AI_USAGE_OPERATION_TYPES,
   AI_USAGE_STATUSES,
+  ATTENDANCE_MODES,
+  ATTENDANCE_STATUSES,
   CERTIFICATE_STATUSES,
   COMM_METHODS,
   COMM_REPLY_TYPES,
@@ -25,17 +28,27 @@ import {
   PAYMENT_METHODS,
   PAYMENT_STATUSES,
   PERMISSION_CODES,
+  PUBLICITY_CHANNEL_TYPES,
   QUALIFICATION_RESULTS,
   QUALIFICATION_TYPES,
   REMINDER_REASON_CODES,
+  ROLE_PERMISSION_POLICY_VIOLATION_CODES,
+  SERVICE_OUTCOME_CATEGORIES,
+  SERVICE_PARTY_TYPES,
+  SERVICE_REQUEST_LOG_ACTION_TYPES,
+  SERVICE_REQUEST_STATUSES,
+  SPONSORSHIP_STATUSES,
+  SPONSORSHIP_TYPES,
   STANDARD_TITLE_CODES,
   SYSTEM_ROLE_CODES,
   USER_STATUSES,
+  WITHDRAWAL_REVIEW_ACTIONS,
   WORKBENCH_BUCKETS,
   yuanStringToFen,
 } from '@chamber/domain';
 
 export {
+  ACTIVITY_STATUSES,
   AI_BUDGET_BLOCK_REASONS,
   AI_CONFIRMED_TARGET_TYPES,
   AI_DATE_PURPOSES,
@@ -46,6 +59,8 @@ export {
   AI_PROVIDER_MODES,
   AI_USAGE_OPERATION_TYPES,
   AI_USAGE_STATUSES,
+  ATTENDANCE_MODES,
+  ATTENDANCE_STATUSES,
   CERTIFICATE_STATUSES,
   COMM_METHODS,
   COMM_REPLY_TYPES,
@@ -60,14 +75,24 @@ export {
   PAYMENT_METHODS,
   PAYMENT_STATUSES,
   PERMISSION_CODES,
+  PUBLICITY_CHANNEL_TYPES,
   QUALIFICATION_RESULTS,
   QUALIFICATION_TYPES,
   REMINDER_REASON_CODES,
+  ROLE_PERMISSION_POLICY_VIOLATION_CODES,
+  SERVICE_OUTCOME_CATEGORIES,
+  SERVICE_PARTY_TYPES,
+  SERVICE_REQUEST_LOG_ACTION_TYPES,
+  SERVICE_REQUEST_STATUSES,
+  SPONSORSHIP_STATUSES,
+  SPONSORSHIP_TYPES,
   STANDARD_TITLE_CODES,
   STANDARD_TITLE_LABELS,
   SYSTEM_ROLE_CODES,
   USER_STATUSES,
+  WITHDRAWAL_REVIEW_ACTIONS,
   WORKBENCH_BUCKETS,
+  type ActivityStatus,
   type AiBudgetBlockReason,
   type AiConfirmedTargetType,
   type AiDatePurpose,
@@ -78,6 +103,8 @@ export {
   type AiProviderMode,
   type AiUsageOperationType,
   type AiUsageStatus,
+  type AttendanceMode,
+  type AttendanceStatus,
   type CertificateStatus,
   type CommMethod,
   type CommReplyType,
@@ -92,13 +119,22 @@ export {
   type PaymentMethod,
   type PaymentStatus,
   type PermissionCode,
+  type PublicityChannelType,
   type QualificationResult,
   type QualificationType,
   type ReminderPriorityLevel,
   type ReminderReasonCode,
+  type RolePermissionPolicyViolationCode,
+  type ServiceOutcomeCategory,
+  type ServicePartyType,
+  type ServiceRequestLogActionType,
+  type ServiceRequestStatus,
+  type SponsorshipStatus,
+  type SponsorshipType,
   type StandardTitleCode,
   type SystemRoleCode,
   type UserStatus,
+  type WithdrawalReviewAction,
   type WorkbenchBucket,
 } from '@chamber/domain';
 
@@ -133,6 +169,20 @@ export const AiUsageStatusSchema = z.enum(AI_USAGE_STATUSES);
 export const AiForbiddenIntentCategorySchema = z.enum(AI_FORBIDDEN_INTENT_CATEGORIES);
 export const AiBudgetBlockReasonSchema = z.enum(AI_BUDGET_BLOCK_REASONS);
 export const AiProviderModeSchema = z.enum(AI_PROVIDER_MODES);
+export const ActivityStatusSchema = z.enum(ACTIVITY_STATUSES);
+export const AttendanceModeSchema = z.enum(ATTENDANCE_MODES);
+export const AttendanceStatusSchema = z.enum(ATTENDANCE_STATUSES);
+export const SponsorshipTypeSchema = z.enum(SPONSORSHIP_TYPES);
+export const SponsorshipStatusSchema = z.enum(SPONSORSHIP_STATUSES);
+export const PublicityChannelTypeSchema = z.enum(PUBLICITY_CHANNEL_TYPES);
+export const ServicePartyTypeSchema = z.enum(SERVICE_PARTY_TYPES);
+export const ServiceRequestStatusSchema = z.enum(SERVICE_REQUEST_STATUSES);
+export const ServiceRequestLogActionTypeSchema = z.enum(SERVICE_REQUEST_LOG_ACTION_TYPES);
+export const ServiceOutcomeCategorySchema = z.enum(SERVICE_OUTCOME_CATEGORIES);
+export const WithdrawalReviewActionSchema = z.enum(WITHDRAWAL_REVIEW_ACTIONS);
+export const RolePermissionPolicyViolationCodeSchema = z.enum(
+  ROLE_PERMISSION_POLICY_VIOLATION_CODES,
+);
 
 // BUG-04: 统一权威审计动作与目标对象类型契约枚举（前后端共享单一事实来源）
 export const AUDIT_ACTION_CODES = [
@@ -178,6 +228,25 @@ export const AUDIT_ACTION_CODES = [
   'AI_DRAFT_CONFIRMED',
   'AI_DRAFT_DISCARDED',
   'AI_ID_CARD_PHOTO_REJECTED',
+  // M3-A 审计动作
+  'ROLE_PERMISSIONS_UPDATED',
+  'WITHDRAWAL_CANDIDATE_CONFIRMED',
+  'WITHDRAWAL_CANDIDATE_DEFERRED',
+  'ORG_RESOURCE_TAGS_UPDATED',
+  'ACTIVITY_CREATED',
+  'ACTIVITY_UPDATED',
+  'ACTIVITY_ATTENDANCE_RECORDED',
+  'ACTIVITY_ATTENDANCE_UPDATED',
+  'ACTIVITY_ATTENDANCE_DELETED',
+  'SPONSORSHIP_CREATED',
+  'SPONSORSHIP_RECEIPT_CONFIRMED',
+  'SPONSORSHIP_VOIDED',
+  'PUBLICITY_CREATED',
+  'SERVICE_VISIT_CREATED',
+  'SERVICE_VISIT_CONVERTED',
+  'SERVICE_REQUEST_CREATED',
+  'SERVICE_REQUEST_UPDATED',
+  'SERVICE_OUTCOME_CREATED',
 ] as const;
 
 export type AuditActionCode = (typeof AUDIT_ACTION_CODES)[number];
@@ -225,6 +294,24 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<AuditActionCode, string>> = {
   AI_DRAFT_CONFIRMED: '人工确认 AI 草稿入库',
   AI_DRAFT_DISCARDED: '放弃 AI 草稿',
   AI_ID_CARD_PHOTO_REJECTED: 'AI 拒收身份证照',
+  ROLE_PERMISSIONS_UPDATED: '调整角色权限矩阵',
+  WITHDRAWAL_CANDIDATE_CONFIRMED: '人工确认欠费退会',
+  WITHDRAWAL_CANDIDATE_DEFERRED: '暂缓观察欠费退会候选',
+  ORG_RESOURCE_TAGS_UPDATED: '维护单位资源标签',
+  ACTIVITY_CREATED: '新建商会活动',
+  ACTIVITY_UPDATED: '更新商会活动',
+  ACTIVITY_ATTENDANCE_RECORDED: '登记活动报名/出席',
+  ACTIVITY_ATTENDANCE_UPDATED: '更新活动出席状态',
+  ACTIVITY_ATTENDANCE_DELETED: '删除未出席活动登记',
+  SPONSORSHIP_CREATED: '登记企业赞助',
+  SPONSORSHIP_RECEIPT_CONFIRMED: '确认资金赞助到账',
+  SPONSORSHIP_VOIDED: '作废赞助记录',
+  PUBLICITY_CREATED: '登记宣传报道/对外报送',
+  SERVICE_VISIT_CREATED: '登记来访接待',
+  SERVICE_VISIT_CONVERTED: '来访一键转诉求',
+  SERVICE_REQUEST_CREATED: '新建企业/政府诉求',
+  SERVICE_REQUEST_UPDATED: '更新诉求状态/跟进/评价',
+  SERVICE_OUTCOME_CREATED: '登记服务成果',
 };
 
 export const AUDIT_TARGET_TYPES = [
@@ -240,6 +327,16 @@ export const AUDIT_TARGET_TYPES = [
   'SYSTEM',
   'AI_ASSISTANT',
   'AI_DRAFT',
+  // M3-A 审计目标对象类型
+  'ROLE',
+  'ACTIVITY',
+  'ACTIVITY_ATTENDANCE',
+  'SPONSORSHIP',
+  'PUBLICITY',
+  'SERVICE_VISIT',
+  'SERVICE_REQUEST',
+  'SERVICE_OUTCOME',
+  'WITHDRAWAL_REVIEW',
 ] as const;
 
 export type AuditTargetType = (typeof AUDIT_TARGET_TYPES)[number];
@@ -257,6 +354,15 @@ export const AUDIT_TARGET_TYPE_LABELS: Readonly<Record<AuditTargetType, string>>
   SYSTEM: '系统配置',
   AI_ASSISTANT: 'AI 助手',
   AI_DRAFT: 'AI 草稿',
+  ROLE: '系统角色',
+  ACTIVITY: '商会活动',
+  ACTIVITY_ATTENDANCE: '活动出席',
+  SPONSORSHIP: '企业赞助',
+  PUBLICITY: '宣传报道',
+  SERVICE_VISIT: '来访接待',
+  SERVICE_REQUEST: '企业诉求',
+  SERVICE_OUTCOME: '服务成果',
+  WITHDRAWAL_REVIEW: '退会候选复核',
 };
 
 export const AuditActionCodeSchema = z.enum(AUDIT_ACTION_CODES);
@@ -265,6 +371,25 @@ export const AuditTargetTypeSchema = z.enum(AUDIT_TARGET_TYPES);
 export const IsoDateSchema = z
   .string()
   .refine((val) => isValidIsoDate(val), { message: '日期格式须为有效的 YYYY-MM-DD' });
+
+export const HttpUrlSchema = z
+  .string()
+  .trim()
+  .max(1000, '链接地址长度不能超过 1000 个字符')
+  .refine(
+    (val) => {
+      if (!/^https?:\/\/\S+$/i.test(val)) {
+        return false;
+      }
+      try {
+        const parsed = new URL(val);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    { message: '外链地址必须以 http:// 或 https:// 开头且格式合法' },
+  );
 
 export const YearSchema = z.number().int().min(2000).max(2100);
 

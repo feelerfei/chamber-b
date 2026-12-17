@@ -15,3 +15,4 @@ export * from './sanitize.js';
 export * from './ai-date-resolver.js';
 export * from './ai-guardrails.js';
 export * from './ai-budget.js';
+export * from './m3-operations.js';
