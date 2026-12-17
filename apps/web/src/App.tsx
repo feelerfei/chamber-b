@@ -23,6 +23,9 @@ import { WorkbenchPage } from './pages/WorkbenchPage';
 const AiAssistantPage = lazy(() =>
   import('./pages/AiAssistantPage').then((mod) => ({ default: mod.AiAssistantPage })),
 );
+const ServicesPage = lazy(() =>
+  import('./pages/ServicesPage').then((mod) => ({ default: mod.ServicesPage })),
+);
 
 function LoadingScreen() {
   return (
@@ -167,6 +170,16 @@ export function App() {
             element={
               <RequirePermission anyOf={['activities:read']}>
                 <ActivityDetailPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/services"
+            element={
+              <RequirePermission anyOf={['services:read']}>
+                <Suspense fallback={<LoadingScreen />}>
+                  <ServicesPage />
+                </Suspense>
               </RequirePermission>
             }
           />

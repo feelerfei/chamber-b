@@ -119,6 +119,18 @@ const TIMELINE_EVENT_META_MAP: Readonly<Record<string, TimelineEventMeta>> = {
     label: '服务成果',
     badgeClass: 'bg-teal-50 text-teal-800 border border-teal-300',
   },
+  SERVICE_VISIT_RECORDED: {
+    label: '来访接待',
+    badgeClass: 'bg-sky-50 text-sky-800 border border-sky-200',
+  },
+  SERVICE_REQUEST_CREATED: {
+    label: '诉求登记',
+    badgeClass: 'bg-indigo-50 text-indigo-800 border border-indigo-200',
+  },
+  ORG_RESOURCE_TAGS_UPDATED: {
+    label: '资源标签',
+    badgeClass: 'bg-bronze-soft text-bronze border border-bronze/35',
+  },
   DUES_PAYMENT_RECORDED: {
     label: '会费收款',
     badgeClass: 'bg-emerald-50 text-status-paid border border-status-paid/30',

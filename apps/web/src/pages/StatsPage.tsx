@@ -1,14 +1,21 @@
 import {
   DUES_STATUS_LABELS,
   DUES_STATUSES,
+  SERVICE_PARTY_TYPE_LABELS,
+  SERVICE_PARTY_TYPES,
+  SERVICE_REQUEST_STATUS_LABELS,
+  SERVICE_REQUEST_STATUSES,
   type StatsDistributionItemDto,
 } from '@chamber/contracts';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  Award,
   Building2,
+  CalendarDays,
   CheckCircle2,
   ChevronRight,
+  Handshake,
   Info,
   PieChart,
   ReceiptText,
@@ -19,9 +26,13 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { statsApi } from '../lib/api-client';
+import { useAuth } from '../lib/auth-context';
 import { formatFenToYuan, getDuesStatusBadgeClass } from '../lib/format';
 
 export function StatsPage() {
+  const { hasPermission, hasAnyPermission } = useAuth();
+  const canViewActivities = hasAnyPermission(['activities:read', 'sponsorships:finance']);
+  const canViewServices = hasPermission('services:read');
   const [selectedYear, setSelectedYear] = useState<number | undefined>(undefined);
   const [showRatioRuleDetail, setShowRatioRuleDetail] = useState(false);
 
@@ -593,6 +604,199 @@ export function StatsPage() {
                         data.drillDownCapabilities.canViewMembers,
                       ),
                     )}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* 4. 年度运营与服务概览（Spec 06 §四，C10：与 M1 会费严格分离汇总） */}
+            <section
+              data-testid="operations-summary-card"
+              className="rounded-xl border border-warm-border bg-warm-card p-4 sm:p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Handshake className="w-4 h-4 text-bronze shrink-0" aria-hidden="true" />
+                  <h2 className="text-sm font-semibold text-pine">
+                    {data.year} 年度运营与服务概览（独立汇总，不混入会费双恒等式）
+                  </h2>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  {canViewActivities ? (
+                    <Link
+                      to="/activities"
+                      className="inline-flex items-center gap-0.5 font-medium text-pine hover:underline"
+                    >
+                      活动与赞助台账
+                      <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </Link>
+                  ) : null}
+                  {canViewServices ? (
+                    <Link
+                      to="/services"
+                      className="inline-flex items-center gap-0.5 font-medium text-pine hover:underline"
+                    >
+                      来访与服务台账
+                      <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </Link>
+                  ) : null}
+                </div>
+              </div>
+
+              {/* 活动出席去重 + 资金/实物赞助分开汇总 */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-xl border border-warm-border bg-warm-paper/50 p-3.5 space-y-2.5 min-w-0">
+                  <div className="flex items-center gap-1.5 font-semibold text-pine">
+                    <CalendarDays className="w-3.5 h-3.5 text-bronze shrink-0" aria-hidden="true" />
+                    商会活动与按单位去重出席
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div className="rounded-lg border border-warm-border bg-white p-2.5">
+                      <div className="text-[11px] text-ink-muted">活动场次</div>
+                      <div className="text-base font-bold text-pine tabular-nums">
+                        {data.operationsSummary.activities.totalCount} 场
+                      </div>
+                      <div className="text-[10px] text-ink-muted">
+                        已结束 {data.operationsSummary.activities.completedCount}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-warm-border bg-white p-2.5">
+                      <div className="text-[11px] text-ink-muted">去重出席单位</div>
+                      <div className="text-base font-bold text-status-paid tabular-nums">
+                        {data.operationsSummary.activities.uniqueAttendedOrgCount} 家
+                      </div>
+                      <div className="text-[10px] text-ink-muted">
+                        去重会员 {data.operationsSummary.activities.uniqueAttendedMemberCount} 人
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-warm-border bg-white p-2.5">
+                      <div className="text-[11px] text-ink-muted">实到人次</div>
+                      <div className="text-base font-bold text-ink tabular-nums">
+                        {data.operationsSummary.activities.totalAttendedRecords}
+                      </div>
+                      <div className="text-[10px] text-ink-muted">
+                        本人 {data.operationsSummary.activities.attendedSelfCount} / 代表{' '}
+                        {data.operationsSummary.activities.attendedDelegatedCount}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-warm-border bg-white p-2.5">
+                      <div className="text-[11px] text-ink-muted">宣传报道</div>
+                      <div className="text-base font-bold text-ink tabular-nums">
+                        {data.operationsSummary.activities.publicityCount} 篇
+                      </div>
+                      <div className="text-[10px] text-ink-muted">含对外报送</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-warm-border bg-warm-paper/50 p-3.5 space-y-2.5 min-w-0">
+                  <div className="flex items-center gap-1.5 font-semibold text-pine">
+                    <Award className="w-3.5 h-3.5 text-bronze shrink-0" aria-hidden="true" />
+                    企业赞助分开汇总（DEC-28：资金与实物分离，绝不计入会费）
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="rounded-lg border border-warm-border bg-white p-2.5 space-y-0.5">
+                      <div className="text-[11px] text-ink-muted">资金赞助（已到账 / 有效总计）</div>
+                      <div className="text-base font-bold text-status-paid tabular-nums break-words">
+                        {formatFenToYuan(data.operationsSummary.sponsorships.cashReceivedFen)}
+                      </div>
+                      <div className="text-[10px] text-ink-muted tabular-nums break-words">
+                        承诺 {formatFenToYuan(data.operationsSummary.sponsorships.cashPledgedFen)} ·
+                        去重赞助单位 {data.operationsSummary.sponsorships.cashSponsorOrgCount} 家
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-warm-border bg-white p-2.5 space-y-0.5">
+                      <div className="text-[11px] text-ink-muted">实物赞助（不抵扣会费）</div>
+                      <div className="text-base font-bold text-ink tabular-nums">
+                        {data.operationsSummary.sponsorships.inKindCount} 项
+                      </div>
+                      <div className="text-[10px] text-ink-muted tabular-nums break-words">
+                        已知估值 {data.operationsSummary.sponsorships.inKindKnownValueCount} 项（
+                        {formatFenToYuan(data.operationsSummary.sponsorships.inKindKnownValueTotalFen)}
+                        ）· 未填估值 {data.operationsSummary.sponsorships.inKindUnknownValueCount} 项
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 三类对象来访 / 诉求 / 多企业去重成果 */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 text-xs">
+                <div className="rounded-xl border border-warm-border bg-warm-paper/45 p-3.5 space-y-2 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-pine">来访接待（按三类对象）</span>
+                    <span className="font-bold text-pine tabular-nums">
+                      共 {data.operationsSummary.services.visitsTotalCount} 次
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {SERVICE_PARTY_TYPES.map((pt) => (
+                      <div
+                        key={`ops-visit-${pt}`}
+                        className="flex items-center justify-between rounded-lg border border-warm-border/70 bg-white px-2.5 py-1.5"
+                      >
+                        <span className="text-ink-muted">{SERVICE_PARTY_TYPE_LABELS[pt]}</span>
+                        <span className="font-semibold text-ink tabular-nums">
+                          {data.operationsSummary.services.visitsByPartyType[pt]} 次
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-warm-border bg-warm-paper/45 p-3.5 space-y-2 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-pine">诉求跟进（6 态分布）</span>
+                    <span className="font-bold text-pine tabular-nums">
+                      共 {data.operationsSummary.services.requestsTotalCount} 条
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {SERVICE_REQUEST_STATUSES.map((st) => (
+                      <div
+                        key={`ops-req-${st}`}
+                        className="flex items-center justify-between rounded-lg border border-warm-border/70 bg-white px-2 py-1"
+                      >
+                        <span className="text-[11px] text-ink-muted">
+                          {SERVICE_REQUEST_STATUS_LABELS[st]}
+                        </span>
+                        <span className="font-semibold text-ink tabular-nums">
+                          {data.operationsSummary.services.requestsByStatus[st]}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-warm-border bg-warm-paper/45 p-3.5 space-y-2 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-pine">服务成果（多企业去重）</span>
+                    <span className="font-bold text-pine tabular-nums">
+                      共 {data.operationsSummary.services.outcomesSummary.totalOutcomeCount} 项
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-warm-border/70 bg-white p-2.5 space-y-1">
+                    <div className="text-[11px] text-ink-muted">全局去重已知金额合计</div>
+                    <div className="text-base font-bold text-status-paid tabular-nums break-words">
+                      {formatFenToYuan(
+                        data.operationsSummary.services.outcomesSummary.knownAmountTotalFen,
+                      )}
+                    </div>
+                    <div className="text-[11px] text-ink-muted tabular-nums">
+                      已知金额 {data.operationsSummary.services.outcomesSummary.knownAmountOutcomeCount} 项 ·
+                      未填金额 {data.operationsSummary.services.outcomesSummary.unknownAmountOutcomeCount} 项（存 NULL）
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[11px] text-ink-muted">
+                    {SERVICE_PARTY_TYPES.map((pt) => (
+                      <span
+                        key={`ops-out-${pt}`}
+                        className="rounded-full bg-white border border-warm-border px-2 py-0.5 tabular-nums"
+                      >
+                        {SERVICE_PARTY_TYPE_LABELS[pt]}：
+                        {data.operationsSummary.services.outcomesSummary.byPartyType[pt].outcomeCount} 项
+                      </span>
+                    ))}
                   </div>
                 </div>
               </div>

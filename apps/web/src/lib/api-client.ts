@@ -27,6 +27,7 @@ import type {
   ChangePasswordRequest,
   ConfirmAiDraftRequest,
   ConfirmSponsorshipReceiptRequest,
+  ConvertVisitToRequestInput,
   CreateActivityRequest,
   CreateAdminUserRequest,
   CreateAttendanceRequest,
@@ -35,6 +36,9 @@ import type {
   CreateDuesPaymentRequestInput,
   CreateMemberRequest,
   CreatePublicityRequest,
+  CreateServiceOutcomeRequest,
+  CreateServiceRequestInput,
+  CreateServiceVisitRequest,
   CreateSponsorshipRequest,
   DictionariesResponseData,
   DictionaryType,
@@ -55,8 +59,10 @@ import type {
   ImportBatchDetailDto,
   ImportBatchListItemDto,
   LoginRequest,
+  MatchingEnterpriseListResponseData,
   MemberDetailDto,
   MemberListItemDto,
+  MembershipStatus,
   OrganizationSummaryDto,
   PaginatedData,
   PublicityChannelType,
@@ -64,6 +70,15 @@ import type {
   QualificationType,
   ResetAdminUserPasswordRequest,
   SaveImportDecisionsRequest,
+  ServiceOutcomeCategory,
+  ServiceOutcomeDto,
+  ServiceOutcomeListResponseData,
+  ServicePartyType,
+  ServiceRequestDetailDto,
+  ServiceRequestListResponseData,
+  ServiceRequestStatus,
+  ServiceVisitDto,
+  ServiceVisitListResponseData,
   SponsorshipListResponseData,
   SponsorshipStatus,
   SponsorshipType,
@@ -77,9 +92,12 @@ import type {
   UpdateDuesInvoiceCertRequest,
   UpdateDuesPendingVerifyRequest,
   UpdateMemberRequest,
+  UpdateOrgResourceTagsRequest,
+  UpdateOrgResourceTagsResponseData,
   UpdateQualificationRequest,
   UpdateRolePermissionsRequest,
   UpdateRolePermissionsResponseData,
+  UpdateServiceRequestInput,
   UpdateSystemConfigsRequest,
   UpsertDuesRuleSetRequest,
   UpsertMemberOrganizationRequest,
@@ -484,6 +502,7 @@ export interface MembersListParams {
   q?: string;
   titleCode?: string;
   industryCode?: string;
+  resourceTagCodes?: string[];
   unitTypeCode?: string;
   membershipStatus?: string;
   hasMissingInfo?: boolean;
@@ -497,6 +516,10 @@ export const membersApi = {
       q: params.q,
       titleCode: params.titleCode,
       industryCode: params.industryCode,
+      resourceTagCodes:
+        params.resourceTagCodes && params.resourceTagCodes.length > 0
+          ? params.resourceTagCodes.join(',')
+          : undefined,
       unitTypeCode: params.unitTypeCode,
       membershipStatus: params.membershipStatus,
       hasMissingInfo: params.hasMissingInfo,
@@ -585,6 +608,19 @@ export const membersApi = {
       `/api/v1/members/${encodeURIComponent(memberId)}/organizations/${encodeURIComponent(orgId)}/contacts/${encodeURIComponent(contactId)}`,
       {
         method: 'DELETE',
+      },
+    );
+  },
+  updateOrganizationResourceTags(
+    memberId: string,
+    orgId: string,
+    payload: UpdateOrgResourceTagsRequest,
+  ): Promise<UpdateOrgResourceTagsResponseData> {
+    return apiRequest<UpdateOrgResourceTagsResponseData>(
+      `/api/v1/members/${encodeURIComponent(memberId)}/organizations/${encodeURIComponent(orgId)}/tags`,
+      {
+        method: 'PUT',
+        body: payload,
       },
     );
   },
@@ -1027,6 +1063,149 @@ export const publicitiesApi = {
       method: 'POST',
       body: payload,
     });
+  },
+};
+
+export interface ServiceVisitsListParams {
+  page?: number;
+  pageSize?: number;
+  year?: number;
+  partyType?: ServicePartyType | '';
+  memberId?: string;
+  keyword?: string;
+}
+
+export interface ServiceRequestsListParams {
+  page?: number;
+  pageSize?: number;
+  year?: number;
+  partyType?: ServicePartyType | '';
+  status?: ServiceRequestStatus | '';
+  ownerUserId?: string;
+  memberId?: string;
+  keyword?: string;
+}
+
+export interface ServiceOutcomesListParams {
+  page?: number;
+  pageSize?: number;
+  year?: number;
+  partyType?: ServicePartyType | '';
+  categoryCode?: ServiceOutcomeCategory | '';
+  memberId?: string;
+  keyword?: string;
+}
+
+export interface MatchingEnterprisesListParams {
+  page?: number;
+  pageSize?: number;
+  industryCode?: string;
+  resourceTagCodes?: string[];
+  membershipStatus?: MembershipStatus | '';
+  q?: string;
+}
+
+export const servicesApi = {
+  listVisits(params: ServiceVisitsListParams = {}): Promise<ServiceVisitListResponseData> {
+    const qs = buildQueryString({
+      page: params.page,
+      pageSize: params.pageSize,
+      year: params.year,
+      partyType: params.partyType || undefined,
+      memberId: params.memberId,
+      keyword: params.keyword,
+    });
+    return apiRequest<ServiceVisitListResponseData>(`/api/v1/services/visits${qs}`);
+  },
+  createVisit(payload: CreateServiceVisitRequest): Promise<ServiceVisitDto> {
+    return apiRequest<ServiceVisitDto>('/api/v1/services/visits', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  convertVisitToRequest(
+    visitId: string,
+    payload: ConvertVisitToRequestInput = {},
+  ): Promise<ServiceRequestDetailDto> {
+    return apiRequest<ServiceRequestDetailDto>(
+      `/api/v1/services/visits/${encodeURIComponent(visitId)}/convert-to-request`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
+  },
+  listRequests(params: ServiceRequestsListParams = {}): Promise<ServiceRequestListResponseData> {
+    const qs = buildQueryString({
+      page: params.page,
+      pageSize: params.pageSize,
+      year: params.year,
+      partyType: params.partyType || undefined,
+      status: params.status || undefined,
+      ownerUserId: params.ownerUserId,
+      memberId: params.memberId,
+      keyword: params.keyword,
+    });
+    return apiRequest<ServiceRequestListResponseData>(`/api/v1/services/requests${qs}`);
+  },
+  createRequest(payload: CreateServiceRequestInput): Promise<ServiceRequestDetailDto> {
+    return apiRequest<ServiceRequestDetailDto>('/api/v1/services/requests', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  getRequest(requestId: string): Promise<ServiceRequestDetailDto> {
+    return apiRequest<ServiceRequestDetailDto>(
+      `/api/v1/services/requests/${encodeURIComponent(requestId)}`,
+    );
+  },
+  updateRequest(
+    requestId: string,
+    payload: UpdateServiceRequestInput,
+  ): Promise<ServiceRequestDetailDto> {
+    return apiRequest<ServiceRequestDetailDto>(
+      `/api/v1/services/requests/${encodeURIComponent(requestId)}`,
+      {
+        method: 'PATCH',
+        body: payload,
+      },
+    );
+  },
+  listOutcomes(params: ServiceOutcomesListParams = {}): Promise<ServiceOutcomeListResponseData> {
+    const qs = buildQueryString({
+      page: params.page,
+      pageSize: params.pageSize,
+      year: params.year,
+      partyType: params.partyType || undefined,
+      categoryCode: params.categoryCode || undefined,
+      memberId: params.memberId,
+      keyword: params.keyword,
+    });
+    return apiRequest<ServiceOutcomeListResponseData>(`/api/v1/services/outcomes${qs}`);
+  },
+  createOutcome(payload: CreateServiceOutcomeRequest): Promise<ServiceOutcomeDto> {
+    return apiRequest<ServiceOutcomeDto>('/api/v1/services/outcomes', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  listMatchingEnterprises(
+    params: MatchingEnterprisesListParams = {},
+  ): Promise<MatchingEnterpriseListResponseData> {
+    const qs = buildQueryString({
+      page: params.page,
+      pageSize: params.pageSize,
+      industryCode: params.industryCode || undefined,
+      resourceTagCodes:
+        params.resourceTagCodes && params.resourceTagCodes.length > 0
+          ? params.resourceTagCodes.join(',')
+          : undefined,
+      membershipStatus: params.membershipStatus || undefined,
+      q: params.q,
+    });
+    return apiRequest<MatchingEnterpriseListResponseData>(
+      `/api/v1/services/matching-enterprises${qs}`,
+    );
   },
 };
 

@@ -1,20 +1,26 @@
-import type {
-  ServiceOutcomeCategory,
-  ServicePartyType,
-  ServiceRequestLogActionType,
-  ServiceRequestStatus,
+import {
+  validateServiceRequestTransition,
+  type ServiceOutcomeCategory,
+  type ServicePartyType,
+  type ServiceRequestLogActionType,
+  type ServiceRequestStatus,
 } from '@chamber/domain';
+export { validateServiceRequestTransition };
 import { z } from 'zod';
 import {
   AmountFenPositiveSchema,
   IsoDateSchema,
+  MembershipStatusSchema,
+  OrgRelationTypeSchema,
   SafeAggregateAmountFenSchema,
   ServiceOutcomeCategorySchema,
   ServicePartyTypeSchema,
   ServiceRequestLogActionTypeSchema,
   ServiceRequestStatusSchema,
+  StandardTitleCodeSchema,
 } from './enums.js';
 import { PaginationQuerySchema } from './envelope.js';
+import { OrganizationResourceTagDtoSchema } from './members.js';
 
 export const SERVICE_PARTY_TYPE_LABELS: Readonly<Record<ServicePartyType, string>> = {
   MEMBER: '会员企业/会员',
@@ -470,3 +476,87 @@ export const ServiceRequestDetailDtoSchema = ServiceRequestDtoSchema.extend({
 }).strip();
 
 export type ServiceRequestDetailDto = z.infer<typeof ServiceRequestDetailDtoSchema>;
+
+// ============================================================================
+// 4. 企业资源对接筛查（按行业 + 资源标签筛选，严格分离手机号 DTO，Spec 06 §三 F13.1）
+// ============================================================================
+
+export const ListMatchingEnterprisesQuerySchema = PaginationQuerySchema.extend({
+  industryCode: z
+    .string()
+    .trim()
+    .transform((v) => (v.length > 0 ? v : undefined))
+    .optional(),
+  resourceTagCodes: z
+    .union([z.string(), z.array(z.string())])
+    .transform((v): string[] | undefined => {
+      const rawList = Array.isArray(v) ? v : v.split(',');
+      const normalized = [
+        ...new Set(
+          rawList
+            .map((item) => item.trim().toUpperCase())
+            .filter((item) => item.length > 0),
+        ),
+      ];
+      return normalized.length > 0 ? normalized : undefined;
+    })
+    .optional(),
+  membershipStatus: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined))
+    .pipe(MembershipStatusSchema.optional()),
+  q: z
+    .string()
+    .trim()
+    .max(100)
+    .transform((v) => (v.length > 0 ? v : undefined))
+    .optional(),
+});
+
+export type ListMatchingEnterprisesQuery = z.infer<typeof ListMatchingEnterprisesQuerySchema>;
+
+export const MatchingEnterpriseNoPhoneDtoSchema = z
+  .object({
+    memberId: z.string().uuid(),
+    personName: z.string(),
+    membershipStatus: MembershipStatusSchema,
+    currentTitleCode: StandardTitleCodeSchema.nullable(),
+    currentTitleName: z.string().nullable(),
+    organizationId: z.string().uuid(),
+    organizationName: z.string(),
+    relationType: OrgRelationTypeSchema,
+    unitTypeCode: z.string().nullable(),
+    unitTypeLabel: z.string().nullable(),
+    industryCode: z.string().nullable(),
+    industryLabel: z.string().nullable(),
+    address: z.string().nullable(),
+    resourceTags: z.array(OrganizationResourceTagDtoSchema),
+  })
+  .strip();
+
+export const MatchingEnterpriseWithPhoneDtoSchema = MatchingEnterpriseNoPhoneDtoSchema.extend({
+  phone: z.string().nullable(),
+}).strip();
+
+export type MatchingEnterpriseNoPhoneDto = z.infer<typeof MatchingEnterpriseNoPhoneDtoSchema>;
+export type MatchingEnterpriseWithPhoneDto = z.infer<typeof MatchingEnterpriseWithPhoneDtoSchema>;
+export type MatchingEnterpriseDto =
+  | MatchingEnterpriseWithPhoneDto
+  | MatchingEnterpriseNoPhoneDto;
+
+export const MatchingEnterpriseListResponseDataSchema = z
+  .object({
+    items: z.array(
+      z.union([MatchingEnterpriseWithPhoneDtoSchema, MatchingEnterpriseNoPhoneDtoSchema]),
+    ),
+    total: z.number().int().min(0),
+    page: z.number().int().min(1),
+    pageSize: z.number().int().min(1),
+  })
+  .strip();
+
+export type MatchingEnterpriseListResponseData = z.infer<
+  typeof MatchingEnterpriseListResponseDataSchema
+>;

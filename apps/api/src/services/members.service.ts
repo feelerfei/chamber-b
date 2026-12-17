@@ -11,6 +11,7 @@ import {
   QUALIFICATION_RESULT_LABELS,
   QUALIFICATION_TYPE_LABELS,
   STANDARD_TITLE_LABELS,
+  UpdateOrgResourceTagsResponseDataSchema,
   type AddOrganizationContactRequest,
   type ChangeMemberStatusRequest,
   type ChangeMemberTitleRequest,
@@ -22,6 +23,7 @@ import {
   type MemberDetailDto,
   type MemberListItemDto,
   type MembershipStatus,
+  type OrganizationResourceTagDto,
   type OrganizationSummaryDto,
   type OrgRelationType,
   type PaginatedData,
@@ -29,6 +31,8 @@ import {
   type QualificationType,
   type StandardTitleCode,
   type UpdateMemberRequest,
+  type UpdateOrgResourceTagsRequest,
+  type UpdateOrgResourceTagsResponseData,
   type UpdateQualificationRequest,
   type UpsertMemberOrganizationRequest,
 } from '@chamber/contracts';
@@ -237,6 +241,41 @@ export class MembersService {
     private readonly storage: StorageAdapter,
     private readonly auditService: AuditService,
   ) {}
+
+  private async loadOrganizationTagsMap(
+    executor: QueryExecutor,
+    orgIds: readonly string[],
+  ): Promise<Map<string, OrganizationResourceTagDto[]>> {
+    const map = new Map<string, OrganizationResourceTagDto[]>();
+    if (orgIds.length === 0) {
+      return map;
+    }
+    const res = await executor.query<{
+      organization_id: string;
+      tag_code: string;
+      tag_label: string | null;
+    }>(
+      `SELECT
+         ort.organization_id,
+         ort.tag_code,
+         di.label AS tag_label
+       FROM organization_resource_tags ort
+       LEFT JOIN dictionary_items di
+         ON di.dict_type = 'RESOURCE_TAG' AND di.code = ort.tag_code
+       WHERE ort.organization_id = ANY($1::uuid[])
+       ORDER BY COALESCE(di.sort_order, 9999) ASC, ort.tag_code ASC`,
+      [orgIds],
+    );
+    for (const row of res.rows) {
+      const list = map.get(row.organization_id) ?? [];
+      list.push({
+        code: row.tag_code,
+        label: row.tag_label ?? row.tag_code,
+      });
+      map.set(row.organization_id, list);
+    }
+    return map;
+  }
 
   private async assertValidDictionaryCode(
     executor: QueryExecutor,
@@ -529,6 +568,21 @@ export class MembersService {
       }
     }
 
+    if (query.resourceTagCodes && query.resourceTagCodes.length > 0) {
+      values.push(query.resourceTagCodes, query.resourceTagCodes.length);
+      conditions.push(
+        `EXISTS (
+          SELECT 1
+          FROM member_organizations mo_tag
+          JOIN organization_resource_tags ort ON ort.organization_id = mo_tag.organization_id
+          WHERE mo_tag.member_id = m.id
+            AND ort.tag_code = ANY($${values.length - 1}::varchar[])
+          GROUP BY mo_tag.organization_id
+          HAVING COUNT(DISTINCT ort.tag_code) = $${values.length}
+        )`,
+      );
+    }
+
     if (query.unitTypeCode) {
       if (query.unitTypeCode === 'MISSING') {
         conditions.push("(po.unit_type_code IS NULL OR btrim(po.unit_type_code) = '')");
@@ -626,6 +680,9 @@ export class MembersService {
       pageValues,
     );
 
+    const primaryOrgIds = [...new Set(listRes.rows.map((r) => r.primary_org_id))];
+    const primaryOrgTagsMap = await this.loadOrganizationTagsMap(this.pool, primaryOrgIds);
+
     const items: MemberListItemDto[] = listRes.rows.map((row) => {
       const missing = computeMissingInfo({
         primaryOrgUnitTypeCode: row.primary_org_unit_type_code,
@@ -653,6 +710,7 @@ export class MembersService {
         primaryOrgIndustryCode: row.primary_org_industry_code,
         primaryOrgIndustryLabel: row.primary_org_industry_label,
         primaryOrgRawIndustryText: row.primary_org_raw_industry_text,
+        primaryOrgResourceTags: primaryOrgTagsMap.get(row.primary_org_id) ?? [],
         currentTitleCode: row.current_title_code,
         currentTitleName: row.current_title_code
           ? STANDARD_TITLE_LABELS[row.current_title_code]
@@ -853,6 +911,7 @@ export class MembersService {
 
     const orgIds = orgLinksRes.rows.map((r) => r.organization_id);
     const contactsByOrgId = new Map<string, OrgContactRow[]>();
+    const tagsByOrgId = await this.loadOrganizationTagsMap(executor, orgIds);
     if (orgIds.length > 0) {
       const contactsRes = await executor.query<OrgContactRow>(
         `SELECT
@@ -904,6 +963,7 @@ export class MembersService {
         rawIndustryText: row.raw_industry_text,
         address: row.address,
         remark: row.remark,
+        resourceTags: tagsByOrgId.get(row.organization_id) ?? [],
         contacts,
       };
     };
@@ -2506,6 +2566,148 @@ export class MembersService {
         throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '附件文件已不存在于存储目录');
       }
       throw error;
+    }
+  }
+
+  /**
+   * 维护会员名下单位的企业资源标签（Spec 06 §三 F13.1 & §四）：
+   * - 仅具备 members:write 且非 AI 通道可操作；
+   * - 校验标签编码全部存在于 RESOURCE_TAG 字典中；
+   * - 原子覆盖该单位标签并记录不可篡改审计日志与会员时间线。
+   */
+  async updateOrganizationResourceTags(
+    actor: ActorContext,
+    memberId: string,
+    organizationId: string,
+    input: UpdateOrgResourceTagsRequest,
+  ): Promise<UpdateOrgResourceTagsResponseData> {
+    requirePermission(actor, 'members:write');
+    assertNonAiChannel(actor);
+    if (!isUuid(memberId) || !isUuid(organizationId)) {
+      throw new AppError(400, API_ERROR_CODES.VALIDATION_ERROR, '无效的会员或单位标识');
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const linkRes = await client.query<{
+        member_id: string;
+        organization_id: string;
+        org_name: string;
+        person_name: string;
+      }>(
+        `SELECT
+           mo.member_id,
+           mo.organization_id,
+           o.name AS org_name,
+           p.name AS person_name
+         FROM member_organizations mo
+         JOIN members m ON m.id = mo.member_id
+         JOIN persons p ON p.id = m.person_id
+         JOIN organizations o ON o.id = mo.organization_id
+         WHERE mo.member_id = $1 AND mo.organization_id = $2
+         FOR UPDATE OF o`,
+        [memberId, organizationId],
+      );
+      const link = linkRes.rows[0];
+      if (!link) {
+        throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到该会员关联的指定单位');
+      }
+
+      const normalizedTags = [...new Set(input.tagCodes.map((c) => c.trim().toUpperCase()))];
+      const tagLabels = new Map<string, string>();
+      if (normalizedTags.length > 0) {
+        const dictRes = await client.query<{ code: string; label: string }>(
+          `SELECT code, label
+           FROM dictionary_items
+           WHERE dict_type = 'RESOURCE_TAG'
+             AND code = ANY($1::varchar[])`,
+          [normalizedTags],
+        );
+        for (const r of dictRes.rows) {
+          tagLabels.set(r.code, r.label);
+        }
+        const invalidCodes = normalizedTags.filter((code) => !tagLabels.has(code));
+        if (invalidCodes.length > 0) {
+          throw new AppError(
+            400,
+            API_ERROR_CODES.VALIDATION_ERROR,
+            `包含无效的资源标签编码：${invalidCodes.join('、')}`,
+          );
+        }
+      }
+
+      const beforeRes = await client.query<{ tag_code: string }>(
+        `SELECT tag_code
+         FROM organization_resource_tags
+         WHERE organization_id = $1
+         ORDER BY tag_code ASC`,
+        [organizationId],
+      );
+      const beforeTagCodes = beforeRes.rows.map((r) => r.tag_code);
+
+      await client.query(
+        `DELETE FROM organization_resource_tags WHERE organization_id = $1`,
+        [organizationId],
+      );
+      for (const code of normalizedTags) {
+        await client.query(
+          `INSERT INTO organization_resource_tags (organization_id, tag_code)
+           VALUES ($1, $2)
+           ON CONFLICT (organization_id, tag_code) DO NOTHING`,
+          [organizationId, code],
+        );
+      }
+
+      await client.query(`UPDATE organizations SET updated_at = now() WHERE id = $1`, [
+        organizationId,
+      ]);
+      await client.query(`UPDATE members SET updated_at = now() WHERE id = $1`, [memberId]);
+
+      const afterTagLabels = normalizedTags.map((code) => tagLabels.get(code) ?? code);
+      await this.writeTimeline(client, {
+        memberId,
+        actor,
+        eventType: 'ORG_RESOURCE_TAGS_UPDATED',
+        summary:
+          afterTagLabels.length > 0
+            ? `更新单位「${link.org_name}」资源标签：${afterTagLabels.join('、')}`
+            : `清空单位「${link.org_name}」资源标签`,
+        payload: {
+          organizationId,
+          organizationName: link.org_name,
+          beforeTagCodes,
+          afterTagCodes: normalizedTags,
+        },
+      });
+
+      await this.auditService.write(client, {
+        actorUserId: actor.userId,
+        actorUsername: actor.username,
+        actorRole: actor.roleCode,
+        action: 'ORG_RESOURCE_TAGS_UPDATED',
+        targetType: 'ORGANIZATION',
+        targetId: organizationId,
+        targetLabel: link.org_name,
+        before: { memberId, tagCodes: beforeTagCodes },
+        after: { memberId, tagCodes: normalizedTags },
+        requestId: actor.requestId,
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+
+      await client.query('COMMIT');
+      return UpdateOrgResourceTagsResponseDataSchema.parse({
+        memberId,
+        organizationId,
+        tagCodes: normalizedTags,
+      });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
     }
   }
 }

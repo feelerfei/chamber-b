@@ -19,6 +19,7 @@ import { DuesService } from '../src/services/dues.service.js';
 import { ImportsService } from '../src/services/imports.service.js';
 import { MembersService } from '../src/services/members.service.js';
 import { RolesService } from '../src/services/roles.service.js';
+import { ServicesService } from '../src/services/services.service.js';
 import { WithdrawalCandidatesService } from '../src/services/withdrawal-candidates.service.js';
 import type { StorageAdapter } from '../src/storage/storage-adapter.js';
 
@@ -42,8 +43,8 @@ const CHAIR_WEB_ACTOR: ActorContext = {
   userAgent: 'vitest-t21',
 };
 
-describe('T21/T26/T27 Full Service-Layer assertNonAiChannel Defense (43 methods across all 11 services)', () => {
-  it('blocks AI_ASSISTANT actor with full COUNCIL_CHAIR permissions BEFORE touching DB or storage across all 43 write/delete/export/auth-mutation methods', async () => {
+describe('T21/T26/T27/T28 Full Service-Layer assertNonAiChannel Defense (49 methods across all 12 services)', () => {
+  it('blocks AI_ASSISTANT actor with full COUNCIL_CHAIR permissions BEFORE touching DB or storage across all 49 write/delete/export/auth-mutation methods', async () => {
     const aiActor = createAiReadOnlyActor(CHAIR_WEB_ACTOR);
 
     const connectSpy = vi.fn().mockImplementation(() => {
@@ -83,6 +84,7 @@ describe('T21/T26/T27 Full Service-Layer assertNonAiChannel Defense (43 methods 
       auditService,
     );
     const activitiesService = new ActivitiesService(mockPool, auditService);
+    const servicesService = new ServicesService(mockPool, auditService);
     const authService = new AuthService(mockPool, env, auditService);
     const aiUsageService = new AiUsageService(mockPool, auditService, mockProvider);
     const aiDraftsService = new AiDraftsService(
@@ -168,6 +170,13 @@ describe('T21/T26/T27 Full Service-Layer assertNonAiChannel Defense (43 methods 
             buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
             originalFilename: 'approval.png',
             note: 'AI 越权上传（示例）',
+          }),
+      },
+      {
+        name: 'MembersService.updateOrganizationResourceTags',
+        run: () =>
+          membersService.updateOrganizationResourceTags(aiActor, UUID_1, UUID_2, {
+            tagCodes: ['FINANCING_CHANNEL'],
           }),
       },
 
@@ -456,9 +465,59 @@ describe('T21/T26/T27 Full Service-Layer assertNonAiChannel Defense (43 methods 
             platformName: '官网（示例）',
           }),
       },
+
+      // 12. ServicesService (5 M3 methods)
+      {
+        name: 'ServicesService.createVisit',
+        run: () =>
+          servicesService.createVisit(aiActor, {
+            visitDate: '2026-10-01',
+            partyType: 'GOVERNMENT',
+            externalPartyName: 'AI 越权登记来访部门（示例）',
+            visitorName: '访客（示例）',
+            purpose: 'AI 越权登记来访（示例）',
+          }),
+      },
+      {
+        name: 'ServicesService.convertVisitToRequest',
+        run: () => servicesService.convertVisitToRequest(aiActor, UUID_1, {}),
+      },
+      {
+        name: 'ServicesService.createRequest',
+        run: () =>
+          servicesService.createRequest(aiActor, {
+            title: 'AI 越权建诉求（示例）',
+            partyType: 'GOVERNMENT',
+            externalPartyName: 'AI 越权建诉求部门（示例）',
+            description: 'AI 越权建诉求（示例）',
+          }),
+      },
+      {
+        name: 'ServicesService.updateRequest',
+        run: () =>
+          servicesService.updateRequest(aiActor, UUID_1, {
+            status: 'IN_PROGRESS',
+          }),
+      },
+      {
+        name: 'ServicesService.createOutcome',
+        run: () =>
+          servicesService.createOutcome(aiActor, {
+            title: 'AI 越权登记成果（示例）',
+            outcomeDate: '2026-10-01',
+            categoryCode: 'OTHER',
+            summary: 'AI 越权登记成果（示例）',
+            parties: [
+              {
+                partyType: 'GOVERNMENT',
+                externalPartyName: 'AI 越权部门（示例）',
+              },
+            ],
+          }),
+      },
     ];
 
-    expect(invocations).toHaveLength(43);
+    expect(invocations).toHaveLength(49);
 
     for (const item of invocations) {
       let caught: unknown;

@@ -22,6 +22,7 @@ import { registerDuesRoutes } from './routes/dues.routes.js';
 import { registerImportRoutes } from './routes/imports.routes.js';
 import { registerMemberRoutes } from './routes/members.routes.js';
 import { registerRolesRoutes } from './routes/roles.routes.js';
+import { registerServicesRoutes } from './routes/services.routes.js';
 import { registerStatsRoutes } from './routes/stats.routes.js';
 import { registerWithdrawalCandidateRoutes } from './routes/withdrawal-candidates.routes.js';
 import { registerWorkbenchRoutes } from './routes/workbench.routes.js';
@@ -41,6 +42,7 @@ import { DuesService } from './services/dues.service.js';
 import { ImportsService } from './services/imports.service.js';
 import { MembersService } from './services/members.service.js';
 import { RolesService } from './services/roles.service.js';
+import { ServicesService } from './services/services.service.js';
 import { StatsService } from './services/stats.service.js';
 import { WithdrawalCandidatesService } from './services/withdrawal-candidates.service.js';
 import { WorkbenchService } from './services/workbench.service.js';
@@ -136,6 +138,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     auditService,
   );
   const activitiesService = new ActivitiesService(pool, auditService);
+  const servicesService = new ServicesService(pool, auditService);
   const importsService = new ImportsService(pool, auditService);
   const workbenchService = new WorkbenchService(pool);
   const statsService = new StatsService(pool);
@@ -290,6 +293,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   registerWorkbenchRoutes(app, workbenchService, security);
   registerStatsRoutes(app, statsService, security);
   registerActivitiesRoutes(app, activitiesService, security);
+  registerServicesRoutes(app, servicesService, security);
 
   if (ownPool) {
     app.addHook('onClose', async () => {

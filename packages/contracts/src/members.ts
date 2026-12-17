@@ -149,6 +149,15 @@ export const OrganizationSummaryDtoSchema = z
 
 export type OrganizationSummaryDto = z.infer<typeof OrganizationSummaryDtoSchema>;
 
+export const OrganizationResourceTagDtoSchema = z
+  .object({
+    code: z.string(),
+    label: z.string(),
+  })
+  .strip();
+
+export type OrganizationResourceTagDto = z.infer<typeof OrganizationResourceTagDtoSchema>;
+
 const MemberOrganizationBaseShape = {
   linkId: z.string().uuid(),
   organizationId: z.string().uuid(),
@@ -161,6 +170,7 @@ const MemberOrganizationBaseShape = {
   rawIndustryText: z.string().nullable(),
   address: z.string().nullable(),
   remark: z.string().nullable(),
+  resourceTags: z.array(OrganizationResourceTagDtoSchema).default([]),
 };
 
 export const MemberOrganizationNoPhoneDtoSchema = z
@@ -301,6 +311,7 @@ export const MemberListItemNoPhoneDtoSchema = z
     primaryOrgIndustryCode: z.string().nullable(),
     primaryOrgIndustryLabel: z.string().nullable(),
     primaryOrgRawIndustryText: z.string().nullable(),
+    primaryOrgResourceTags: z.array(OrganizationResourceTagDtoSchema).default([]),
     currentTitleCode: StandardTitleCodeSchema.nullable(),
     currentTitleName: z.string().nullable(),
     ningxiaOriginResult: QualificationResultSchema,
@@ -400,6 +411,20 @@ export const ListMembersQuerySchema = PaginationQuerySchema.extend({
     .string()
     .trim()
     .transform((v) => (v.length > 0 ? v : undefined))
+    .optional(),
+  resourceTagCodes: z
+    .union([z.string(), z.array(z.string())])
+    .transform((v): string[] | undefined => {
+      const rawList = Array.isArray(v) ? v : v.split(',');
+      const normalized = [
+        ...new Set(
+          rawList
+            .map((item) => item.trim().toUpperCase())
+            .filter((item) => item.length > 0),
+        ),
+      ];
+      return normalized.length > 0 ? normalized : undefined;
+    })
     .optional(),
   unitTypeCode: z
     .string()

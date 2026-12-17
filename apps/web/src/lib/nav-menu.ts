@@ -4,6 +4,7 @@ import {
   Briefcase,
   CalendarDays,
   FileSpreadsheet,
+  Handshake,
   ReceiptText,
   ScrollText,
   Settings,
@@ -64,6 +65,12 @@ export const NAV_MENU_ITEMS: readonly NavMenuItem[] = [
     label: '活动与赞助',
     icon: CalendarDays,
     anyPermissions: ['activities:read', 'sponsorships:finance'],
+  },
+  {
+    to: '/services',
+    label: '来访与服务',
+    icon: Handshake,
+    anyPermissions: ['services:read'],
   },
   {
     to: '/stats',
