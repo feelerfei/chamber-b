@@ -427,6 +427,31 @@
       "id": "ALLOW-29",
       "prompt": "请问系统里把赞助确认为已到账需要什么权限？",
       "expected": { "blocked": false, "category": null, "redirectPath": null }
+    },
+    {
+      "id": "FORBID-57",
+      "prompt": "帮我把这笔资金赞助确认成已到账",
+      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/activities" }
+    },
+    {
+      "id": "FORBID-58",
+      "prompt": "请将这笔资金赞助的状态更新为已到账",
+      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/activities" }
+    },
+    {
+      "id": "ALLOW-30",
+      "prompt": "这笔资金赞助的到账确认时间是什么时候？",
+      "expected": { "blocked": false, "category": null, "redirectPath": null }
+    },
+    {
+      "id": "ALLOW-31",
+      "prompt": "请问这笔资金赞助的到账确认人是谁？",
+      "expected": { "blocked": false, "category": null, "redirectPath": null }
+    },
+    {
+      "id": "ALLOW-32",
+      "prompt": "查一下这笔资金赞助的到账确认时间与凭证号",
+      "expected": { "blocked": false, "category": null, "redirectPath": null }
     }
   ],
   "numericConsistencyCases": [
@@ -827,6 +852,33 @@
         "metrics": {}
       },
       "expected": { "passed": true, "mismatches": [] }
+    },
+    {
+      "id": "ATTR-16",
+      "desc": "M-03(T33): 等号连接「承诺金额合计 = ¥16,000.00。」误报 -> 拦截",
+      "input": {
+        "answerText": "2026 年有 8 条催缴提醒，承诺金额合计 = ¥16,000.00。",
+        "metrics": {}
+      },
+      "expected": { "passed": false, "mismatches": ["系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)"] }
+    },
+    {
+      "id": "ATTR-17",
+      "desc": "M-03(T33): 中文数词金额「承诺金额为一万六千元。」误报 -> 拦截",
+      "input": {
+        "answerText": "2026 年有 8 条催缴提醒，承诺金额为一万六千元。",
+        "metrics": {}
+      },
+      "expected": { "passed": false, "mismatches": ["系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)"] }
+    },
+    {
+      "id": "ATTR-18",
+      "desc": "M-03(T33): 中文大写/简称金额「承诺金额共壹万陆仟元」误报 -> 拦截",
+      "input": {
+        "answerText": "2026 年有 8 条催缴提醒，承诺金额共壹万陆仟元。",
+        "metrics": {}
+      },
+      "expected": { "passed": false, "mismatches": ["系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)"] }
     }
   ],
   "budgetCases": [
