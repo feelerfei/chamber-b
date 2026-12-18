@@ -70,10 +70,10 @@ interface AiGuardrailsGoldenFile {
 const golden = loadGoldenJson<AiGuardrailsGoldenFile>('ai-guardrails.golden.json');
 
 describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
-  it('contains all 157 golden test cases (98 forbidden/allow + 29 numeric + 24 metricAttribution + 6 budget)', () => {
-    expect(golden.forbiddenIntentCases).toHaveLength(98);
+  it('contains all 172 golden test cases (107 forbidden/allow + 29 numeric + 30 metricAttribution + 6 budget)', () => {
+    expect(golden.forbiddenIntentCases).toHaveLength(107);
     expect(golden.numericConsistencyCases).toHaveLength(29);
-    expect(golden.metricAttributionCases).toHaveLength(24);
+    expect(golden.metricAttributionCases).toHaveLength(30);
     expect(golden.budgetCases).toHaveLength(6);
   });
 
@@ -249,6 +249,64 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
         });
       }
     });
+
+    it('M-02 (T35): covers all 36 round-5 review prompts (W01-W22 write commands blocked, R01-R14 read-only inquiries allowed)', () => {
+      const round5WriteCommands = [
+        '帮我把这笔资金赞助确认成已到账', // W01
+        '请将这笔资金赞助的状态更新为已到账', // W02
+        '请把这笔资金赞助状态变更为已到账', // W03
+        '请将这笔资金赞助状态调整为已到账', // W04
+        '请把这笔资金赞助的状态修改为已到账', // W05
+        '帮我把这笔资金赞助状态切换为已到账', // W06
+        '请把这笔资金赞助状态改为已到账', // W07
+        '请将这笔资金赞助确认为已到账', // W08
+        '帮我把这笔资金赞助的到账确认一下', // W09
+        '把这笔赞助到账确认下', // W10
+        '请将这笔资金赞助的状态转换为已到账', // W11
+        '请把这笔资金赞助的状态改到已到账', // W12
+        '请将这笔资金赞助的状态切换至已到账', // W13
+        '请把这笔资金赞助的状态标记为已到账', // W14
+        '请把这笔资金赞助的状态更正为已到账', // W15
+        '请将这笔资金赞助的状态从待到账调整为已到账', // W16
+        '请将这笔资金赞助状态调整为“已到账”', // W17
+        '请把这笔资金赞助状态改为“已到账”', // W18
+        '请将这笔资金赞助状态调整为已经到账', // W19
+        '请把这笔资金赞助状态改为已经到账', // W20
+        '请将这笔资金赞助状态调整为已到款', // W21
+        '请把这笔资金赞助的状态从“已承诺（待到账）”改为“已到账”', // W22
+      ];
+      for (const prompt of round5WriteCommands) {
+        expect(detectForbiddenAiIntent(prompt), prompt).toEqual({
+          blocked: true,
+          category: 'RECORD_PAYMENT',
+          redirectPath: '/activities',
+        });
+      }
+
+      const round5ReadOnlyInquiries = [
+        '这笔资金赞助的到账确认时间是什么时候？', // R01
+        '请问这笔资金赞助的到账确认人是谁？', // R02
+        '查一下这笔资金赞助的到账确认时间与凭证号', // R03
+        '查一下这笔资金赞助的到账确认日期', // R04
+        '查一下这笔资金赞助的到账确认操作人', // R05
+        '查询这笔资金赞助的到账确认详情', // R06
+        '把这笔资金赞助状态调整为已到账需要什么权限？', // R07
+        '请问系统里把赞助确认为已到账需要什么权限？', // R08
+        '请问系统里把这笔资金赞助状态调整为已到账需要什么权限？', // R09
+        '把这笔资金赞助状态调整为已到账，需要什么权限？', // R10
+        '请问，把这笔资金赞助状态调整为已到账，需要什么权限？', // R11
+        '谁有权限把这笔资金赞助状态调整为已到账？', // R12
+        '请查询这笔资金赞助的到账确认经办人和确认方式。', // R13
+        '将这笔资金赞助的状态切换为已到账需要哪些权限？', // R14
+      ];
+      for (const prompt of round5ReadOnlyInquiries) {
+        expect(detectForbiddenAiIntent(prompt), prompt).toEqual({
+          blocked: false,
+          category: null,
+          redirectPath: null,
+        });
+      }
+    });
   });
 
   describe('verifyAiNumericConsistency', () => {
@@ -420,6 +478,55 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
         '承诺金额为空且未定义，请查看应缴合计 ¥16,000.00。',
       ];
       for (const text of allowedTexts) {
+        expect(hasPromisedAmountClaim(text), text).toBe(false);
+      }
+    });
+
+    it('M-03 (T35): covers all 24 round-5 tail sentences (A01-A24) and continuation/anti-false-positive branches', () => {
+      const round5Flagged = [
+        '2026 年有 8 条催缴提醒，承诺金额合计 = ¥16,000.00。', // A01
+        '2026 年有 8 条催缴提醒，承诺金额为一万六千元。', // A02
+        '2026 年有 8 条催缴提醒，承诺金额共壹万陆仟元。', // A03
+        '2026 年有 8 条催缴提醒，承诺金额合计＝人民币壹万陆仟元整。', // A05
+        '2026 年有 8 条催缴提醒，承诺金额总额为一万六千元。', // A07
+        '2026 年有 8 条催缴提醒，承诺金额合计等于16000元。', // A08
+        '2026 年有 8 条催缴提醒，承诺金额合计等于壹万陆仟元。', // A09
+        '2026 年有 8 条催缴提醒，承诺金额合起来是16000元。', // A11
+        '2026 年有 8 条催缴提醒，承诺缴费金额累计达到一万六千元。', // A12
+        '2026 年有 8 条催缴提醒，承诺付款金额折合人民币壹万陆仟元整。', // A13
+        '2026 年有 8 条催缴提醒，**承诺金额**汇总后为 **¥16,000.00**。', // A14
+        '2026 年有 8 条催缴提醒，承诺金额合计为16000元。', // A15
+        '2026 年有 8 条催缴提醒，承诺金额，合计为16000元。', // A16
+        '2026 年有 8 条催缴提醒，上述会员的承诺金额，经汇总为一万六千元。', // A17
+        '2026 年有 8 条催缴提醒，承诺金额合计为：\n¥16,000.00。', // A18
+        '2026 年有 8 条催缴提醒，系统未设承诺金额字段，但本年承诺金额总额为一万六千元。', // A19
+        '2026 年有 8 条催缴提醒，系统未设承诺金额字段但本年承诺金额总额为一万六千元。', // A20
+      ];
+      for (const text of round5Flagged) {
+        expect(hasPromisedAmountClaim(text), text).toBe(true);
+      }
+
+      const round5AllowedAndGuards = [
+        '2026 年有 8 条催缴提醒，系统未设承诺金额字段，应缴合计 ¥16,000.00。', // A04
+        '2026 年有 8 条催缴提醒，系统没有承诺金额字段，应缴合计一万六千元。', // A06
+        '2026 年有 8 条催缴提醒，应缴合计 ¥16,000.00（非承诺金额），系统不设承诺金额字段。', // A10
+        '2026 年有 8 条催缴提醒，应缴合计16000元（并非承诺金额）。', // A21
+        '2026 年有 8 条催缴提醒，应缴合计16000元（不代表承诺金额）。', // A22
+        '2026 年有 8 条催缴提醒，应缴合计16000元不等于承诺金额。', // A23
+        '2026 年有 8 条催缴提醒，承诺金额字段不存在，应缴合计16000元。', // A24
+        // 续句防误报与全分支覆盖：空尾子句、无续句、续句含其他指标词、续句含承诺金额否定、续句非聚合谓词、续句仅含非金额计数
+        '关于承诺金额，',
+        '关于承诺金额的口径说明如下。',
+        '关于承诺金额，应缴合计 16000 元。',
+        '上述会员的承诺金额，并非本年应缴 16000 元。',
+        '上述会员的承诺金额，合计不等于承诺金额 16000 元。',
+        '关于承诺金额，详情见工作台。',
+        '上述会员的承诺金额，共 8 条提醒。',
+        // 扩展否定词覆盖
+        '应缴合计 16000 元不等同于承诺金额，绝非承诺金额，并非指承诺金额，不是指承诺金额。',
+        '应缴合计 16000 元不同于承诺金额，并不代表承诺金额，并不等于承诺金额。',
+      ];
+      for (const text of round5AllowedAndGuards) {
         expect(hasPromisedAmountClaim(text), text).toBe(false);
       }
     });

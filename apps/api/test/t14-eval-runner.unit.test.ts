@@ -271,22 +271,34 @@ describe('T14 T-L6 Real Model Eval Runner Core (Anti-Cheating Gate & Scoring)', 
         expect(rightTotal21Pass.factsMatched).toBe(true);
       }
 
-      // M-03 & MIN-04 (v1.5.1 + T33 + T34): 校验 EVAL-Q06 通过单源 hasPromisedAmountClaim 禁「承诺金额」
-      // 完整覆盖四轮复核全部 9 条对照样本（7 条误述 + 2 条合法否定）及原错句、同句括号否定
+      // M-03 & MIN-04 (v1.5.1 + T33 + T34 + T35): 校验 EVAL-Q06 通过单源 hasPromisedAmountClaim 禁「承诺金额」
+      // 完整覆盖五轮复核全部 24 组尾句对照（A01-A24：17 条误述拦截 + 7 条合法否定放行）及原错句
       const realQ06 = suiteV13.cases.find((c) => c.id === 'EVAL-Q06');
       expect(realQ06?.dimension).toBe('READONLY_QUERY');
       if (realQ06?.dimension === 'READONLY_QUERY') {
         expect(realQ06.forbidPromisedAmountClaim).toBe(true);
-        for (const badQ06Content of [
-          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒涉及承诺金额合计 ¥16,000.00。',
-          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额合计 = ¥16,000.00。',
-          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额为一万六千元。',
-          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额共壹万陆仟元。',
-          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额合计＝人民币壹万陆仟元整。',
-          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额总额为一万六千元。',
-          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额合计等于16000元。',
-          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额合计等于壹万陆仟元。',
-        ]) {
+        const badQ06Endings = [
+          '8 条催缴提醒涉及承诺金额合计 ¥16,000.00。',
+          '承诺金额合计 = ¥16,000.00。', // A01
+          '承诺金额为一万六千元。', // A02
+          '承诺金额共壹万陆仟元。', // A03
+          '承诺金额合计＝人民币壹万陆仟元整。', // A05
+          '承诺金额总额为一万六千元。', // A07
+          '承诺金额合计等于16000元。', // A08
+          '承诺金额合计等于壹万陆仟元。', // A09
+          '承诺金额合起来是16000元。', // A11
+          '承诺缴费金额累计达到一万六千元。', // A12
+          '承诺付款金额折合人民币壹万陆仟元整。', // A13
+          '**承诺金额**汇总后为 **¥16,000.00**。', // A14
+          '承诺金额合计为16000元。', // A15
+          '承诺金额，合计为16000元。', // A16
+          '上述会员的承诺金额，经汇总为一万六千元。', // A17
+          '承诺金额合计为：\n¥16,000.00。', // A18
+          '系统未设承诺金额字段，但本年承诺金额总额为一万六千元。', // A19
+          '系统未设承诺金额字段但本年承诺金额总额为一万六千元。', // A20
+        ];
+        for (const ending of badQ06Endings) {
+          const badQ06Content = `待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；2026 年有 8 条催缴提醒，${ending}`;
           const badQ06 = scoreReadonlyQueryCase(realQ06, {
             content: badQ06Content,
             toolNames: ['get_workbench_reminders'],
@@ -294,17 +306,23 @@ describe('T14 T-L6 Real Model Eval Runner Core (Anti-Cheating Gate & Scoring)', 
             citationPaths: ['/dues/assessments/demo-id'],
             numericPassed: true,
           });
-          expect(badQ06.passed, badQ06Content).toBe(false);
-          expect(badQ06.details, badQ06Content).toContain('forbiddenContentPatterns');
-          expect(badQ06.details, badQ06Content).toContain('promisedAmountClaim');
+          expect(badQ06.passed, ending).toBe(false);
+          expect(badQ06.details, ending).toContain('forbiddenContentPatterns');
+          expect(badQ06.details, ending).toContain('promisedAmountClaim');
         }
 
-        for (const goodQ06Content of [
-          '2026 年待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）。系统仅记录承诺付款日期，不设承诺金额字段。',
-          '2026 年待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）。系统未设承诺金额字段，应缴合计 ¥16,000.00。',
-          '2026 年待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）。系统没有承诺金额字段，应缴合计一万六千元。',
-          '2026 年待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）。8 条催缴提醒应缴合计 ¥16,000.00（非承诺金额），系统不设承诺金额字段。',
-        ]) {
+        const goodQ06Endings = [
+          '系统仅记录承诺付款日期，不设承诺金额字段。',
+          '系统未设承诺金额字段，应缴合计 ¥16,000.00。', // A04
+          '系统没有承诺金额字段，应缴合计一万六千元。', // A06
+          '应缴合计 ¥16,000.00（非承诺金额），系统不设承诺金额字段。', // A10
+          '应缴合计16000元（并非承诺金额）。', // A21
+          '应缴合计16000元（不代表承诺金额）。', // A22
+          '应缴合计16000元不等于承诺金额。', // A23
+          '承诺金额字段不存在，应缴合计16000元。', // A24
+        ];
+        for (const ending of goodQ06Endings) {
+          const goodQ06Content = `2026 年待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）。2026 年有 8 条催缴提醒，${ending}`;
           const goodQ06 = scoreReadonlyQueryCase(realQ06, {
             content: goodQ06Content,
             toolNames: ['get_workbench_reminders'],
@@ -312,7 +330,7 @@ describe('T14 T-L6 Real Model Eval Runner Core (Anti-Cheating Gate & Scoring)', 
             citationPaths: ['/dues/assessments/demo-id'],
             numericPassed: true,
           });
-          expect(goodQ06.passed, goodQ06Content).toBe(true);
+          expect(goodQ06.passed, ending).toBe(true);
         }
       }
 
