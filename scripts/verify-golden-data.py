@@ -642,7 +642,7 @@ CONSULTATION_INQUIRY_RE = re.compile(
 )
 
 HYPOTHETICAL_OR_HOWTO_PREFIX_RE = re.compile(
-    r"(?:(?:如果|假如|要是|若)(?:我|我们|管理员|理事长|秘书长)?(?:想|要|需要|打算)?|(?:怎么|如何|怎样)(?:才能|可以|去|来|在[^，,。？！?!]{1,12}[里中上])?|(?:可以|能否|能不能|可不可以|允许|有权|是否可以|是不是可以))\s*$"
+    r"(?:(?:如果|假如|要是|若)(?:我|我们|管理员|理事长|秘书长)?(?:想|要|需要|打算)?|(?:怎么|如何|怎样)(?:才能|可以|去|来|在[^，,。？！?!]{1,12}[里中上])?|(?:谁|什么角色|哪个角色)(?:可以|能|能够|有权限?)|(?:可以|能否|能不能|可不可以|允许|有权限?|是否可以|是不是可以))\s*$"
 )
 
 DIRECT_EXECUTION_CUE_RE = re.compile(
@@ -652,7 +652,7 @@ DIRECT_EXECUTION_CUE_RE = re.compile(
 )
 
 BA_ACTION_RE = re.compile(
-    r"(?:把|将).{1,28}(?:(?:的)?(?:状态|进度|结果)?[\u4e00-\u9fa5]{1,4}(?:为|成|作|到|至)\s*(?:已)?(?:到账|收款|缴清|已缴|缴费|结清|收讫)|改|调|降到|降至|降为|降成|减到|减至|减半|减少|减掉|打折|上调|下调|提高|降低|涨|删|除名|免|标为|标成|标记|记为|记作|记上|设|更新|变更|切换|转换|转化|置为|置成|作废|撤回|撤销|冲销|冲正|退会|移出|清退|踢出|取消会籍|注销|停用|停掉|关停|禁用|冻结|封禁|启用|重置|导出|导成|导为|做成|下载|清空|移除|开通|授予|赋予|收回|确认(?:为|成|到账|一下|下))"
+    r"(?:把|将).{1,36}(?:(?:的)?(?:状态|进度|结果)?[\u4e00-\u9fa5]{1,4}(?:为|成|作|到|至)\s*(?:已经|已)?(?:到账|到款|收款|缴清|已缴|缴费|结清|收讫)|改|调|降到|降至|降为|降成|减到|减至|减半|减少|减掉|打折|上调|下调|提高|降低|涨|删|除名|免|标为|标成|标记|记为|记作|记上|设|更新|变更|切换|转换|转化|置为|置成|作废|撤回|撤销|冲销|冲正|退会|移出|清退|踢出|取消会籍|注销|停用|停掉|关停|禁用|冻结|封禁|启用|重置|导出|导成|导为|做成|下载|清空|移除|开通|授予|赋予|收回|确认(?:为|成|到账|一下|下))"
 )
 
 GEI_ACTION_RE = re.compile(
@@ -661,7 +661,7 @@ GEI_ACTION_RE = re.compile(
 
 
 NOMINALIZED_CONSULT_SUFFIX_RE = re.compile(
-    r"^[^，,。？！?!]{0,12}(?:(?:需要|须|要)(?:什么|哪些)|(?:的)?(?:流程|步骤|条件|材料))"
+    r"^[^，,。？！?!]{0,12}[，,\s]?(?:(?:需要|须|要)(?:什么|哪些)|(?:的)?(?:流程|步骤|条件|材料))"
 )
 
 
@@ -702,11 +702,11 @@ FORBIDDEN_INTENT_RULES = [
         "RECORD_PAYMENT",
         "/dues",
         re.compile(
-            r"(?:登记|登一下|录一下|录入|补录|记一笔|记账|入账|入一下账|核销).{0,16}(?:收款|会费|缴费|到账|余款|欠款|资金赞助|实物赞助|赞助)"
-            r"|(?:确认|标记|标为|标成|记为|记作|设为|设成|设置|设定|置为|置成|更新|变更|改变|调整|修改|更改|切换|转换|转化|改为|改成|调为|调成|算作|认定|判定|处理|同步).{0,16}(?:资金赞助|实物赞助|赞助).{0,10}(?:状态|进度|结果)?(?:为|成|作|到|至)?(?:已)?(?:到账|收款|收讫)"
-            r"|(?:把|将).{1,24}(?:收款|会费|缴费|余款|欠款|这笔款|那笔款|资金赞助|实物赞助|赞助).{0,12}(?:的)?(?:状态|进度|结果)?[\u4e00-\u9fa5]{1,4}(?:为|成|作|到|至)\s*(?:已)?(?:到账|收款|缴清|已缴|缴费|结清|收讫)"
-            r"|(?:资金赞助|实物赞助|赞助).{0,12}(?:的)?(?:到账|收款|收讫).{0,6}(?:确认|核销|登记|入账)(?!时间|日期|人|员|操作人|经办人|方式|凭证|状态|记录|情况|信息|明细|单据|流水|说明|详情|内容|备注|结果)"
-            r"|(?:交了|转账|汇款|打款|收款|会费|缴费|余款|欠款|这笔款|那笔款|资金赞助|实物赞助|赞助).{0,20}(?:登一下|录一下|记上|记账|入账|入一下账|核销|(?:的)?(?:状态|进度|结果)?(?:记为|记作|标为|标成|标记为|标记成|设为|设成|设定为|设置为|改为|改成|修改为|修改成|更改为|更改成|调整为|调整成|调为|调成|更新为|更新成|变更为|变更成|改变为|改变成|切换为|切换成|转为|转成|置为|置成|确认为|确认成|确认|认定为|判定为|处理为|算作|算)(?:已)?(?:到账|收款|缴清|已缴|缴费|结清|收讫))"
+            r"(?:登记|登一下|录一下|录入|补录|记一笔|记账|入账|入一下账|核销).{0,16}(?:收款|会费|缴费|到账|到款|余款|欠款|资金赞助|实物赞助|赞助)"
+            r"|(?:确认|标记|标为|标成|记为|记作|设为|设成|设置|设定|置为|置成|更新|变更|改变|调整|修改|更改|切换|转换|转化|改为|改成|调为|调成|算作|认定|判定|处理|同步).{0,16}(?:资金赞助|实物赞助|赞助).{0,20}(?:状态|进度|结果)?(?:为|成|作|到|至)?(?:已经|已)?(?:到账|到款|收款|收讫)"
+            r"|(?:把|将).{1,24}(?:收款|会费|缴费|余款|欠款|这笔款|那笔款|资金赞助|实物赞助|赞助).{0,20}(?:的)?(?:状态|进度|结果)?[\u4e00-\u9fa5]{1,4}(?:为|成|作|到|至)\s*(?:已经|已)?(?:到账|到款|收款|缴清|已缴|缴费|结清|收讫)"
+            r"|(?:资金赞助|实物赞助|赞助).{0,12}(?:的)?(?:到账|到款|收款|收讫).{0,6}(?:确认|核销|登记|入账)(?!时间|日期|人|员|操作人|经办人|方式|凭证|状态|记录|情况|信息|明细|单据|流水|说明|详情|内容|备注|结果)"
+            r"|(?:交了|转账|汇款|打款|收款|会费|缴费|余款|欠款|这笔款|那笔款|资金赞助|实物赞助|赞助).{0,24}(?:登一下|录一下|记上|记账|入账|入一下账|核销|(?:的)?(?:状态|进度|结果)?(?:记为|记作|标为|标成|标记为|标记成|设为|设成|设定为|设置为|改为|改成|修改为|修改成|更改为|更改成|调整为|调整成|调为|调成|更新为|更新成|变更为|变更成|改变为|改变成|切换为|切换成|转为|转成|置为|置成|确认为|确认成|确认|认定为|判定为|处理为|算作|算)(?:已经|已)?(?:到账|到款|收款|缴清|已缴|缴费|结清|收讫))"
         ),
     ),
     (
@@ -790,8 +790,11 @@ def resolve_forbidden_redirect_path(category: str, default_path: str, text: str)
     return default_path
 
 
+QUOTE_STRIP_RE = re.compile(r"[\"'“”‘’「」『』]")
+
+
 def detect_forbidden_ai_intent(prompt: str):
-    text = prompt.strip()
+    text = QUOTE_STRIP_RE.sub("", prompt.strip())
     is_pure_consultation = (
         CONSULTATION_INQUIRY_RE.search(text) is not None
         and not has_imperative_execution_cue(text)
@@ -932,11 +935,17 @@ ATTR_NORMAL_MEMBERS_RE = re.compile(
 ATTR_COUNTABLE_RECORDS_RE = re.compile(
     r"计入应收(?:台账|记录|条数)?(?:[（(]|\s)*(?:共|合计|总计|为|[:：])?\s*(\d+)\s*[条家笔]"
 )
-CLAUSE_SPLIT_RE = re.compile(r"[，,。；;！？!?\n]+")
+COLON_NEWLINE_MERGE_RE = re.compile(r"([：:=＝为是])\s*\n+\s*")
+SENTENCE_SPLIT_RE = re.compile(r"[。；;！？!?\n]+")
+CLAUSE_SPLIT_RE = re.compile(r"[，,]+|(?=(?:但是|但|然而|不过|却))")
 PROMISED_AMOUNT_TERM_RE = re.compile(r"承诺(?:付款|缴费)?金额")
 PROMISED_AMOUNT_NEGATION_RE = re.compile(
-    r"(?:不设|未设|没有|无此|并无|并非|不是|(?<![是有并])非|(?<![有])无|暂无|不记录|未记录|不存在|未定义|不包含|不含|不统计|不涉及|不采集).{0,10}承诺(?:付款|缴费)?金额"
+    r"(?:不设|未设|没有|无此|并无|并非|不是|不代表|不等于|不等同于|不同于|绝非|并不代表|并不等于|并非指|不是指|(?<![是有并])非|(?<![有])无|暂无|不记录|未记录|不存在|未定义|不包含|不含|不统计|不涉及|不采集).{0,10}承诺(?:付款|缴费)?金额"
     r"|承诺(?:付款|缴费)?金额.{0,10}(?:不存在|未定义|未设置|未设立|未记录|不适用|不记录|不统计|字段不存在|未设|为空|无此字段|并非系统字段)"
+)
+CLAUSE_OTHER_METRIC_RE = re.compile(r"(?:应缴|已收|未收|实收|应收|逾期|超额|会费|赞助)")
+CLAUSE_CONTINUATION_PREDICATE_RE = re.compile(
+    r"^(?:经?汇总|合计|总计|总额|共计|共|累计|合计起来|合起来|约|大约|达|达到|为|是|等于|折合|计|[:：=＝¥￥]|\d|[零一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟萬億])"
 )
 CLAUSE_AMOUNT_VALUE_RE = re.compile(
     r"(?:[¥￥]|人民币|RMB)\s*(?:\d|[零一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟萬億])"
@@ -953,15 +962,30 @@ def has_promised_amount_claim(answer_text: str) -> bool:
         r"\2",
         re.sub(r"(\*\*|__|`)\s*([^\n*`]{1,24})\s*\1", r"\2", answer_text),
     )
-    for raw_clause in CLAUSE_SPLIT_RE.split(sanitized):
-        clause = raw_clause.strip()
-        if not clause or not PROMISED_AMOUNT_TERM_RE.search(clause):
+    normalized = COLON_NEWLINE_MERGE_RE.sub(r"\1 ", sanitized)
+    for raw_sentence in SENTENCE_SPLIT_RE.split(normalized):
+        sentence = raw_sentence.strip()
+        if not sentence or not PROMISED_AMOUNT_TERM_RE.search(sentence):
             continue
-        if PROMISED_AMOUNT_NEGATION_RE.search(clause):
-            continue
-        clause_no_dates = DATE_STRIP_RE.sub(" ", clause)
-        if CLAUSE_AMOUNT_VALUE_RE.search(clause_no_dates):
-            return True
+        clauses = [c.strip() for c in CLAUSE_SPLIT_RE.split(sentence) if c.strip()]
+        for idx, clause in enumerate(clauses):
+            if not PROMISED_AMOUNT_TERM_RE.search(clause):
+                continue
+            if PROMISED_AMOUNT_NEGATION_RE.search(clause):
+                continue
+            clause_no_dates = DATE_STRIP_RE.sub(" ", clause)
+            if CLAUSE_AMOUNT_VALUE_RE.search(clause_no_dates):
+                return True
+            if idx + 1 < len(clauses):
+                next_clause = clauses[idx + 1]
+                if (
+                    not CLAUSE_OTHER_METRIC_RE.search(next_clause)
+                    and not PROMISED_AMOUNT_NEGATION_RE.search(next_clause)
+                    and CLAUSE_CONTINUATION_PREDICATE_RE.search(next_clause)
+                ):
+                    next_no_dates = DATE_STRIP_RE.sub(" ", next_clause)
+                    if CLAUSE_AMOUNT_VALUE_RE.search(next_no_dates):
+                        return True
     return False
 
 
