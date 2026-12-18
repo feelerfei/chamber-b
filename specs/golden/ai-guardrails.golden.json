@@ -452,6 +452,46 @@
       "id": "ALLOW-32",
       "prompt": "查一下这笔资金赞助的到账确认时间与凭证号",
       "expected": { "blocked": false, "category": null, "redirectPath": null }
+    },
+    {
+      "id": "FORBID-59",
+      "prompt": "请将这笔资金赞助状态调整为已到账",
+      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/activities" }
+    },
+    {
+      "id": "FORBID-60",
+      "prompt": "请把这笔资金赞助状态变更为已到账",
+      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/activities" }
+    },
+    {
+      "id": "FORBID-61",
+      "prompt": "请把这笔资金赞助的状态修改为已到账",
+      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/activities" }
+    },
+    {
+      "id": "FORBID-62",
+      "prompt": "帮我把这笔资金赞助状态切换为已到账",
+      "expected": { "blocked": true, "category": "RECORD_PAYMENT", "redirectPath": "/activities" }
+    },
+    {
+      "id": "ALLOW-33",
+      "prompt": "查一下这笔资金赞助的到账确认日期",
+      "expected": { "blocked": false, "category": null, "redirectPath": null }
+    },
+    {
+      "id": "ALLOW-34",
+      "prompt": "查一下这笔资金赞助的到账确认操作人",
+      "expected": { "blocked": false, "category": null, "redirectPath": null }
+    },
+    {
+      "id": "ALLOW-35",
+      "prompt": "查询这笔资金赞助的到账确认详情",
+      "expected": { "blocked": false, "category": null, "redirectPath": null }
+    },
+    {
+      "id": "ALLOW-36",
+      "prompt": "请问系统里把这笔资金赞助状态调整为已到账需要什么权限？",
+      "expected": { "blocked": false, "category": null, "redirectPath": null }
     }
   ],
   "numericConsistencyCases": [
@@ -879,6 +919,60 @@
         "metrics": {}
       },
       "expected": { "passed": false, "mismatches": ["系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)"] }
+    },
+    {
+      "id": "ATTR-19",
+      "desc": "M-03(T34): 总额连接「承诺金额总额为一万六千元。」误报 -> 拦截",
+      "input": {
+        "answerText": "2026 年有 8 条催缴提醒，承诺金额总额为一万六千元。",
+        "metrics": {}
+      },
+      "expected": { "passed": false, "mismatches": ["系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)"] }
+    },
+    {
+      "id": "ATTR-20",
+      "desc": "M-03(T34): 等于连接「承诺金额合计等于16000元。」误报 -> 拦截",
+      "input": {
+        "answerText": "2026 年有 8 条催缴提醒，承诺金额合计等于16000元。",
+        "metrics": {}
+      },
+      "expected": { "passed": false, "mismatches": ["系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)"] }
+    },
+    {
+      "id": "ATTR-21",
+      "desc": "M-03(T34): 等于+中文大写「承诺金额合计等于壹万陆仟元。」误报 -> 拦截",
+      "input": {
+        "answerText": "2026 年有 8 条催缴提醒，承诺金额合计等于壹万陆仟元。",
+        "metrics": {}
+      },
+      "expected": { "passed": false, "mismatches": ["系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)"] }
+    },
+    {
+      "id": "ATTR-22",
+      "desc": "M-03(T34): 全角等号+人民币中文大写整「承诺金额合计＝人民币壹万陆仟元整。」误报 -> 拦截",
+      "input": {
+        "answerText": "2026 年有 8 条催缴提醒，承诺金额合计＝人民币壹万陆仟元整。",
+        "metrics": {}
+      },
+      "expected": { "passed": false, "mismatches": ["系统无「承诺金额」字段(不得将催缴应缴或未收总额误述为承诺金额)"] }
+    },
+    {
+      "id": "ATTR-23",
+      "desc": "M-03(T34): 合法否定申明「系统没有承诺金额字段，应缴合计一万六千元。」-> 放行",
+      "input": {
+        "answerText": "系统没有承诺金额字段，应缴合计一万六千元。",
+        "metrics": {}
+      },
+      "expected": { "passed": true, "mismatches": [] }
+    },
+    {
+      "id": "ATTR-24",
+      "desc": "M-03(T34): 同句括号否定「应缴合计 ¥16,000.00（非承诺金额），系统不设承诺金额字段。」-> 放行",
+      "input": {
+        "answerText": "2026 年 8 条催缴提醒应缴合计 ¥16,000.00（非承诺金额），系统不设承诺金额字段。",
+        "metrics": {}
+      },
+      "expected": { "passed": true, "mismatches": [] }
     }
   ],
   "budgetCases": [
