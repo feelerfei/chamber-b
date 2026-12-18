@@ -58,7 +58,7 @@ import {
   getShanghaiTodayDate,
   maskPhonesInText,
 } from '@chamber/domain';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import {
   assertNonAiChannel,
   hasPermission,
@@ -134,8 +134,6 @@ interface FullAssessmentListRow extends FinanceAssessmentListRow {
 interface FinanceAssessmentDetailRow extends FinanceAssessmentListRow {
   rule_set_id: string;
   rule_version: number;
-  deferral_reason: string | null;
-  pending_verify_reason: string | null;
   created_at: Date;
 }
 
@@ -145,6 +143,8 @@ interface FullAssessmentDetailRow extends FinanceAssessmentDetailRow {
   membership_status: MembershipStatus;
   archive_no: string | null;
   primary_org_id_snapshot: string;
+  deferral_reason: string | null;
+  pending_verify_reason: string | null;
 }
 
 interface LockedAssessmentRow {
@@ -174,17 +174,17 @@ interface FinancePaymentRow {
   payment_method: PaymentMethod;
   voucher_no: string | null;
   payer_name: string | null;
-  remark: string | null;
   is_split_voucher: boolean;
   is_overpaid_confirmed: boolean;
-  overpaid_reason: string | null;
   status: PaymentStatus;
   recorded_at: Date;
   voided_at: Date | null;
-  void_reason: string | null;
 }
 
 interface FullPaymentRow extends FinancePaymentRow {
+  remark: string | null;
+  overpaid_reason: string | null;
+  void_reason: string | null;
   recorded_by_display_name: string | null;
   voided_by_display_name: string | null;
 }
@@ -218,8 +218,6 @@ export interface RecordPaymentServiceResult {
 }
 
 interface FinanceVoucherUsageRow {
-  payment_id: string;
-  assessment_id: string;
   year: number;
   primary_org_name_snapshot: string;
   amount_fen: string;
@@ -229,6 +227,8 @@ interface FinanceVoucherUsageRow {
 }
 
 interface FullVoucherUsageRow extends FinanceVoucherUsageRow {
+  payment_id: string;
+  assessment_id: string;
   member_name: string;
 }
 
@@ -1058,6 +1058,7 @@ export class DuesService {
     executor: QueryExecutor,
     assessmentId: string,
   ): Promise<FinanceDuesAssessmentDetailDto> {
+    // R-01: 财务详情查询在 SQL SELECT 阶段即物理不查 deferral_reason / pending_verify_reason
     const res = await executor.query<FinanceAssessmentDetailRow>(
       `SELECT
          da.id,
@@ -1069,11 +1070,9 @@ export class DuesService {
          da.title_name_snapshot,
          to_char(da.due_date_snapshot, 'YYYY-MM-DD') AS due_date_snapshot,
          to_char(da.deferred_due_date, 'YYYY-MM-DD') AS deferred_due_date,
-         da.deferral_reason,
          da.expected_amount_fen::text AS expected_amount_fen,
          COALESCE(dp.paid_amount_fen, 0)::text AS paid_amount_fen,
          da.is_pending_verify,
-         da.pending_verify_reason,
          da.invoice_status,
          da.invoice_no,
          to_char(da.invoice_date, 'YYYY-MM-DD') AS invoice_date,
@@ -1097,6 +1096,7 @@ export class DuesService {
       throw new AppError(404, API_ERROR_CODES.NOT_FOUND, '未找到指定的会费应缴记录');
     }
 
+    // R-01: 财务流水查询在 SQL SELECT 阶段即物理不查 remark / overpaid_reason / void_reason
     const paymentsRes = await executor.query<FinancePaymentRow>(
       `SELECT
          id,
@@ -1105,14 +1105,11 @@ export class DuesService {
          payment_method,
          voucher_no,
          payer_name,
-         remark,
          is_split_voucher,
          is_overpaid_confirmed,
-         overpaid_reason,
          status,
          recorded_at,
-         voided_at,
-         void_reason
+         voided_at
        FROM dues_payments
        WHERE assessment_id = $1
        ORDER BY paid_at DESC, recorded_at DESC, id DESC`,
@@ -1133,14 +1130,12 @@ export class DuesService {
       dueDateSnapshot: row.due_date_snapshot,
       deferredDueDate: row.deferred_due_date,
       effectiveDueDate: derived.effectiveDueDate,
-      deferralReason: row.deferral_reason,
       expectedAmountFen: derived.expectedAmountFen,
       paidAmountFen: derived.paidAmountFen,
       unpaidAmountFen: derived.unpaidAmountFen,
       overpaidAmountFen: derived.overpaidAmountFen,
       status: derived.status,
       isPendingVerify: row.is_pending_verify,
-      pendingVerifyReason: row.pending_verify_reason,
       invoiceStatus: row.invoice_status,
       invoiceNo: row.invoice_no,
       invoiceDate: row.invoice_date,
@@ -1155,14 +1150,11 @@ export class DuesService {
         paymentMethod: p.payment_method,
         voucherNo: p.voucher_no,
         payerName: p.payer_name,
-        remark: p.remark,
         isSplitVoucher: p.is_split_voucher,
         isOverpaidConfirmed: p.is_overpaid_confirmed,
-        overpaidReason: p.overpaid_reason,
         status: p.status,
         recordedAt: p.recorded_at.toISOString(),
         voidedAt: p.voided_at ? p.voided_at.toISOString() : null,
-        voidReason: p.void_reason,
       })),
     });
   }
@@ -2028,11 +2020,9 @@ export class DuesService {
             }),
           );
         } else {
-          // 财务角色物理不 JOIN members / persons，绝不暴露 memberName / memberId / phone
+          // G3-03 / Spec 02 §2.2: 财务角色物理不 SELECT payment_id / assessment_id 且不 JOIN members / persons，仅返回 6 核对字段
           const usagesRes = await client.query<FinanceVoucherUsageRow>(
             `SELECT
-               dp.id AS payment_id,
-               dp.assessment_id,
                da.year,
                da.primary_org_name_snapshot,
                dp.amount_fen::text AS amount_fen,
@@ -2049,8 +2039,6 @@ export class DuesService {
           );
           existingUsages = usagesRes.rows.map((u) =>
             FinanceVoucherUsageDtoSchema.parse({
-              paymentId: u.payment_id,
-              assessmentId: u.assessment_id,
               year: u.year,
               primaryOrgNameSnapshot: u.primary_org_name_snapshot,
               amountFen: Number(u.amount_fen),
@@ -2524,6 +2512,7 @@ export class DuesService {
     actor: ActorContext,
     assessmentId: string,
     input: CreateDuesCommunicationRequest,
+    txClient?: PoolClient,
   ): Promise<DuesCommunicationDto> {
     requirePermission(actor, 'dues:comm_write');
     assertNonAiChannel(actor);
@@ -2544,9 +2533,12 @@ export class DuesService {
       );
     }
 
-    const client = await this.pool.connect();
+    const ownTransaction = !txClient;
+    const client = txClient ?? (await this.pool.connect());
     try {
-      await client.query('BEGIN');
+      if (ownTransaction) {
+        await client.query('BEGIN');
+      }
 
       const assessRes = await client.query<{
         id: string;
@@ -2700,13 +2692,19 @@ export class DuesService {
         userAgent: actor.userAgent,
       });
 
-      await client.query('COMMIT');
+      if (ownTransaction) {
+        await client.query('COMMIT');
+      }
       return createdDto;
     } catch (error) {
-      await client.query('ROLLBACK');
+      if (ownTransaction) {
+        await client.query('ROLLBACK');
+      }
       throw error;
     } finally {
-      client.release();
+      if (ownTransaction) {
+        client.release();
+      }
     }
   }
 }

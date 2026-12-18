@@ -715,16 +715,18 @@ export function DuesAssessmentDetailPage() {
                 ) : null}
               </div>
 
-              {/* 待核实 / 待定状态特殊提示 */}
+              {/* 待核实 / 待定状态特殊提示（R-01：财务仅见禁收提示，绝不展示待核实原因自由文本） */}
               {detail.isPendingVerify ? (
                 <div className="rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs text-status-pending space-y-1">
                   <div className="font-semibold flex items-center gap-1.5">
                     <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
                     当前处于「待核实」状态（禁止登记收款，不计入应收/未收/逾期统计）
                   </div>
-                  <div className="break-words">
-                    待核实原因：{detail.pendingVerifyReason ?? '—'}
-                  </div>
+                  {fullDetail ? (
+                    <div className="break-words">
+                      待核实原因：{fullDetail.pendingVerifyReason ?? '—'}
+                    </div>
+                  ) : null}
                 </div>
               ) : detail.expectedAmountFen === null ? (
                 <div className="rounded-lg border border-bronze/40 bg-bronze-soft px-3.5 py-2.5 text-xs text-bronze flex items-start gap-2">
@@ -792,10 +794,10 @@ export function DuesAssessmentDetailPage() {
                 </div>
               </div>
 
-              {detail.deferredDueDate && detail.deferralReason ? (
+              {fullDetail && fullDetail.deferredDueDate && fullDetail.deferralReason ? (
                 <div className="rounded-lg border border-amber-300/70 bg-amber-50/70 px-3.5 py-2.5 text-xs text-ink break-words">
                   <span className="font-medium text-status-deferred">延期依据：</span>
-                  {detail.deferralReason}
+                  {fullDetail.deferralReason}
                 </div>
               ) : null}
             </section>
@@ -983,27 +985,27 @@ export function DuesAssessmentDetailPage() {
                         <span>登记时间：{formatBeijingDateTime(payment.recordedAt)}</span>
                       </div>
 
-                      {payment.remark ? (
+                      {isFullPayment(payment) && payment.remark ? (
                         <div className="text-[11px] text-ink-muted break-words">
                           收款备注：{payment.remark}
                         </div>
                       ) : null}
-                      {payment.overpaidReason ? (
+                      {isFullPayment(payment) && payment.overpaidReason ? (
                         <div className="text-[11px] text-indigo-700 break-words">
                           超额确认原因：{payment.overpaidReason}
                         </div>
                       ) : null}
-                      {payment.status === 'VOIDED' && payment.voidReason ? (
+                      {isFullPayment(payment) && payment.status === 'VOIDED' && payment.voidReason ? (
                         <div className="text-[11px] text-status-overdue break-words">
                           作废原因：{payment.voidReason}
-                          {isFullPayment(payment) && payment.voidedByDisplayName
+                          {payment.voidedByDisplayName
                             ? `（操作人：${payment.voidedByDisplayName}`
                             : payment.voidedAt
                               ? '（'
                               : ''}
                           {payment.voidedAt
-                            ? `${isFullPayment(payment) && payment.voidedByDisplayName ? '，' : ''}${formatBeijingDateTime(payment.voidedAt)}）`
-                            : isFullPayment(payment) && payment.voidedByDisplayName
+                            ? `${payment.voidedByDisplayName ? '，' : ''}${formatBeijingDateTime(payment.voidedAt)}）`
+                            : payment.voidedByDisplayName
                               ? '）'
                               : ''}
                         </div>
@@ -1105,7 +1107,7 @@ export function DuesAssessmentDetailPage() {
           title="调整年度应缴金额"
           description="调为 0 元（且未收款）将自动标为「免缴」；若调低至低于当前有效已收，须二次确认转为「超额」。"
         >
-          <form onSubmit={handleAmountSubmit} className="space-y-3 text-xs">
+          <form noValidate onSubmit={handleAmountSubmit} className="space-y-3 text-xs">
             {amountError ? (
               <div
                 role="alert"
@@ -1212,7 +1214,7 @@ export function DuesAssessmentDetailPage() {
               : `取消延期后，该年度将恢复原截止日（${detail.dueDateSnapshot}）。`
           }
         >
-          <form onSubmit={handleDeferSubmit} className="space-y-3 text-xs">
+          <form noValidate onSubmit={handleDeferSubmit} className="space-y-3 text-xs">
             {deferError ? (
               <div
                 role="alert"
@@ -1292,6 +1294,7 @@ export function DuesAssessmentDetailPage() {
           }
         >
           <form
+            noValidate
             onSubmit={(e) => handlePendingSubmit(e, detail.isPendingVerify)}
             className="space-y-3 text-xs"
           >
@@ -1458,7 +1461,7 @@ export function DuesAssessmentDetailPage() {
           description={`${detail.year} 年度 · ${detail.primaryOrgNameSnapshot}（系统自动携带防重提交幂等键，防止重复入账）`}
           size="lg"
         >
-          <form onSubmit={handlePaymentSubmit} className="space-y-3 text-xs">
+          <form noValidate onSubmit={handlePaymentSubmit} className="space-y-3 text-xs">
             {payError ? (
               <div
                 role="alert"
@@ -1607,9 +1610,13 @@ export function DuesAssessmentDetailPage() {
                       该凭证号（{payVoucherSplitPrompt.voucherNo}）已用于以下有效收款：
                     </div>
                     <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                      {payVoucherSplitPrompt.existingUsages.map((usage) => (
+                      {payVoucherSplitPrompt.existingUsages.map((usage, idx) => (
                         <div
-                          key={usage.paymentId}
+                          key={
+                            isFullVoucherUsage(usage)
+                              ? usage.paymentId
+                              : `${usage.year}-${usage.primaryOrgNameSnapshot}-${usage.paidAt}-${usage.amountFen}-${usage.paymentMethod}-${usage.payerName ?? ''}-${idx}`
+                          }
                           className="rounded-md border border-amber-200 bg-white px-2.5 py-2 text-[11px] space-y-0.5"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-1">
@@ -1730,7 +1737,7 @@ export function DuesAssessmentDetailPage() {
           description="作废后该笔流水将保留为「已作废」留痕，永不物理删除；原凭证号将立即释放可供重新录入。"
         >
           {voidTargetPayment ? (
-            <form onSubmit={handleVoidSubmit} className="space-y-3 text-xs">
+            <form noValidate onSubmit={handleVoidSubmit} className="space-y-3 text-xs">
               {voidError ? (
                 <div
                   role="alert"

@@ -83,6 +83,15 @@ services:
       AUTH_IP_RATE_BURST_SECONDS: ${AUTH_IP_RATE_BURST_SECONDS:-60}
       AUTH_IP_RATE_BURST_MAX: ${AUTH_IP_RATE_BURST_MAX:-10}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # M2 AI 助手配置（DEC-19：生产默认 disabled 优雅降级，严禁设为 mock；配置真实 Key 后切为 openai_compatible）
+      AI_PROVIDER: ${AI_PROVIDER:-disabled}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_TEXT_MODEL: ${AI_TEXT_MODEL:-deepseek-flash}
+      AI_VISION_BASE_URL: ${AI_VISION_BASE_URL:-}
+      AI_VISION_API_KEY: ${AI_VISION_API_KEY:-}
+      AI_VISION_MODEL: ${AI_VISION_MODEL:-}
+      AI_REQUEST_TIMEOUT_MS: ${AI_REQUEST_TIMEOUT_MS:-30000}
     volumes:
       - ${CHAMBER_UPLOADS_DIR:-/var/lib/chamber/uploads}:/var/lib/chamber/uploads
     healthcheck:

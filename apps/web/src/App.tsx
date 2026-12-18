@@ -1,9 +1,12 @@
 import type { PermissionCode } from '@chamber/contracts';
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './lib/AuthProvider';
 import { useAuth } from './lib/auth-context';
+import { ActivitiesPage } from './pages/ActivitiesPage';
+import { ActivityDetailPage } from './pages/ActivityDetailPage';
 import { AdminAuditLogsPage } from './pages/AdminAuditLogsPage';
+import { AdminRolesPage } from './pages/AdminRolesPage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
 import { ConfigPage } from './pages/ConfigPage';
 import { DuesAssessmentDetailPage } from './pages/DuesAssessmentDetailPage';
@@ -14,7 +17,15 @@ import { MemberDetailPage } from './pages/MemberDetailPage';
 import { MembersListPage } from './pages/MembersListPage';
 import { NoAccessPage } from './pages/NoAccessPage';
 import { StatsPage } from './pages/StatsPage';
+import { WithdrawalCandidatesPage } from './pages/WithdrawalCandidatesPage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
+
+const AiAssistantPage = lazy(() =>
+  import('./pages/AiAssistantPage').then((mod) => ({ default: mod.AiAssistantPage })),
+);
+const ServicesPage = lazy(() =>
+  import('./pages/ServicesPage').then((mod) => ({ default: mod.ServicesPage })),
+);
 
 function LoadingScreen() {
   return (
@@ -89,10 +100,28 @@ export function App() {
             }
           />
           <Route
+            path="/ai"
+            element={
+              <RequirePermission anyOf={['ai:use']}>
+                <Suspense fallback={<LoadingScreen />}>
+                  <AiAssistantPage />
+                </Suspense>
+              </RequirePermission>
+            }
+          />
+          <Route
             path="/members"
             element={
               <RequirePermission anyOf={['members:read']}>
                 <MembersListPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/members/withdrawal-candidates"
+            element={
+              <RequirePermission anyOf={['members:withdrawal_review']}>
+                <WithdrawalCandidatesPage />
               </RequirePermission>
             }
           />
@@ -129,6 +158,32 @@ export function App() {
             }
           />
           <Route
+            path="/activities"
+            element={
+              <RequirePermission anyOf={['activities:read', 'sponsorships:finance']}>
+                <ActivitiesPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/activities/:id"
+            element={
+              <RequirePermission anyOf={['activities:read']}>
+                <ActivityDetailPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/services"
+            element={
+              <RequirePermission anyOf={['services:read']}>
+                <Suspense fallback={<LoadingScreen />}>
+                  <ServicesPage />
+                </Suspense>
+              </RequirePermission>
+            }
+          />
+          <Route
             path="/stats"
             element={
               <RequirePermission anyOf={['stats:read']}>
@@ -149,6 +204,14 @@ export function App() {
             element={
               <RequirePermission anyOf={['users:manage']}>
                 <AdminUsersPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/admin/roles"
+            element={
+              <RequirePermission anyOf={['roles:manage']}>
+                <AdminRolesPage />
               </RequirePermission>
             }
           />

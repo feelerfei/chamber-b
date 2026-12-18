@@ -1,82 +1,10 @@
-import type { PermissionCode } from '@chamber/contracts';
-import {
-  BarChart3,
-  Briefcase,
-  FileSpreadsheet,
-  KeyRound,
-  Landmark,
-  LogOut,
-  Menu,
-  ReceiptText,
-  ScrollText,
-  Settings,
-  UserCog,
-  Users,
-  X,
-  type LucideIcon,
-} from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import { NavLink } from 'react-router-dom';
+import { KeyRound, Landmark, LogOut, Menu, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
+import { resolveActivitiesPageView } from '../lib/activities-ui';
 import { useAuth } from '../lib/auth-context';
+import { NAV_MENU_ITEMS } from '../lib/nav-menu';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
-
-interface NavMenuItem {
-  to: string;
-  label: string;
-  icon: LucideIcon;
-  anyPermissions: readonly PermissionCode[];
-}
-
-const NAV_MENU_ITEMS: readonly NavMenuItem[] = [
-  {
-    to: '/workbench',
-    label: '理事长工作台',
-    icon: Briefcase,
-    anyPermissions: ['workbench:read'],
-  },
-  {
-    to: '/members',
-    label: '会员名册',
-    icon: Users,
-    anyPermissions: ['members:read'],
-  },
-  {
-    to: '/imports',
-    label: '名单导入',
-    icon: FileSpreadsheet,
-    anyPermissions: ['members:import'],
-  },
-  {
-    to: '/dues',
-    label: '会费台账',
-    icon: ReceiptText,
-    anyPermissions: ['dues:read_full', 'dues:read_finance'],
-  },
-  {
-    to: '/stats',
-    label: '统计概览',
-    icon: BarChart3,
-    anyPermissions: ['stats:read'],
-  },
-  {
-    to: '/config',
-    label: '规则配置',
-    icon: Settings,
-    anyPermissions: ['config:manage'],
-  },
-  {
-    to: '/admin/users',
-    label: '账号管理',
-    icon: UserCog,
-    anyPermissions: ['users:manage'],
-  },
-  {
-    to: '/admin/audit-logs',
-    label: '变更审计',
-    icon: ScrollText,
-    anyPermissions: ['audit:read'],
-  },
-];
 
 interface AppShellProps {
   title: string;
@@ -86,12 +14,41 @@ interface AppShellProps {
 
 export function AppShell({ title, subtitle, children }: AppShellProps) {
   const { user, hasAnyPermission, logout } = useAuth();
+  const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
+
+  // BUG-06: 路由切换时自动关闭移动端抽屉
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname]);
+
+  // BUG-06 & BUG-13: 视口放大至桌面断点（lg: >= 1024px）时自动关闭移动端抽屉，避免遮罩残留拦截点击
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const handleViewportChange = () => {
+      if (mq.matches) {
+        setMobileMenuOpen(false);
+      }
+    };
+    handleViewportChange();
+    mq.addEventListener('change', handleViewportChange);
+    window.addEventListener('resize', handleViewportChange);
+    return () => {
+      mq.removeEventListener('change', handleViewportChange);
+      window.removeEventListener('resize', handleViewportChange);
+    };
+  }, []);
 
   const visibleItems = NAV_MENU_ITEMS.filter((item) =>
     hasAnyPermission(item.anyPermissions),
   );
+  const activitiesNavLabel = user
+    ? resolveActivitiesPageView(user.permissions).navLabel
+    : '活动与赞助';
 
   const renderBrandHeader = () => (
     <div className="flex items-center gap-3 px-4 py-4 border-b border-white/10">
@@ -119,16 +76,23 @@ export function AppShell({ title, subtitle, children }: AppShellProps) {
               key={item.to}
               to={item.to}
               onClick={onNavigate}
-              className={({ isActive }) =>
-                `flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-                  isActive
+              className={({ isActive }) => {
+                const effectiveActive =
+                  item.to === '/members' &&
+                  location.pathname.startsWith('/members/withdrawal-candidates')
+                    ? false
+                    : isActive;
+                return `flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                  effectiveActive
                     ? 'bg-pine-deep text-white border border-bronze/40 shadow-xs'
                     : 'text-white/80 hover:bg-pine-hover hover:text-white'
-                }`
-              }
+                }`;
+              }}
             >
               <Icon className="w-4 h-4 text-bronze shrink-0" aria-hidden="true" />
-              <span className="truncate">{item.label}</span>
+              <span className="truncate">
+                {item.to === '/activities' ? activitiesNavLabel : item.label}
+              </span>
             </NavLink>
           );
         })
@@ -206,6 +170,8 @@ export function AppShell({ title, subtitle, children }: AppShellProps) {
 
                 <button
                   type="button"
+                  aria-label="修改密码"
+                  title="修改密码"
                   onClick={() => setPasswordDialogOpen(true)}
                   className="inline-flex items-center gap-1 rounded-lg border border-warm-border bg-white px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-warm-paper"
                 >
@@ -215,6 +181,8 @@ export function AppShell({ title, subtitle, children }: AppShellProps) {
 
                 <button
                   type="button"
+                  aria-label="退出登录"
+                  title="退出登录"
                   onClick={() => {
                     void logout();
                   }}

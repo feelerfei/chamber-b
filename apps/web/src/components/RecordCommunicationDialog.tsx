@@ -126,7 +126,7 @@ export function RecordCommunicationDialog({
           : '同日支持录入多条，工作台自动以最新一条沟通更新提醒状态，不会改动实收金额或正式延期日期。'
       }
     >
-      <form onSubmit={handleSubmit} className="space-y-3 text-xs">
+      <form noValidate onSubmit={handleSubmit} className="space-y-3 text-xs">
         {formError ? (
           <div
             role="alert"

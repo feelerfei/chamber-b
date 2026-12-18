@@ -274,7 +274,7 @@ export const ImportRowDecisionItemSchema = z
       const hasRowNo = typeof val.targetRowNo === 'number';
       if (hasOrgId === hasRowNo) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: '选择归属已有单位时，必须指定一个目标单位或同批次前序行号',
         });
       }
@@ -284,7 +284,7 @@ export const ImportRowDecisionItemSchema = z
       const hasRowNo = typeof val.targetRowNo === 'number';
       if (hasMemberId === hasRowNo) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: '选择是同一人（挂为关联单位）时，必须指定一个目标会员或同批次前序行号',
         });
       }

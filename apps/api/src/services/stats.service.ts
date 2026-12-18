@@ -2,15 +2,24 @@ import {
   STANDARD_TITLE_CODES,
   STANDARD_TITLE_LABELS,
   StatsOverviewResponseDataSchema,
+  type AttendanceMode,
+  type AttendanceStatus,
+  type ServicePartyType,
+  type ServiceRequestStatus,
+  type SponsorshipStatus,
+  type SponsorshipType,
   type StandardTitleCode,
   type StatsDistributionItemDto,
   type StatsOverviewQuery,
   type StatsOverviewResponseData,
 } from '@chamber/contracts';
 import {
+  computeActivityAttendanceStats,
   computeDuesStatusCounts,
   computeDuesSummary,
   computeDuesSummaryByTitle,
+  computeServiceOutcomeSummary,
+  computeSponsorshipSummary,
   computeTitleRatio,
   DEFAULT_TITLE_RATIO_DIVISOR,
   getShanghaiTodayDate,
@@ -45,6 +54,32 @@ interface DuesSummaryRow {
   due_date_snapshot: string;
   deferred_due_date: string | null;
   paid_amount_fen: string;
+}
+
+interface ActivityAttendanceStatRow {
+  activity_id: string;
+  member_id: string;
+  organization_id: string;
+  attendance_mode: AttendanceMode;
+  attendance_status: AttendanceStatus;
+}
+
+interface SponsorshipSummaryRow {
+  sponsor_key: string;
+  sponsorship_type: SponsorshipType;
+  status: SponsorshipStatus;
+  cash_amount_fen: string | null;
+  estimated_value_fen: string | null;
+}
+
+interface OutcomeSummaryRow {
+  id: string;
+  amount_fen: string | null;
+}
+
+interface OutcomePartyTypeRow {
+  outcome_id: string;
+  party_type: ServicePartyType;
 }
 
 function parsePositiveIntegerConfig(value: unknown, fallback: number): number {
@@ -128,6 +163,13 @@ export class StatsService {
       unitTypeCountsRes,
       industryCountsRes,
       duesRowsRes,
+      activitiesCountRes,
+      attendanceRowsRes,
+      publicityCountRes,
+      sponsorshipRowsRes,
+      visitPartyCountsRes,
+      requestCountsRes,
+      outcomeRowsRes,
     ] = await Promise.all([
       this.pool.query<{ year: number }>(
         `SELECT DISTINCT year FROM dues_rule_sets
@@ -201,7 +243,77 @@ export class StatsService {
          WHERE da.year = $1`,
         [targetYear],
       ),
+      // M3-A 运营融合（Spec 06 §四，C10）：严禁触碰或混入 M1 会费双恒等式
+      this.pool.query<{ total_count: number; completed_count: number }>(
+        `SELECT
+           COUNT(*)::int AS total_count,
+           COUNT(*) FILTER (WHERE status = 'COMPLETED')::int AS completed_count
+         FROM activities
+         WHERE EXTRACT(YEAR FROM start_date)::int = $1`,
+        [targetYear],
+      ),
+      this.pool.query<ActivityAttendanceStatRow>(
+        `SELECT
+           aa.activity_id,
+           aa.member_id,
+           aa.organization_id,
+           aa.attendance_mode,
+           aa.attendance_status
+         FROM activity_attendances aa
+         JOIN activities a ON a.id = aa.activity_id
+         WHERE EXTRACT(YEAR FROM a.start_date)::int = $1`,
+        [targetYear],
+      ),
+      this.pool.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt
+         FROM activity_publicities
+         WHERE EXTRACT(YEAR FROM published_at)::int = $1`,
+        [targetYear],
+      ),
+      this.pool.query<SponsorshipSummaryRow>(
+        `SELECT
+           COALESCE('ORG:' || s.organization_id::text, 'EXT:' || btrim(s.external_sponsor_name)) AS sponsor_key,
+           s.sponsorship_type,
+           s.status,
+           s.cash_amount_fen::text AS cash_amount_fen,
+           s.estimated_value_fen::text AS estimated_value_fen
+         FROM activity_sponsorships s
+         LEFT JOIN activities a ON a.id = s.activity_id
+         WHERE EXTRACT(YEAR FROM COALESCE(a.start_date, s.received_at, (s.created_at AT TIME ZONE 'Asia/Shanghai')::date))::int = $1`,
+        [targetYear],
+      ),
+      this.pool.query<{ party_type: ServicePartyType; cnt: number }>(
+        `SELECT party_type, COUNT(*)::int AS cnt
+         FROM service_visits
+         WHERE EXTRACT(YEAR FROM visit_date)::int = $1
+         GROUP BY party_type`,
+        [targetYear],
+      ),
+      this.pool.query<{ status: ServiceRequestStatus; party_type: ServicePartyType; cnt: number }>(
+        `SELECT status, party_type, COUNT(*)::int AS cnt
+         FROM service_requests
+         WHERE EXTRACT(YEAR FROM (created_at AT TIME ZONE 'Asia/Shanghai'))::int = $1
+         GROUP BY status, party_type`,
+        [targetYear],
+      ),
+      this.pool.query<OutcomeSummaryRow>(
+        `SELECT id, amount_fen::text AS amount_fen
+         FROM service_outcomes
+         WHERE EXTRACT(YEAR FROM outcome_date)::int = $1`,
+        [targetYear],
+      ),
     ]);
+
+    const outcomeIds = outcomeRowsRes.rows.map((r) => r.id);
+    const outcomePartiesRes =
+      outcomeIds.length > 0
+        ? await this.pool.query<OutcomePartyTypeRow>(
+            `SELECT outcome_id, party_type
+             FROM service_outcome_parties
+             WHERE outcome_id = ANY($1::uuid[])`,
+            [outcomeIds],
+          )
+        : { rows: [] };
 
     const availableYearSet = new Set<number>([currentYear, targetYear]);
     for (const r of yearsRes.rows) {
@@ -287,6 +399,71 @@ export class StatsService {
       includeEmptyGroups: false,
     });
 
+    // 3. M3-A 年度运营与服务汇总（严格复用 @chamber/domain 纯规则，绝不影响 M1 双恒等式）
+    const attendanceStats = computeActivityAttendanceStats(
+      attendanceRowsRes.rows.map((r) => ({
+        activityId: r.activity_id,
+        memberId: r.member_id,
+        organizationId: r.organization_id,
+        attendanceMode: r.attendance_mode,
+        attendanceStatus: r.attendance_status,
+      })),
+    );
+    const sponsorshipSummary = computeSponsorshipSummary(
+      sponsorshipRowsRes.rows.map((r) => ({
+        sponsorKey: r.sponsor_key,
+        sponsorshipType: r.sponsorship_type,
+        status: r.status,
+        cashAmountFen: r.cash_amount_fen !== null ? Number(r.cash_amount_fen) : null,
+        estimatedValueFen: r.estimated_value_fen !== null ? Number(r.estimated_value_fen) : null,
+      })),
+    );
+
+    const visitsByPartyType: Record<ServicePartyType, number> = {
+      MEMBER: 0,
+      NON_MEMBER: 0,
+      GOVERNMENT: 0,
+    };
+    let visitsTotalCount = 0;
+    for (const row of visitPartyCountsRes.rows) {
+      visitsByPartyType[row.party_type] = row.cnt;
+      visitsTotalCount += row.cnt;
+    }
+
+    const requestsByStatus: Record<ServiceRequestStatus, number> = {
+      PENDING: 0,
+      IN_PROGRESS: 0,
+      ON_HOLD: 0,
+      TRANSFERRED: 0,
+      RESOLVED: 0,
+      CLOSED: 0,
+    };
+    const requestsByPartyType: Record<ServicePartyType, number> = {
+      MEMBER: 0,
+      NON_MEMBER: 0,
+      GOVERNMENT: 0,
+    };
+    let requestsTotalCount = 0;
+    for (const row of requestCountsRes.rows) {
+      requestsByStatus[row.status] += row.cnt;
+      requestsByPartyType[row.party_type] += row.cnt;
+      requestsTotalCount += row.cnt;
+    }
+
+    const outcomePartiesMap = new Map<string, Array<{ partyType: ServicePartyType }>>();
+    for (const row of outcomePartiesRes.rows) {
+      const list = outcomePartiesMap.get(row.outcome_id) ?? [];
+      list.push({ partyType: row.party_type });
+      outcomePartiesMap.set(row.outcome_id, list);
+    }
+    const outcomesSummary = computeServiceOutcomeSummary(
+      outcomeRowsRes.rows.map((row) => ({
+        outcomeId: row.id,
+        amountFen: row.amount_fen !== null ? Number(row.amount_fen) : null,
+        parties: outcomePartiesMap.get(row.id) ?? [],
+      })),
+    );
+
     const ruleExplanation = `当前采用默认口径（DEC-04，比例上限 1/${ratioDivisor}，向下取整）：副会长层（常务副会长 + 副会长）上限 = floor(理事层 / ${ratioDivisor})；理事层（会长 + 常务副会长 + 副会长 + 理事）上限 = floor(正常会员总数 / ${ratioDivisor})。正常会员总数包含秘书长及暂无在任职务会员。本卡片仅作治理提示，绝不拦截任何建档或职务调整保存。`;
 
     return StatsOverviewResponseDataSchema.parse({
@@ -317,6 +494,27 @@ export class StatsService {
         ...overallSummary,
         statusCounts,
         byTitle: byTitleDues,
+      },
+      operationsSummary: {
+        activities: {
+          totalCount: activitiesCountRes.rows[0]?.total_count ?? 0,
+          completedCount: activitiesCountRes.rows[0]?.completed_count ?? 0,
+          totalAttendedRecords: attendanceStats.attendedRecordCount,
+          attendedSelfCount: attendanceStats.attendedSelfCount,
+          attendedDelegatedCount: attendanceStats.attendedDelegatedCount,
+          uniqueAttendedOrgCount: attendanceStats.attendedUniqueOrgCount,
+          uniqueAttendedMemberCount: attendanceStats.attendedUniqueMemberCount,
+          publicityCount: publicityCountRes.rows[0]?.cnt ?? 0,
+        },
+        sponsorships: sponsorshipSummary,
+        services: {
+          visitsTotalCount,
+          visitsByPartyType,
+          requestsTotalCount,
+          requestsByStatus,
+          requestsByPartyType,
+          outcomesSummary,
+        },
       },
       drillDownCapabilities: {
         canViewMembers: hasPermission(actor, 'members:read'),

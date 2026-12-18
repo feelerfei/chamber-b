@@ -2,22 +2,24 @@ import { z } from 'zod';
 import {
   IsoDateSchema,
   SafeAggregateAmountFenSchema,
+  ServicePartyTypeSchema,
+  ServiceRequestStatusSchema,
   StandardTitleCodeSchema,
   YearSchema,
 } from './enums.js';
+import { SponsorshipSummaryDtoSchema } from './m3-activities.js';
+import { ServiceOutcomeSummaryDtoSchema } from './m3-services.js';
 
 export const StatsOverviewQuerySchema = z.object({
   year: z
     .union([z.number(), z.string()])
-    .optional()
     .transform((v, ctx): number | undefined => {
-      if (v === undefined) return undefined;
       if (typeof v === 'string') {
         const trimmed = v.trim();
         if (trimmed === '') return undefined;
         if (!/^\d{4}$/.test(trimmed)) {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: 'custom',
             message: '统计年度须为 2000–2100 之间的 4 位整数',
           });
           return z.NEVER;
@@ -25,7 +27,7 @@ export const StatsOverviewQuerySchema = z.object({
         const num = Number(trimmed);
         if (num < 2000 || num > 2100) {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: 'custom',
             message: '统计年度须在 2000 至 2100 之间',
           });
           return z.NEVER;
@@ -34,13 +36,14 @@ export const StatsOverviewQuerySchema = z.object({
       }
       if (!Number.isInteger(v) || v < 2000 || v > 2100) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: '统计年度须在 2000 至 2100 之间',
         });
         return z.NEVER;
       }
       return v;
-    }),
+    })
+    .optional(),
 });
 
 export type StatsOverviewQuery = z.infer<typeof StatsOverviewQuerySchema>;
@@ -148,6 +151,108 @@ export const StatsDrillDownCapabilitiesDtoSchema = z
 
 export type StatsDrillDownCapabilitiesDto = z.infer<typeof StatsDrillDownCapabilitiesDtoSchema>;
 
+export const StatsActivitiesOperationsDtoSchema = z
+  .object({
+    totalCount: z.number().int().min(0),
+    completedCount: z.number().int().min(0),
+    totalAttendedRecords: z.number().int().min(0),
+    attendedSelfCount: z.number().int().min(0),
+    attendedDelegatedCount: z.number().int().min(0),
+    uniqueAttendedOrgCount: z.number().int().min(0),
+    uniqueAttendedMemberCount: z.number().int().min(0),
+    publicityCount: z.number().int().min(0),
+  })
+  .strip();
+
+export type StatsActivitiesOperationsDto = z.infer<typeof StatsActivitiesOperationsDtoSchema>;
+
+export const StatsServicesOperationsDtoSchema = z
+  .object({
+    visitsTotalCount: z.number().int().min(0),
+    visitsByPartyType: z.record(ServicePartyTypeSchema, z.number().int().min(0)),
+    requestsTotalCount: z.number().int().min(0),
+    requestsByStatus: z.record(ServiceRequestStatusSchema, z.number().int().min(0)),
+    requestsByPartyType: z.record(ServicePartyTypeSchema, z.number().int().min(0)),
+    outcomesSummary: ServiceOutcomeSummaryDtoSchema,
+  })
+  .strip();
+
+export type StatsServicesOperationsDto = z.infer<typeof StatsServicesOperationsDtoSchema>;
+
+export const StatsOperationsSummaryDtoSchema = z
+  .object({
+    activities: StatsActivitiesOperationsDtoSchema,
+    sponsorships: SponsorshipSummaryDtoSchema,
+    services: StatsServicesOperationsDtoSchema,
+  })
+  .strip();
+
+export type StatsOperationsSummaryDto = z.infer<typeof StatsOperationsSummaryDtoSchema>;
+
+const EMPTY_STATS_OPERATIONS_SUMMARY = {
+  activities: {
+    totalCount: 0,
+    completedCount: 0,
+    totalAttendedRecords: 0,
+    attendedSelfCount: 0,
+    attendedDelegatedCount: 0,
+    uniqueAttendedOrgCount: 0,
+    uniqueAttendedMemberCount: 0,
+    publicityCount: 0,
+  },
+  sponsorships: {
+    cashPledgedFen: 0,
+    cashReceivedFen: 0,
+    cashTotalActiveFen: 0,
+    cashSponsorOrgCount: 0,
+    inKindCount: 0,
+    inKindReceivedCount: 0,
+    inKindKnownValueCount: 0,
+    inKindKnownValueTotalFen: 0,
+    inKindUnknownValueCount: 0,
+  },
+  services: {
+    visitsTotalCount: 0,
+    visitsByPartyType: { MEMBER: 0, NON_MEMBER: 0, GOVERNMENT: 0 },
+    requestsTotalCount: 0,
+    requestsByStatus: {
+      PENDING: 0,
+      IN_PROGRESS: 0,
+      ON_HOLD: 0,
+      TRANSFERRED: 0,
+      RESOLVED: 0,
+      CLOSED: 0,
+    },
+    requestsByPartyType: { MEMBER: 0, NON_MEMBER: 0, GOVERNMENT: 0 },
+    outcomesSummary: {
+      totalOutcomeCount: 0,
+      knownAmountOutcomeCount: 0,
+      knownAmountTotalFen: 0,
+      unknownAmountOutcomeCount: 0,
+      byPartyType: {
+        MEMBER: {
+          outcomeCount: 0,
+          knownAmountOutcomeCount: 0,
+          knownAmountTotalFen: 0,
+          unknownAmountOutcomeCount: 0,
+        },
+        NON_MEMBER: {
+          outcomeCount: 0,
+          knownAmountOutcomeCount: 0,
+          knownAmountTotalFen: 0,
+          unknownAmountOutcomeCount: 0,
+        },
+        GOVERNMENT: {
+          outcomeCount: 0,
+          knownAmountOutcomeCount: 0,
+          knownAmountTotalFen: 0,
+          unknownAmountOutcomeCount: 0,
+        },
+      },
+    },
+  },
+};
+
 export const StatsOverviewResponseDataSchema = z
   .object({
     today: IsoDateSchema,
@@ -156,6 +261,9 @@ export const StatsOverviewResponseDataSchema = z
     memberStructure: StatsMemberStructureDtoSchema,
     titleRatio: StatsTitleRatioDtoSchema,
     duesSummary: StatsDuesOverviewDtoSchema,
+    operationsSummary: StatsOperationsSummaryDtoSchema.default(() =>
+      structuredClone(EMPTY_STATS_OPERATIONS_SUMMARY),
+    ),
     drillDownCapabilities: StatsDrillDownCapabilitiesDtoSchema,
   })
   .strip();

@@ -82,6 +82,15 @@ services:
       AUTH_IP_RATE_WINDOW_MAX: 20
       AUTH_IP_RATE_BURST_SECONDS: 60
       AUTH_IP_RATE_BURST_MAX: 10
+      # M2 AI 助手配置（默认 mock 离线确定性适配器；可注入 ACCEPTANCE_AI_PROVIDER=openai_compatible 与 AI_API_KEY 切换真实模型）
+      AI_PROVIDER: ${ACCEPTANCE_AI_PROVIDER:-mock}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_TEXT_MODEL: ${AI_TEXT_MODEL:-deepseek-flash}
+      AI_VISION_BASE_URL: ${AI_VISION_BASE_URL:-}
+      AI_VISION_API_KEY: ${AI_VISION_API_KEY:-}
+      AI_VISION_MODEL: ${AI_VISION_MODEL:-}
+      AI_REQUEST_TIMEOUT_MS: ${AI_REQUEST_TIMEOUT_MS:-30000}
     volumes:
       - chamber_b_acceptance_uploads:/var/lib/chamber/uploads
     healthcheck:

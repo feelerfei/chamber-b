@@ -154,7 +154,7 @@ check_min_rows() {
   fi
 }
 
-check_min_rows "schema_migrations" 3
+check_min_rows "schema_migrations" 4
 check_min_rows "roles" 6
 check_min_rows "users" 1
 

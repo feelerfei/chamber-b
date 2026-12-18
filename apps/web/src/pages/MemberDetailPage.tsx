@@ -42,6 +42,7 @@ import {
   ReceiptText,
   RefreshCw,
   ShieldCheck,
+  Tag,
   Trash2,
   Upload,
   UserPlus,
@@ -52,12 +53,14 @@ import { AppShell } from '../components/AppShell';
 import { ModalDialog } from '../components/ModalDialog';
 import { RecordCommunicationDialog } from '../components/RecordCommunicationDialog';
 import { ApiClientError, configApi, membersApi, organizationsApi } from '../lib/api-client';
+import { getTimelineEventMeta } from '../lib/activities-ui';
 import { useAuth } from '../lib/auth-context';
 import {
   formatBeijingDateTime,
   formatFenToYuan,
   formatFileSize,
   getDuesStatusBadgeClass,
+  getShanghaiTodayIsoDate,
 } from '../lib/format';
 
 function membershipStatusClass(status: MembershipStatus): string {
@@ -101,6 +104,8 @@ export function MemberDetailPage() {
   const canChangeStatus = hasPermission('members:status_change');
   const canReadPhone = hasPermission('members:read_phone');
   const canWriteComm = hasPermission('dues:comm_write');
+  const canReadActivities = hasPermission('activities:read');
+  const canReadServices = hasPermission('services:read');
 
   const [commTarget, setCommTarget] = useState<{
     assessmentId: string;
@@ -165,6 +170,11 @@ export function MemberDetailPage() {
   const [contactPhone, setContactPhone] = useState('');
   const [contactRole, setContactRole] = useState<ContactRelationRole>('DAILY_CONTACT');
   const [contactError, setContactError] = useState<string | null>(null);
+
+  // 单位资源标签维护弹窗
+  const [tagOrgTarget, setTagOrgTarget] = useState<{ id: string; name: string } | null>(null);
+  const [selectedTagCodes, setSelectedTagCodes] = useState<string[]>([]);
+  const [tagModalError, setTagModalError] = useState<string | null>(null);
 
   // 签批文件上传/替换弹窗
   const [approvalOpen, setApprovalOpen] = useState(false);
@@ -328,9 +338,47 @@ export function MemberDetailPage() {
     },
   });
 
+  const updateOrgTagsMutation = useMutation({
+    mutationFn: (args: { orgId: string; tagCodes: string[] }) =>
+      membersApi.updateOrganizationResourceTags(memberId, args.orgId, {
+        tagCodes: args.tagCodes,
+      }),
+    onSuccess: async () => {
+      setTagOrgTarget(null);
+      setTagModalError(null);
+      setBannerError(null);
+      setBannerSuccess('已更新单位资源标签并同步记录时间线与审计日志');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['member-detail', memberId] }),
+        queryClient.invalidateQueries({ queryKey: ['members'] }),
+        queryClient.invalidateQueries({ queryKey: ['services-matching-enterprises'] }),
+      ]);
+    },
+    onError: (err) => {
+      setTagModalError(err instanceof ApiClientError ? err.message : '保存资源标签失败');
+    },
+  });
+
   const detail = detailQuery.data;
   const activeUnitTypes = (dictQuery.data?.unitTypes ?? []).filter((d) => d.isActive);
   const activeIndustries = (dictQuery.data?.industries ?? []).filter((d) => d.isActive);
+  const activeResourceTags = (dictQuery.data?.resourceTags ?? []).filter((d) => d.isActive);
+
+  const openTagModal = (org: {
+    organizationId: string;
+    name: string;
+    resourceTags: Array<{ code: string; label: string }>;
+  }) => {
+    setTagOrgTarget({ id: org.organizationId, name: org.name });
+    setSelectedTagCodes(org.resourceTags.map((t) => t.code));
+    setTagModalError(null);
+  };
+
+  const toggleTagSelection = (code: string) => {
+    setSelectedTagCodes((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code],
+    );
+  };
 
   const openEditDialog = (m: MemberDetailDto) => {
     setEditPersonName(m.personName);
@@ -780,6 +828,38 @@ export function MemberDetailPage() {
                   </div>
                 </div>
 
+                {/* 主单位企业资源标签（Spec 06 §三 F13.1） */}
+                <div className="pt-2 border-t border-warm-border/70 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-ink-muted">企业资源标签</span>
+                    {canWrite ? (
+                      <button
+                        type="button"
+                        data-testid="edit-primary-org-tags-btn"
+                        onClick={() => openTagModal(detail.primaryOrganization)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-warm-border bg-white px-2 py-1 text-[11px] font-medium text-pine hover:bg-warm-paper"
+                      >
+                        <Tag className="w-3 h-3" aria-hidden="true" />
+                        维护标签
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {detail.primaryOrganization.resourceTags.length === 0 ? (
+                      <span className="text-[11px] text-ink-muted">尚未打标</span>
+                    ) : (
+                      detail.primaryOrganization.resourceTags.map((tag) => (
+                        <span
+                          key={tag.code}
+                          className="inline-flex items-center rounded-full bg-bronze-soft border border-bronze/35 px-2 py-0.5 text-[10px] font-medium text-bronze"
+                        >
+                          {tag.label}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
+
                 {/* 单位联系人 */}
                 <div className="pt-2 border-t border-warm-border/70 space-y-1.5">
                   <div className="text-[11px] font-medium text-ink-muted">单位联系人</div>
@@ -833,14 +913,34 @@ export function MemberDetailPage() {
                         key={org.linkId}
                         className="rounded-xl border border-warm-border bg-white p-3 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
                       >
-                        <div className="min-w-0 space-y-0.5">
+                        <div className="min-w-0 space-y-1">
                           <div className="font-medium text-ink break-words">{org.name}</div>
                           <div className="text-[11px] text-ink-muted">
                             {org.unitTypeLabel ?? '单位类型未填'} · {org.industryLabel ?? '行业未填'}
                           </div>
+                          {org.resourceTags.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {org.resourceTags.map((tag) => (
+                                <span
+                                  key={tag.code}
+                                  className="inline-flex items-center rounded-full bg-bronze-soft border border-bronze/35 px-2 py-0.5 text-[10px] font-medium text-bronze"
+                                >
+                                  {tag.label}
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
                         </div>
                         {canWrite ? (
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openTagModal(org)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-warm-border bg-white px-2.5 py-1 text-[11px] font-medium text-pine hover:bg-warm-paper"
+                            >
+                              <Tag className="w-3 h-3" aria-hidden="true" />
+                              标签
+                            </button>
                             <button
                               type="button"
                               onClick={() =>
@@ -1138,19 +1238,55 @@ export function MemberDetailPage() {
                 <div className="text-xs text-ink-muted">暂无业务时间线记录。</div>
               ) : (
                 <ol className="space-y-3 border-l-2 border-warm-border pl-4">
-                  {detail.timeline.map((event) => (
-                    <li key={event.id} className="relative text-xs">
-                      <span
-                        className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-bronze ring-4 ring-warm-card"
-                        aria-hidden="true"
-                      />
-                      <div className="text-ink font-medium break-words">{event.summary}</div>
-                      <div className="mt-0.5 text-[11px] text-ink-muted">
-                        经办人：<span className="text-ink">{event.actorDisplayName}</span> ·{' '}
-                        {formatBeijingDateTime(event.occurredAt)}
-                      </div>
-                    </li>
-                  ))}
+                  {detail.timeline.map((event) => {
+                    const meta = getTimelineEventMeta(event.eventType);
+                    const linkedActivityId =
+                      typeof event.payload?.activityId === 'string' &&
+                      event.payload.activityId.length > 0
+                        ? event.payload.activityId
+                        : null;
+                    return (
+                      <li key={event.id} className="relative text-xs">
+                        <span
+                          className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-bronze ring-4 ring-warm-card"
+                          aria-hidden="true"
+                        />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium shrink-0 ${meta.badgeClass}`}
+                          >
+                            {meta.label}
+                          </span>
+                          <span className="text-ink font-medium break-words">{event.summary}</span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-muted">
+                          <span>
+                            经办人：<span className="text-ink">{event.actorDisplayName}</span>
+                          </span>
+                          <span>· {formatBeijingDateTime(event.occurredAt)}</span>
+                          {canReadActivities && linkedActivityId ? (
+                            <Link
+                              to={`/activities/${linkedActivityId}`}
+                              className="font-medium text-pine hover:underline"
+                            >
+                              查看关联活动 →
+                            </Link>
+                          ) : null}
+                          {canReadServices &&
+                          (event.eventType === 'SERVICE_OUTCOME_RECORDED' ||
+                            event.eventType === 'SERVICE_VISIT_RECORDED' ||
+                            event.eventType === 'SERVICE_REQUEST_CREATED') ? (
+                            <Link
+                              to="/services"
+                              className="font-medium text-teal-800 hover:underline"
+                            >
+                              查看来访与服务 →
+                            </Link>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ol>
               )}
             </section>
@@ -1334,7 +1470,7 @@ export function MemberDetailPage() {
         title="手工变更会籍状态"
         description="系统绝不自动变更会籍状态；手工变更必须填写明确原因并永久留痕。"
       >
-        <form onSubmit={handleStatusSubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handleStatusSubmit} className="space-y-3 text-xs">
           {statusError ? (
             <div role="alert" className="rounded-lg bg-red-50 border border-status-overdue/30 px-3 py-2 text-status-overdue">
               {statusError}
@@ -1484,7 +1620,19 @@ export function MemberDetailPage() {
             <span className="font-medium text-ink">核验结果</span>
             <select
               value={qualResult}
-              onChange={(e) => setQualResult(e.target.value as QualificationResult)}
+              onChange={(e) => {
+                const nextResult = e.target.value as QualificationResult;
+                setQualResult(nextResult);
+                // BUG-08: 切换为「已核实」或「不符合」时若核验日期为空，默认预填今日北京时间日期
+                if (
+                  (nextResult === 'VERIFIED' || nextResult === 'UNQUALIFIED') &&
+                  !qualVerifiedAt.trim()
+                ) {
+                  setQualVerifiedAt(getShanghaiTodayIsoDate());
+                } else if (nextResult === 'PENDING') {
+                  setQualVerifiedAt('');
+                }
+              }}
               className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
             >
               {QUALIFICATION_RESULTS.map((r) => (
@@ -1811,6 +1959,76 @@ export function MemberDetailPage() {
             </button>
           </div>
         </form>
+      </ModalDialog>
+
+      {/* 维护单位资源标签弹窗 */}
+      <ModalDialog
+        open={Boolean(tagOrgTarget)}
+        onOpenChange={(open) => {
+          if (!open) setTagOrgTarget(null);
+        }}
+        title={tagOrgTarget ? `维护单位资源标签：${tagOrgTarget.name}` : '维护单位资源标签'}
+        description="选择该单位具备的资源标签，便于在「来访与服务 → 企业资源筛查」与会员名册中快速匹配对接。"
+      >
+        <div className="space-y-3 text-xs">
+          {tagModalError ? (
+            <div
+              role="alert"
+              className="rounded-lg border border-status-overdue/30 bg-red-50 px-3 py-2 text-status-overdue"
+            >
+              {tagModalError}
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap gap-2">
+            {activeResourceTags.length === 0 ? (
+              <div className="text-ink-muted">暂无启用的资源标签字典，请先在「规则配置」中维护。</div>
+            ) : (
+              activeResourceTags.map((tag) => {
+                const checked = selectedTagCodes.includes(tag.code);
+                return (
+                  <button
+                    key={tag.code}
+                    type="button"
+                    onClick={() => toggleTagSelection(tag.code)}
+                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      checked
+                        ? 'border-pine bg-pine text-white'
+                        : 'border-warm-border bg-warm-paper/60 text-ink hover:bg-warm-paper'
+                    }`}
+                  >
+                    <Tag className="w-3 h-3" aria-hidden="true" />
+                    {tag.label}
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-warm-border">
+            <button
+              type="button"
+              onClick={() => setTagOrgTarget(null)}
+              className="rounded-lg border border-warm-border bg-white px-3.5 py-2 text-xs font-medium text-ink"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={updateOrgTagsMutation.isPending || !tagOrgTarget}
+              onClick={() => {
+                if (!tagOrgTarget) return;
+                updateOrgTagsMutation.mutate({
+                  orgId: tagOrgTarget.id,
+                  tagCodes: selectedTagCodes,
+                });
+              }}
+              className="rounded-lg bg-pine px-4 py-2 text-xs font-medium text-white hover:bg-pine-hover disabled:opacity-60"
+            >
+              {updateOrgTagsMutation.isPending ? '保存中...' : '保存资源标签'}
+            </button>
+          </div>
+        </div>
       </ModalDialog>
 
       {/* 登记催缴沟通弹窗（仅 dues:comm_write 角色挂载，A10 手机端直达入口） */}

@@ -48,10 +48,28 @@ const EXPECTED_BUSINESS_TABLES = [
   'dues_communications',
   'idempotency_keys',
   'audit_logs',
+  'ai_conversations',
+  'ai_messages',
+  'ai_drafts',
+  'ai_usage_logs',
+  'organization_resource_tags',
+  'activities',
+  'activity_attendances',
+  'activity_sponsorships',
+  'activity_publicities',
+  'service_visits',
+  'service_requests',
+  'service_request_logs',
+  'service_outcomes',
+  'service_outcome_parties',
+  'withdrawal_candidate_reviews',
 ] as const;
 
 const EXPECTED_ROLE_PERMISSIONS: Record<string, string[]> = {
   COUNCIL_CHAIR: [
+    'activities:read',
+    'activities:write',
+    'ai:use',
     'audit:read',
     'config:manage',
     'dues:comm_read',
@@ -66,12 +84,20 @@ const EXPECTED_ROLE_PERMISSIONS: Record<string, string[]> = {
     'members:read',
     'members:read_phone',
     'members:status_change',
+    'members:withdrawal_review',
     'members:write',
+    'roles:manage',
+    'services:read',
+    'services:write',
+    'sponsorships:finance',
     'stats:read',
     'users:manage',
     'workbench:read',
   ],
   SECRETARY_GENERAL: [
+    'activities:read',
+    'activities:write',
+    'ai:use',
     'audit:read',
     'config:manage',
     'dues:comm_read',
@@ -86,14 +112,38 @@ const EXPECTED_ROLE_PERMISSIONS: Record<string, string[]> = {
     'members:read',
     'members:read_phone',
     'members:status_change',
+    'members:withdrawal_review',
     'members:write',
+    'roles:manage',
+    'services:read',
+    'services:write',
+    'sponsorships:finance',
     'stats:read',
     'users:manage',
     'workbench:read',
   ],
-  FINANCE: ['dues:export_finance', 'dues:payment_create', 'dues:read_finance'],
-  PRESIDENT: ['dues:comm_read', 'dues:read_full', 'members:read', 'stats:read'],
-  EXEC_VICE_PRESIDENT: ['dues:comm_read', 'dues:read_full', 'members:read', 'stats:read'],
+  FINANCE: [
+    'dues:export_finance',
+    'dues:payment_create',
+    'dues:read_finance',
+    'sponsorships:finance',
+  ],
+  PRESIDENT: [
+    'activities:read',
+    'dues:comm_read',
+    'dues:read_full',
+    'members:read',
+    'services:read',
+    'stats:read',
+  ],
+  EXEC_VICE_PRESIDENT: [
+    'activities:read',
+    'dues:comm_read',
+    'dues:read_full',
+    'members:read',
+    'services:read',
+    'stats:read',
+  ],
   VICE_PRESIDENT: [],
 };
 
@@ -122,6 +172,8 @@ describe('T0 Foundation Integration Tests (Real PostgreSQL 54331)', () => {
       '0001_init_schema.sql',
       '0002_seed_roles_and_defaults.sql',
       '0003_harden_audit_logs_truncate.sql',
+      '0004_m2_ai_assistant.sql',
+      '0005_m3_operations_and_governance.sql',
     ]);
     expect(firstRun.skipped).toEqual([]);
 
@@ -158,6 +210,8 @@ describe('T0 Foundation Integration Tests (Real PostgreSQL 54331)', () => {
       '0001_init_schema.sql',
       '0002_seed_roles_and_defaults.sql',
       '0003_harden_audit_logs_truncate.sql',
+      '0004_m2_ai_assistant.sql',
+      '0005_m3_operations_and_governance.sql',
     ]);
 
     // Re-executing 0002 SQL directly must also be idempotent
@@ -519,7 +573,7 @@ describe('T0 Foundation Integration Tests (Real PostgreSQL 54331)', () => {
     expect(commRes.rows[0]?.id).toBeDefined();
   });
 
-  it('5. verifies seeded roles, 20-permission RBAC matrix, dictionaries, system_configs, and 2025/2026/2027 dues rules', async () => {
+  it('5. verifies seeded roles, 21-permission RBAC matrix, dictionaries, system_configs, and 2025/2026/2027 dues rules', async () => {
     // 6 system roles
     const rolesRes = await pool.query<{ code: string; name: string; default_route: string }>(
       `SELECT code, name, default_route FROM roles ORDER BY code`,
@@ -533,12 +587,12 @@ describe('T0 Foundation Integration Tests (Real PostgreSQL 54331)', () => {
       { code: 'VICE_PRESIDENT', name: '其他副会长', default_route: '/no-access' },
     ]);
 
-    // 20 distinct permission codes & exact matrix per role
+    // 28 distinct permission codes & exact matrix per role (including M2 ai:use & M3-A 7 permissions)
     const rpRes = await pool.query<{ role_code: string; permission_code: string }>(
       `SELECT role_code, permission_code FROM role_permissions ORDER BY role_code, permission_code`,
     );
     const distinctPerms = new Set(rpRes.rows.map((r) => r.permission_code));
-    expect(distinctPerms.size).toBe(20);
+    expect(distinctPerms.size).toBe(28);
 
     const grouped: Record<string, string[]> = {
       COUNCIL_CHAIR: [],
@@ -578,6 +632,9 @@ describe('T0 Foundation Integration Tests (Real PostgreSQL 54331)', () => {
     expect(configMap.title_ratio_mode).toBe('DEFAULT_PRD_V1');
     expect(configMap.default_reminder_lead_days).toBe(30);
     expect(configMap.import_sensitive_header_keywords).toEqual(['身份证', '证件', '手机', '电话']);
+    expect(configMap.ai_daily_budget_fen).toBe(2000);
+    expect(configMap.ai_daily_request_limit).toBe(200);
+    expect(configMap.ai_mask_phone_for_llm).toBe(true);
 
     // 2025, 2026, 2027 dues rule sets & 6 tiers each (DEC-10)
     const ruleSetsRes = await pool.query<{

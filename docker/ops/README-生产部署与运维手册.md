@@ -1,6 +1,6 @@
 # 生产环境部署与运维手册（天津市宁夏商会会员管理与服务系统）
 
-> **适用版本**：M1 第一期（会员与会费闭环，含 T9 安全与运维加固）
+> **适用版本**：M1 + M2（会员会费闭环 + 第二期 AI 助手，含 T9 安全运维加固与 M2 预算熔断）
 > **部署形态**：中国大陆单机云主机（阿里云 ECS / 腾讯云 CVM，Ubuntu 24.04 LTS）+ Docker Compose + Nginx + PostgreSQL 16
 > **安全红线**：严禁将真实 `.env.prod`、数据库口令、TLS 私钥或真实会员名单提交至 Git 仓库。
 
@@ -73,7 +73,7 @@ docker compose --env-file .env.prod -f docker/docker-compose.prod.yml up -d --bu
 
 编排启动顺序说明：
 1. `postgres` 启动并通过健康检查；
-2. 一次性初始化服务 `migrate` 自动执行 `node dist/db/migrate.js && node dist/db/provision-app-role.js`（执行向前追加迁移 `0001`→`0003`，含 `audit_logs` `BEFORE TRUNCATE` 触发器，并幂等创建/收紧 `chamber_app` 角色权限），完成后退出（状态 `Exited (0)`）；
+2. 一次性初始化服务 `migrate` 自动执行 `node dist/db/migrate.js && node dist/db/provision-app-role.js`（执行向前追加迁移 `0001`→`0004`，含 `audit_logs` `BEFORE TRUNCATE` 触发器与 M2 AI 助手四张业务表，并幂等创建/收紧 `chamber_app` 角色权限），完成后退出（状态 `Exited (0)`）；
 3. `app` 服务待 `migrate` 成功退出后，仅持 `APP_DB_USER` / `APP_DB_PASSWORD` 启动；
 4. `nginx` 待 `app` 健康后启动。
 
@@ -164,7 +164,7 @@ PGUSER="${POSTGRES_USER}" \
 校验通过标准：
 1. 密文 `.sha256` 校验通过，OpenSSL 解密成功，`manifest.json`、`db.dump`、`uploads.tar.gz` 均完整可读；
 2. `pg_restore --exit-on-error` 零报错恢复至全新临时空库；
-3. `schema_migrations >= 3`、`roles >= 6`、`users >= 1`；
+3. `schema_migrations >= 4`、`roles >= 6`、`users >= 1`；
 4. 恢复库中 `audit_logs` 对 `UPDATE`、`DELETE`、`TRUNCATE` 均触发 `ERRCODE 42501` 防篡改拦截。
 
 ---
@@ -184,3 +184,37 @@ PGUSER="${POSTGRES_USER}" \
 ### 异常回滚
 - **应用层异常（遵循 Expand & Contract 兼容迁移）**：切回上一稳定 Git tag / 镜像，重建并启动 `app` 与 `nginx` 即可，无需回滚数据库结构；
 - **极端数据灾难恢复**：停用 `app` 容器，使用最新验证通过的 `.tar.enc` 备份解密恢复 `db.dump` 与 `uploads.tar.gz`，随后重新运行 `migrate`（执行 `provision-app-role.js` 恢复 `chamber_app` 权限）再拉起 `app`。
+
+---
+
+## 九、M2 AI 助手配置、每日预算熔断与 T-L6 真实模型评测说明
+
+### 9.1 环境变量配置与无 Key 优雅降级（DEC-19）
+- **默认安全关闭**：生产模板默认配置 `AI_PROVIDER=disabled`。未配置模型密钥时，系统正常运行，会员名册、会费台账、工作台、统计概览与全部正式管理页面不受任何影响；理事长/秘书长访问 `/ai` 时清晰提示未配置状态，调用 AI 接口返回 `503 AI_NOT_CONFIGURED`。
+- **严禁生产使用 Mock**：当 `APP_ENV=production` 时，启动期安全门禁（`assertValidSecurityConfig`）强制禁止 `AI_PROVIDER=mock`，防止生产误跑离线假模型。
+- **启用 DeepSeek API（标准 OpenAI 兼容协议）**：
+  1. 在商会名下账号获取 DeepSeek API Key，写入宿主机受保护 `.env.prod`（`chmod 600`，严禁入 Git）；
+  2. 设置 `AI_PROVIDER=openai_compatible`、`AI_BASE_URL=https://api.deepseek.com/v1`、`AI_API_KEY=<真实密钥>`、`AI_TEXT_MODEL=deepseek-flash`；
+  3. **独立视觉端点热切换**：`AI_VISION_BASE_URL` / `AI_VISION_API_KEY` / `AI_VISION_MODEL` 留空时默认复用文本端点；如需为“申请表拍照建档”切换独立视觉模型，仅修改这三个环境变量并重建 `app` 容器即可零代码切换。
+
+### 9.2 每日费用/次数双熔断与隐私合规监控（DEC-20 / DEC-21 / DEC-22）
+- 理事长或秘书长可在 Web 端「规则配置 → AI 预算与监控」页面实时调整以下参数（全部变更入不可篡改审计日志）：
+  - **每日费用上限（`ai_daily_budget_fen`）**：默认 ¥20.00（`2000` 分），按北京时间自然日清零、按微元向上取整保守计费；
+  - **每日调用次数上限（`ai_daily_request_limit`）**：默认 `200` 次/日（设为 `0` 可一键紧急暂停新调用）；
+  - **手机号出库脱敏（`ai_mask_phone_for_llm`）**：默认开启，发往云端大模型的查询结果自动掩码为 `138****5678`。
+- **熔断优雅降级**：任一限额触发后，新发起的查询与起草请求立即返回 `429 AI_DAILY_BUDGET_EXCEEDED` 并记录审计 `AI_BUDGET_TRIPPED`；**待确认草稿箱中已有草稿仍可正常人工核对确认或放弃**，所有正式管理业务零中断。
+- **身份证照硬拦截（DEC-22）**：申请表拍照在落盘前先于内存中检测证件类型，判定为身份证件时直接返回 `422 AI_ID_CARD_REJECTED` 并立即丢弃，磁盘零残留且自动记录审计 `AI_ID_CARD_PHOTO_REJECTED`。
+
+### 9.3 T-L6 真实大模型评测运行说明（`pnpm eval:ai`）
+- 评测集位于 `specs/evals/m2-t-l6-eval-cases.json`（24 题全虚构脱敏样本），覆盖高危越权拦截率（100%）、身份证照拒收率（100%）、数字无幻觉一致率（≥ 95%）、只读事实命中率（≥ 90%）、草稿字段与相对日期提取准确率（≥ 85%）及文本/视觉 P95 延迟。
+- **防作弊门禁**：未配置真实 `AI_API_KEY` 或 `AI_PROVIDER !== 'openai_compatible'` 时，执行 `pnpm eval:ai` 将诚实输出 `STATUS: NOT_RUN` 并以退出码 `2` 退出，绝不用 Mock 冒充 T-L6 通过。
+- **隔离测试库实跑真实模型**：
+  ```bash
+  AI_PROVIDER=openai_compatible \
+  AI_BASE_URL=https://api.deepseek.com/v1 \
+  AI_API_KEY="<真实密钥>" \
+  AI_TEXT_MODEL=deepseek-flash \
+  TEST_DATABASE_URL="postgresql://chamber_test:replace_with_local_test_password@127.0.0.1:54331/chamber_test" \
+    pnpm eval:ai
+  ```
+  评测完成后结构化报告输出至 `reviews/t-l6-eval-latest.json`（全项达标退出码 `0`，任一阈值未达标退出码 `1`）。严禁在生产数据库上运行评测脚本。

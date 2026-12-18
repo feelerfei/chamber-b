@@ -8,6 +8,7 @@ import {
   ListOrganizationsQuerySchema,
   QualificationTypeSchema,
   UpdateMemberRequestSchema,
+  UpdateOrgResourceTagsRequestSchema,
   UpdateQualificationRequestSchema,
   UpsertMemberOrganizationRequestSchema,
 } from '@chamber/contracts';
@@ -154,6 +155,23 @@ export function registerMemberRoutes(
         request.actor!,
         params.id,
         params.orgId,
+      );
+      return reply.code(200).send({ data });
+    },
+  );
+
+  // 维护单位资源标签（Spec 06 §三 F13.1 & §四）
+  app.put(
+    '/api/v1/members/:id/organizations/:orgId/tags',
+    { preHandler: [requireMembersWrite] },
+    async (request, reply) => {
+      const params = request.params as { id: string; orgId: string };
+      const input = UpdateOrgResourceTagsRequestSchema.parse(request.body ?? {});
+      const data = await membersService.updateOrganizationResourceTags(
+        request.actor!,
+        params.id,
+        params.orgId,
+        input,
       );
       return reply.code(200).send({ data });
     },

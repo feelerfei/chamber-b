@@ -77,11 +77,16 @@ test.describe('T2 E2E Smoke Tests (Auth, RBAC /no-access, Immediate Revocation A
       await chairPage.getByRole('link', { name: '账号管理' }).click();
       await expect(chairPage).toHaveURL(/\/admin\/users$/);
 
-      // 3. 理事长尝试停用自己 -> 服务端 400 SELF_LOCKOUT_FORBIDDEN 拒绝并明确提示
+      // 3. S-01 + A08: 当前登录管理员行「停用」按钮前置禁用；通过编辑弹窗提交停用自己仍被服务端 400 SELF_LOCKOUT_FORBIDDEN 拒绝
       const chairRow = chairPage.getByTestId('user-row-chair_demo');
-      await chairRow.getByRole('button', { name: '停用' }).click();
-      await chairPage.getByRole('button', { name: '确认停用' }).click();
-      await expect(chairPage.getByRole('alert')).toContainText('禁止停用当前登录的管理员账号');
+      const chairDisableBtn = chairRow.getByRole('button', { name: '停用' });
+      await expect(chairDisableBtn).toBeDisabled();
+      await expect(chairDisableBtn).toHaveAttribute('title', '不可停用当前登录的管理员账号');
+      await chairRow.getByRole('button', { name: '编辑' }).click();
+      await chairPage.getByLabel('账号状态').selectOption('DISABLED');
+      await chairPage.getByRole('button', { name: '保存修改' }).click();
+      await expect(chairPage.getByRole('dialog').getByText('禁止停用当前登录的管理员账号')).toBeVisible();
+      await chairPage.getByRole('dialog').getByRole('button', { name: '取消' }).click();
 
       // 4. 理事长停用财务账号
       const financeRow = chairPage.getByTestId('user-row-finance_demo');

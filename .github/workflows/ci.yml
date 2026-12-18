@@ -70,6 +70,9 @@ jobs:
       - name: T-L4 Secrets & PII Static Scan
         run: pnpm check:secrets
 
+      - name: T-L4 Dependency High-Severity Audit
+        run: pnpm audit --audit-level high
+
       - name: T-L1 Unit Tests
         run: pnpm test:unit
 

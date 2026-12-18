@@ -1,31 +1,71 @@
-import type { DictionaryItemDto, DictionaryType } from '@chamber/contracts';
+import type { DictionaryType } from '@chamber/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookMarked, Layers, Plus, ReceiptText, Save, SlidersHorizontal } from 'lucide-react';
+import {
+  BookMarked,
+  CalendarDays,
+  Layers,
+  Plus,
+  ReceiptText,
+  Save,
+  SlidersHorizontal,
+  Sparkles,
+  Tag,
+  Trash2,
+} from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { AiConfigPanel } from '../components/AiConfigPanel';
 import { AppShell } from '../components/AppShell';
 import { DuesRulesPanel } from '../components/DuesRulesPanel';
 import { ApiClientError, configApi } from '../lib/api-client';
+import {
+  appendNewDictRow,
+  canRemoveDictRow,
+  removeNewDictRowAt,
+  toEditableDictRows,
+  type EditableDictRow,
+} from './config-dict-rows';
 
-type ConfigTab = 'UNIT_TYPE' | 'INDUSTRY' | 'SYSTEM_CONFIG' | 'DUES_RULES';
+type ConfigTab =
+  | 'UNIT_TYPE'
+  | 'INDUSTRY'
+  | 'ACTIVITY_TYPE'
+  | 'RESOURCE_TAG'
+  | 'SYSTEM_CONFIG'
+  | 'DUES_RULES'
+  | 'AI_BUDGET';
 
-interface EditableDictRow {
-  code: string;
-  label: string;
-  synonymsText: string;
-  sortOrder: number;
-  isActive: boolean;
-  isNew?: boolean;
-}
-
-function toEditableRows(items: DictionaryItemDto[]): EditableDictRow[] {
-  return items.map((item) => ({
-    code: item.code,
-    label: item.label,
-    synonymsText: item.synonyms.join('、'),
-    sortOrder: item.sortOrder,
-    isActive: item.isActive,
-  }));
-}
+const DICT_TAB_META: Readonly<
+  Record<
+    DictionaryType,
+    { label: string; description: string; savedMessage: string; placeholder: string }
+  >
+> = {
+  UNIT_TYPE: {
+    label: '单位类型',
+    description: '维护会员主单位/关联单位的标准单位类型及导入同义词（DEC-14）。',
+    savedMessage: '已保存「单位类型」字典配置并记录审计日志',
+    placeholder: '如 有限公司、股份有限公司',
+  },
+  INDUSTRY: {
+    label: '行业与同义词',
+    description:
+      '维护标准行业大类及 Excel 导入自动归类的同义词映射，多个同义词用顿号或逗号分隔（DEC-14）。',
+    savedMessage: '已保存「行业与同义词」字典配置并记录审计日志',
+    placeholder: '如 餐饮业、饭店、酒楼',
+  },
+  ACTIVITY_TYPE: {
+    label: '活动类型',
+    description: '维护商会活动标准分类字典，供活动管理与统计复用（Spec 06 §三 F12）。',
+    savedMessage: '已保存「活动类型」字典配置并记录审计日志',
+    placeholder: '如 年会、会员大会、座谈会',
+  },
+  RESOURCE_TAG: {
+    label: '企业资源标签',
+    description: '维护企业资源标签字典，供会员档案打标与服务对接精准筛查（Spec 06 §三 F13）。',
+    savedMessage: '已保存「企业资源标签」字典配置并记录审计日志',
+    placeholder: '如 银行、授信、供应链',
+  },
+};
 
 function parseCommaList(raw: string): string[] {
   return raw
@@ -43,12 +83,16 @@ export function ConfigPage() {
 
   const [unitTypeDraft, setUnitTypeDraft] = useState<EditableDictRow[] | null>(null);
   const [industryDraft, setIndustryDraft] = useState<EditableDictRow[] | null>(null);
+  const [activityTypeDraft, setActivityTypeDraft] = useState<EditableDictRow[] | null>(null);
+  const [resourceTagDraft, setResourceTagDraft] = useState<EditableDictRow[] | null>(null);
 
   const [sysDraft, setSysDraft] = useState<{
     defaultReminderLeadDays: string;
     titleRatioDivisor: string;
     importAllowBlankTitle: boolean;
     sensitiveKeywordsText: string;
+    withdrawalConsecutiveYears: string;
+    withdrawalRequireZeroPaid: boolean;
   } | null>(null);
 
   const dictQuery = useQuery({
@@ -71,15 +115,15 @@ export function ConfigPage() {
       queryClient.setQueryData(['config-dictionaries'], updated);
       if (vars.type === 'UNIT_TYPE') {
         setUnitTypeDraft(null);
-      } else {
+      } else if (vars.type === 'INDUSTRY') {
         setIndustryDraft(null);
+      } else if (vars.type === 'ACTIVITY_TYPE') {
+        setActivityTypeDraft(null);
+      } else {
+        setResourceTagDraft(null);
       }
       setBannerError(null);
-      setBannerSuccess(
-        vars.type === 'UNIT_TYPE'
-          ? '已保存「单位类型」字典配置并记录审计日志'
-          : '已保存「行业与同义词」字典配置并记录审计日志',
-      );
+      setBannerSuccess(DICT_TAB_META[vars.type].savedMessage);
       await queryClient.invalidateQueries({ queryKey: ['config-dictionaries'] });
     },
     onError: (err) => {
@@ -104,8 +148,10 @@ export function ConfigPage() {
   });
 
   const data = dictQuery.data;
-  const unitTypeRows = unitTypeDraft ?? toEditableRows(data?.unitTypes ?? []);
-  const industryRows = industryDraft ?? toEditableRows(data?.industries ?? []);
+  const unitTypeRows = unitTypeDraft ?? toEditableDictRows(data?.unitTypes ?? []);
+  const industryRows = industryDraft ?? toEditableDictRows(data?.industries ?? []);
+  const activityTypeRows = activityTypeDraft ?? toEditableDictRows(data?.activityTypes ?? []);
+  const resourceTagRows = resourceTagDraft ?? toEditableDictRows(data?.resourceTags ?? []);
 
   const readConfigValue = <T,>(key: string, fallback: T): T => {
     const found = data?.systemConfigs.find((c) => c.key === key);
@@ -122,6 +168,13 @@ export function ConfigPage() {
       '手机',
       '电话',
     ]).join('、'),
+    withdrawalConsecutiveYears: String(
+      readConfigValue<number>('withdrawal_candidate_consecutive_years', 2),
+    ),
+    withdrawalRequireZeroPaid: readConfigValue<boolean>(
+      'withdrawal_candidate_require_zero_paid',
+      true,
+    ),
   };
 
   const updateDictRows = (
@@ -129,15 +182,28 @@ export function ConfigPage() {
     updater: (prev: EditableDictRow[]) => EditableDictRow[],
   ) => {
     if (type === 'UNIT_TYPE') {
-      setUnitTypeDraft(updater(unitTypeRows));
+      setUnitTypeDraft((prev) => updater(prev ?? toEditableDictRows(data?.unitTypes ?? [])));
+    } else if (type === 'INDUSTRY') {
+      setIndustryDraft((prev) => updater(prev ?? toEditableDictRows(data?.industries ?? [])));
+    } else if (type === 'ACTIVITY_TYPE') {
+      setActivityTypeDraft((prev) =>
+        updater(prev ?? toEditableDictRows(data?.activityTypes ?? [])),
+      );
     } else {
-      setIndustryDraft(updater(industryRows));
+      setResourceTagDraft((prev) => updater(prev ?? toEditableDictRows(data?.resourceTags ?? [])));
     }
   };
 
   const handleSaveDict = (type: DictionaryType, e: FormEvent) => {
     e.preventDefault();
-    const rows = type === 'UNIT_TYPE' ? unitTypeRows : industryRows;
+    const rows =
+      type === 'UNIT_TYPE'
+        ? unitTypeRows
+        : type === 'INDUSTRY'
+          ? industryRows
+          : type === 'ACTIVITY_TYPE'
+            ? activityTypeRows
+            : resourceTagRows;
     if (rows.some((r) => !r.code.trim() || !r.label.trim())) {
       setBannerError('字典编码与中文显示名称不能为空');
       return;
@@ -149,6 +215,7 @@ export function ConfigPage() {
     e.preventDefault();
     const leadDays = Number(currentSysForm.defaultReminderLeadDays);
     const ratioDivisor = Number(currentSysForm.titleRatioDivisor);
+    const withdrawalYears = Number(currentSysForm.withdrawalConsecutiveYears);
     const sensitiveKeywords = parseCommaList(currentSysForm.sensitiveKeywordsText);
 
     if (!Number.isInteger(leadDays) || leadDays < 0 || leadDays > 365) {
@@ -157,6 +224,10 @@ export function ConfigPage() {
     }
     if (!Number.isInteger(ratioDivisor) || ratioDivisor < 2 || ratioDivisor > 10) {
       setBannerError('职务比例上限除数须为 2 至 10 之间的整数');
+      return;
+    }
+    if (!Number.isInteger(withdrawalYears) || withdrawalYears < 2 || withdrawalYears > 5) {
+      setBannerError('欠费退会候选连续无故逾期年数须为 2 至 5 之间的整数');
       return;
     }
     if (sensitiveKeywords.length === 0) {
@@ -170,6 +241,8 @@ export function ConfigPage() {
         title_ratio_divisor: ratioDivisor,
         import_allow_blank_title: currentSysForm.importAllowBlankTitle,
         import_sensitive_header_keywords: sensitiveKeywords,
+        withdrawal_candidate_consecutive_years: withdrawalYears,
+        withdrawal_candidate_require_zero_paid: currentSysForm.withdrawalRequireZeroPaid,
       },
     });
   };
@@ -177,27 +250,11 @@ export function ConfigPage() {
   const renderDictEditor = (type: DictionaryType, rows: EditableDictRow[]) => (
     <form onSubmit={(e) => handleSaveDict(type, e)} className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-ink-muted">
-          {type === 'UNIT_TYPE'
-            ? '维护会员主单位/关联单位的标准单位类型及导入同义词（DEC-14）。'
-            : '维护标准行业大类及 Excel 导入自动归类的同义词映射，多个同义词用顿号或逗号分隔（DEC-14）。'}
-        </p>
+        <p className="text-xs text-ink-muted">{DICT_TAB_META[type].description}</p>
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() =>
-              updateDictRows(type, (prev) => [
-                ...prev,
-                {
-                  code: '',
-                  label: '',
-                  synonymsText: '',
-                  sortOrder: (prev.length + 1) * 10,
-                  isActive: true,
-                  isNew: true,
-                },
-              ])
-            }
+            onClick={() => updateDictRows(type, (prev) => appendNewDictRow(prev))}
             className="inline-flex items-center gap-1 rounded-lg border border-warm-border bg-white px-3 py-1.5 text-xs font-medium text-pine hover:bg-warm-paper"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -217,7 +274,9 @@ export function ConfigPage() {
       <div className="space-y-2.5">
         {rows.map((row, idx) => (
           <div
-            key={`${type}-${idx}`}
+            key={row.clientKey}
+            data-testid="dict-row"
+            data-row-is-new={row.isNew ? 'true' : 'false'}
             className="rounded-xl border border-warm-border bg-warm-paper/40 p-3 grid grid-cols-1 md:grid-cols-12 gap-2.5 text-xs items-end"
           >
             <label className="md:col-span-2 block space-y-1">
@@ -255,7 +314,7 @@ export function ConfigPage() {
               />
             </label>
 
-            <label className="md:col-span-4 block space-y-1">
+            <label className="md:col-span-3 block space-y-1">
               <span className="text-[11px] font-medium text-ink-muted">同义词（顿号/逗号分隔）</span>
               <input
                 type="text"
@@ -267,7 +326,7 @@ export function ConfigPage() {
                     ),
                   )
                 }
-                placeholder="如 餐饮业、饭店、酒楼"
+                placeholder={DICT_TAB_META[type].placeholder}
                 className="w-full rounded-lg border border-warm-border bg-white px-2.5 py-1.5 text-xs text-ink"
               />
             </label>
@@ -289,8 +348,8 @@ export function ConfigPage() {
               />
             </label>
 
-            <div className="md:col-span-2 flex items-center justify-between md:justify-end gap-2 py-1">
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <div className="md:col-span-3 flex items-center justify-between md:justify-end gap-2 py-1 min-w-0">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0">
                 <input
                   type="checkbox"
                   checked={row.isActive}
@@ -303,8 +362,29 @@ export function ConfigPage() {
                   }
                   className="rounded border-warm-border accent-pine"
                 />
-                <span className="text-ink">{row.isActive ? '启用' : '已停用'}</span>
+                <span className="text-ink whitespace-nowrap">
+                  {row.isActive ? '启用' : '已停用'}
+                </span>
               </label>
+              {canRemoveDictRow(row) ? (
+                <button
+                  type="button"
+                  data-testid="dict-remove-new-row"
+                  aria-label={
+                    row.label.trim()
+                      ? `移除未保存字典项「${row.label.trim()}」`
+                      : `移除第 ${idx + 1} 行未保存字典项`
+                  }
+                  onClick={() => {
+                    setBannerError(null);
+                    updateDictRows(type, (prev) => removeNewDictRowAt(prev, idx));
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-status-overdue/30 bg-white px-2.5 py-1 text-xs font-medium text-status-overdue hover:bg-red-50 whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  移除
+                </button>
+              ) : null}
             </div>
           </div>
         ))}
@@ -373,6 +453,34 @@ export function ConfigPage() {
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'ACTIVITY_TYPE'}
+            onClick={() => setActiveTab('ACTIVITY_TYPE')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+              activeTab === 'ACTIVITY_TYPE'
+                ? 'bg-pine text-white'
+                : 'text-ink hover:bg-warm-paper'
+            }`}
+          >
+            <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />
+            活动类型
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'RESOURCE_TAG'}
+            onClick={() => setActiveTab('RESOURCE_TAG')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+              activeTab === 'RESOURCE_TAG'
+                ? 'bg-pine text-white'
+                : 'text-ink hover:bg-warm-paper'
+            }`}
+          >
+            <Tag className="w-3.5 h-3.5" aria-hidden="true" />
+            企业资源标签
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'SYSTEM_CONFIG'}
             onClick={() => setActiveTab('SYSTEM_CONFIG')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
@@ -398,6 +506,20 @@ export function ConfigPage() {
             <ReceiptText className="w-3.5 h-3.5" aria-hidden="true" />
             年度会费规则
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'AI_BUDGET'}
+            onClick={() => setActiveTab('AI_BUDGET')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+              activeTab === 'AI_BUDGET'
+                ? 'bg-pine text-white'
+                : 'text-ink hover:bg-warm-paper'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            AI 预算与监控
+          </button>
         </div>
 
         {/* 内容区 */}
@@ -412,6 +534,10 @@ export function ConfigPage() {
             renderDictEditor('UNIT_TYPE', unitTypeRows)
           ) : activeTab === 'INDUSTRY' ? (
             renderDictEditor('INDUSTRY', industryRows)
+          ) : activeTab === 'ACTIVITY_TYPE' ? (
+            renderDictEditor('ACTIVITY_TYPE', activityTypeRows)
+          ) : activeTab === 'RESOURCE_TAG' ? (
+            renderDictEditor('RESOURCE_TAG', resourceTagRows)
           ) : activeTab === 'SYSTEM_CONFIG' ? (
             <form onSubmit={handleSaveSys} className="space-y-4 max-w-2xl text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -482,6 +608,51 @@ export function ConfigPage() {
                 </span>
               </label>
 
+              <div className="rounded-lg border border-warm-border bg-warm-paper/45 p-3.5 space-y-3">
+                <div className="font-semibold text-pine">
+                  欠费退会候选筛选口径（DEC-27 · 仅筛选候选，绝不自动退会）
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="block space-y-1">
+                    <span className="font-medium text-ink">连续无故逾期自然年数</span>
+                    <input
+                      type="number"
+                      min={2}
+                      max={5}
+                      value={currentSysForm.withdrawalConsecutiveYears}
+                      onChange={(e) =>
+                        setSysDraft({
+                          ...currentSysForm,
+                          withdrawalConsecutiveYears: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
+                    />
+                    <span className="text-[11px] text-ink-muted">默认 2 年（支持 2–5 年）</span>
+                  </label>
+
+                  <label className="flex items-start gap-2 rounded-lg border border-warm-border bg-white p-2.5 cursor-pointer self-start sm:mt-5">
+                    <input
+                      type="checkbox"
+                      checked={currentSysForm.withdrawalRequireZeroPaid}
+                      onChange={(e) =>
+                        setSysDraft({
+                          ...currentSysForm,
+                          withdrawalRequireZeroPaid: e.target.checked,
+                        })
+                      }
+                      className="mt-0.5 accent-pine"
+                    />
+                    <div className="space-y-0.5">
+                      <div className="font-medium text-ink">仅纳入有效实收严格为 0 的年度</div>
+                      <div className="text-[11px] text-ink-muted">
+                        默认开启（最保守口径）；关闭后有部分实收但仍逾期未清的年度也会计入
+                      </div>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
               <div className="pt-2">
                 <button
                   type="submit"
@@ -493,8 +664,20 @@ export function ConfigPage() {
                 </button>
               </div>
             </form>
-          ) : (
+          ) : activeTab === 'DUES_RULES' ? (
             <DuesRulesPanel
+              onSuccess={(msg) => {
+                setBannerError(null);
+                setBannerSuccess(msg);
+              }}
+              onError={(msg) => {
+                setBannerSuccess(null);
+                setBannerError(msg);
+              }}
+            />
+          ) : (
+            <AiConfigPanel
+              systemConfigs={data?.systemConfigs ?? []}
               onSuccess={(msg) => {
                 setBannerError(null);
                 setBannerSuccess(msg);

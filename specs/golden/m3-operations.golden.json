@@ -1,0 +1,341 @@
+{
+  "suite": "m3-operations",
+  "version": "1.0.0",
+  "description": "M3-A 商会核心运营与治理纯领域规则标准答案（活动出席按单位去重、资金与实物赞助分开汇总、服务成果多企业去重与未知不填零、诉求 6 态受控状态机、欠费退会候选保守判定、动态权限合规守卫）",
+  "activityAttendanceCases": [
+    {
+      "id": "ACT-01",
+      "desc": "同一单位 2 位会员本人出席 + 1 位委派代表出席 + 1 位未到 + 1 位取消 -> 实到 3 条、本人 2、代表 1、去重单位严格为 1",
+      "input": {
+        "records": [
+          { "activityId": "act-1", "memberId": "m-1", "organizationId": "org-a", "attendanceMode": "MEMBER_SELF", "attendanceStatus": "ATTENDED" },
+          { "activityId": "act-1", "memberId": "m-2", "organizationId": "org-a", "attendanceMode": "MEMBER_SELF", "attendanceStatus": "ATTENDED" },
+          { "activityId": "act-1", "memberId": "m-3", "organizationId": "org-a", "attendanceMode": "DELEGATED", "attendanceStatus": "ATTENDED" },
+          { "activityId": "act-1", "memberId": "m-4", "organizationId": "org-b", "attendanceMode": "MEMBER_SELF", "attendanceStatus": "ABSENT" },
+          { "activityId": "act-1", "memberId": "m-5", "organizationId": "org-c", "attendanceMode": "MEMBER_SELF", "attendanceStatus": "CANCELLED" }
+        ]
+      },
+      "expected": {
+        "registeredCount": 4,
+        "attendedRecordCount": 3,
+        "attendedSelfCount": 2,
+        "attendedDelegatedCount": 1,
+        "attendedUniqueOrgCount": 1,
+        "attendedUniqueMemberCount": 3,
+        "orgActivityCounts": { "org-a": 1 }
+      }
+    },
+    {
+      "id": "ACT-02",
+      "desc": "跨两场活动：org-a 在 act-1 来 2 人、act-2 来 1 人，org-b 仅在 act-2 委派 1 人 -> org-a 参与 2 次、org-b 参与 1 次",
+      "input": {
+        "records": [
+          { "activityId": "act-1", "memberId": "m-1", "organizationId": "org-a", "attendanceMode": "MEMBER_SELF", "attendanceStatus": "ATTENDED" },
+          { "activityId": "act-1", "memberId": "m-2", "organizationId": "org-a", "attendanceMode": "DELEGATED", "attendanceStatus": "ATTENDED" },
+          { "activityId": "act-2", "memberId": "m-1", "organizationId": "org-a", "attendanceMode": "MEMBER_SELF", "attendanceStatus": "ATTENDED" },
+          { "activityId": "act-2", "memberId": "m-4", "organizationId": "org-b", "attendanceMode": "DELEGATED", "attendanceStatus": "ATTENDED" },
+          { "activityId": "act-2", "memberId": "m-5", "organizationId": "org-c", "attendanceMode": "MEMBER_SELF", "attendanceStatus": "REGISTERED" }
+        ]
+      },
+      "expected": {
+        "registeredCount": 5,
+        "attendedRecordCount": 4,
+        "attendedSelfCount": 2,
+        "attendedDelegatedCount": 2,
+        "attendedUniqueOrgCount": 2,
+        "attendedUniqueMemberCount": 3,
+        "orgActivityCounts": { "org-a": 2, "org-b": 1 }
+      }
+    },
+    {
+      "id": "ACT-03",
+      "desc": "空出席列表 -> 全零且不报错",
+      "input": { "records": [] },
+      "expected": {
+        "registeredCount": 0,
+        "attendedRecordCount": 0,
+        "attendedSelfCount": 0,
+        "attendedDelegatedCount": 0,
+        "attendedUniqueOrgCount": 0,
+        "attendedUniqueMemberCount": 0,
+        "orgActivityCounts": {}
+      }
+    }
+  ],
+  "sponsorshipSummaryCases": [
+    {
+      "id": "SPON-01",
+      "desc": "资金承诺/已到账/已作废 + 实物已知估值/未知估值/已作废 -> 作废全排除、同单位两次资金赞助去重计 1 家、未知估值单独计数不填 0",
+      "input": {
+        "records": [
+          { "sponsorKey": "org-a", "sponsorshipType": "CASH", "status": "RECEIVED", "cashAmountFen": 2000000, "estimatedValueFen": null },
+          { "sponsorKey": "org-a", "sponsorshipType": "CASH", "status": "PLEDGED", "cashAmountFen": 1000000, "estimatedValueFen": null },
+          { "sponsorKey": "org-b", "sponsorshipType": "CASH", "status": "VOIDED", "cashAmountFen": 5000000, "estimatedValueFen": null },
+          { "sponsorKey": "org-c", "sponsorshipType": "IN_KIND", "status": "RECEIVED", "cashAmountFen": null, "estimatedValueFen": 800000 },
+          { "sponsorKey": "org-d", "sponsorshipType": "IN_KIND", "status": "RECEIVED", "cashAmountFen": null, "estimatedValueFen": null },
+          { "sponsorKey": "org-e", "sponsorshipType": "IN_KIND", "status": "PLEDGED", "cashAmountFen": null, "estimatedValueFen": null },
+          { "sponsorKey": "org-f", "sponsorshipType": "IN_KIND", "status": "VOIDED", "cashAmountFen": null, "estimatedValueFen": 300000 }
+        ]
+      },
+      "expected": {
+        "cashPledgedFen": 1000000,
+        "cashReceivedFen": 2000000,
+        "cashTotalActiveFen": 3000000,
+        "cashSponsorOrgCount": 1,
+        "inKindCount": 3,
+        "inKindReceivedCount": 2,
+        "inKindKnownValueCount": 1,
+        "inKindKnownValueTotalFen": 800000,
+        "inKindUnknownValueCount": 2
+      }
+    },
+    {
+      "id": "SPON-02",
+      "desc": "全作废或空记录 -> 汇总全为 0",
+      "input": {
+        "records": [
+          { "sponsorKey": "org-x", "sponsorshipType": "CASH", "status": "VOIDED", "cashAmountFen": 100000, "estimatedValueFen": null }
+        ]
+      },
+      "expected": {
+        "cashPledgedFen": 0,
+        "cashReceivedFen": 0,
+        "cashTotalActiveFen": 0,
+        "cashSponsorOrgCount": 0,
+        "inKindCount": 0,
+        "inKindReceivedCount": 0,
+        "inKindKnownValueCount": 0,
+        "inKindKnownValueTotalFen": 0,
+        "inKindUnknownValueCount": 0
+      }
+    }
+  ],
+  "serviceOutcomeSummaryCases": [
+    {
+      "id": "OUT-01",
+      "desc": "1 项 50 万成果关联 2 家会员+1 个政府，另 1 项未知金额成果关联 1 家非会员 -> 全局去重计 2 项、总金额 50 万（不翻倍）、未知 1 项",
+      "input": {
+        "outcomes": [
+          {
+            "outcomeId": "out-1",
+            "amountFen": 50000000,
+            "parties": [
+              { "partyType": "MEMBER" },
+              { "partyType": "MEMBER" },
+              { "partyType": "GOVERNMENT" }
+            ]
+          },
+          {
+            "outcomeId": "out-2",
+            "amountFen": null,
+            "parties": [
+              { "partyType": "NON_MEMBER" }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "totalOutcomeCount": 2,
+        "knownAmountOutcomeCount": 1,
+        "knownAmountTotalFen": 50000000,
+        "unknownAmountOutcomeCount": 1,
+        "byPartyType": {
+          "MEMBER": { "outcomeCount": 1, "knownAmountOutcomeCount": 1, "knownAmountTotalFen": 50000000, "unknownAmountOutcomeCount": 0 },
+          "NON_MEMBER": { "outcomeCount": 1, "knownAmountOutcomeCount": 0, "knownAmountTotalFen": 0, "unknownAmountOutcomeCount": 1 },
+          "GOVERNMENT": { "outcomeCount": 1, "knownAmountOutcomeCount": 1, "knownAmountTotalFen": 50000000, "unknownAmountOutcomeCount": 0 }
+        }
+      }
+    },
+    {
+      "id": "OUT-02",
+      "desc": "重复传入同一 outcomeId 的多行展开结果（如 SQL JOIN 行）仍按 outcomeId 严格去重",
+      "input": {
+        "outcomes": [
+          { "outcomeId": "out-dup", "amountFen": 10000000, "parties": [{ "partyType": "MEMBER" }] },
+          { "outcomeId": "out-dup", "amountFen": 10000000, "parties": [{ "partyType": "MEMBER" }] }
+        ]
+      },
+      "expected": {
+        "totalOutcomeCount": 1,
+        "knownAmountOutcomeCount": 1,
+        "knownAmountTotalFen": 10000000,
+        "unknownAmountOutcomeCount": 0,
+        "byPartyType": {
+          "MEMBER": { "outcomeCount": 1, "knownAmountOutcomeCount": 1, "knownAmountTotalFen": 10000000, "unknownAmountOutcomeCount": 0 },
+          "NON_MEMBER": { "outcomeCount": 0, "knownAmountOutcomeCount": 0, "knownAmountTotalFen": 0, "unknownAmountOutcomeCount": 0 },
+          "GOVERNMENT": { "outcomeCount": 0, "knownAmountOutcomeCount": 0, "knownAmountTotalFen": 0, "unknownAmountOutcomeCount": 0 }
+        }
+      }
+    }
+  ],
+  "serviceRequestTransitionCases": [
+    { "id": "SRT-01", "input": { "fromStatus": "PENDING", "toStatus": "IN_PROGRESS", "reason": null }, "expected": { "allowed": true, "reasonRequired": false } },
+    { "id": "SRT-02", "input": { "fromStatus": "IN_PROGRESS", "toStatus": "ON_HOLD", "reason": "" }, "expected": { "allowed": false, "reasonRequired": true } },
+    { "id": "SRT-03", "input": { "fromStatus": "IN_PROGRESS", "toStatus": "ON_HOLD", "reason": "等待企业补充合同材料" }, "expected": { "allowed": true, "reasonRequired": true } },
+    { "id": "SRT-04", "input": { "fromStatus": "IN_PROGRESS", "toStatus": "TRANSFERRED", "reason": "转交招商部门协调" }, "expected": { "allowed": true, "reasonRequired": true } },
+    { "id": "SRT-05", "input": { "fromStatus": "PENDING", "toStatus": "RESOLVED", "reason": null }, "expected": { "allowed": false, "reasonRequired": false } },
+    { "id": "SRT-06", "input": { "fromStatus": "RESOLVED", "toStatus": "CLOSED", "reason": "企业已确认完结" }, "expected": { "allowed": true, "reasonRequired": true } },
+    { "id": "SRT-07", "input": { "fromStatus": "CLOSED", "toStatus": "PENDING", "reason": "重开" }, "expected": { "allowed": false, "reasonRequired": false } },
+    { "id": "SRT-08", "input": { "fromStatus": "CLOSED", "toStatus": "IN_PROGRESS", "reason": "" }, "expected": { "allowed": false, "reasonRequired": true } },
+    { "id": "SRT-09", "input": { "fromStatus": "CLOSED", "toStatus": "IN_PROGRESS", "reason": "后续出现新问题需重启跟进" }, "expected": { "allowed": true, "reasonRequired": true } }
+  ],
+  "withdrawalCandidateCases": [
+    {
+      "id": "WD-01",
+      "desc": "正常会员 2025 与 2026 两年均无故逾期且实收 0 -> 命中退会候选，依据年度 [2025, 2026]",
+      "input": {
+        "today": "2026-06-01",
+        "asOfYear": 2026,
+        "consecutiveYears": 2,
+        "requireZeroPaid": true,
+        "members": [
+          {
+            "memberId": "m-overdue-2y",
+            "membershipStatus": "NORMAL",
+            "assessments": [
+              { "year": 2025, "isPendingVerify": false, "expectedAmountFen": 300000, "paidAmountFen": 0, "dueDate": "2025-03-25", "deferredDueDate": null },
+              { "year": 2026, "isPendingVerify": false, "expectedAmountFen": 300000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        { "memberId": "m-overdue-2y", "qualifyingYears": [2025, 2026], "totalUnpaidFen": 600000 }
+      ]
+    },
+    {
+      "id": "WD-02",
+      "desc": "待核实年度、有效延期年度、金额待定年度、部分实收年度、非正常会籍 -> 全部保守排除，不进退会候选",
+      "input": {
+        "today": "2026-06-01",
+        "asOfYear": 2026,
+        "consecutiveYears": 2,
+        "requireZeroPaid": true,
+        "members": [
+          {
+            "memberId": "m-pending-verify",
+            "membershipStatus": "NORMAL",
+            "assessments": [
+              { "year": 2025, "isPendingVerify": true, "expectedAmountFen": 300000, "paidAmountFen": 0, "dueDate": "2025-03-25", "deferredDueDate": null },
+              { "year": 2026, "isPendingVerify": false, "expectedAmountFen": 300000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null }
+            ]
+          },
+          {
+            "memberId": "m-deferred-valid",
+            "membershipStatus": "NORMAL",
+            "assessments": [
+              { "year": 2025, "isPendingVerify": false, "expectedAmountFen": 300000, "paidAmountFen": 0, "dueDate": "2025-03-25", "deferredDueDate": null },
+              { "year": 2026, "isPendingVerify": false, "expectedAmountFen": 300000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": "2026-09-30" }
+            ]
+          },
+          {
+            "memberId": "m-tbd",
+            "membershipStatus": "NORMAL",
+            "assessments": [
+              { "year": 2025, "isPendingVerify": false, "expectedAmountFen": null, "paidAmountFen": 0, "dueDate": "2025-03-25", "deferredDueDate": null },
+              { "year": 2026, "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null }
+            ]
+          },
+          {
+            "memberId": "m-partial-paid",
+            "membershipStatus": "NORMAL",
+            "assessments": [
+              { "year": 2025, "isPendingVerify": false, "expectedAmountFen": 300000, "paidAmountFen": 50000, "dueDate": "2025-03-25", "deferredDueDate": null },
+              { "year": 2026, "isPendingVerify": false, "expectedAmountFen": 300000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null }
+            ]
+          },
+          {
+            "memberId": "m-withdrawn",
+            "membershipStatus": "WITHDRAWN",
+            "assessments": [
+              { "year": 2025, "isPendingVerify": false, "expectedAmountFen": 300000, "paidAmountFen": 0, "dueDate": "2025-03-25", "deferredDueDate": null },
+              { "year": 2026, "isPendingVerify": false, "expectedAmountFen": 300000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null }
+            ]
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "WD-03",
+      "desc": "2024 与 2026 逾期但中间 2025 已缴清（不连续）-> 不命中；另一会员 2025 延期已过期且 2026 逾期 -> 连续两年命中",
+      "input": {
+        "today": "2026-06-01",
+        "asOfYear": 2026,
+        "consecutiveYears": 2,
+        "requireZeroPaid": true,
+        "members": [
+          {
+            "memberId": "m-non-consecutive",
+            "membershipStatus": "NORMAL",
+            "assessments": [
+              { "year": 2024, "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2024-03-25", "deferredDueDate": null },
+              { "year": 2025, "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 100000, "dueDate": "2025-03-25", "deferredDueDate": null },
+              { "year": 2026, "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null }
+            ]
+          },
+          {
+            "memberId": "m-expired-defer-then-overdue",
+            "membershipStatus": "NORMAL",
+            "assessments": [
+              { "year": 2025, "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2025-03-25", "deferredDueDate": "2025-12-31" },
+              { "year": 2026, "isPendingVerify": false, "expectedAmountFen": 100000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        { "memberId": "m-expired-defer-then-overdue", "qualifyingYears": [2025, 2026], "totalUnpaidFen": 200000 }
+      ]
+    },
+    {
+      "id": "WD-04",
+      "desc": "requireZeroPaid=false 配置下，2025 部分实收仍逾期 + 2026 逾期 -> 命中且准确计算两年度剩余未收总额",
+      "input": {
+        "today": "2026-06-01",
+        "asOfYear": 2026,
+        "consecutiveYears": 2,
+        "requireZeroPaid": false,
+        "members": [
+          {
+            "memberId": "m-partial-allowed",
+            "membershipStatus": "NORMAL",
+            "assessments": [
+              { "year": 2025, "isPendingVerify": false, "expectedAmountFen": 300000, "paidAmountFen": 50000, "dueDate": "2025-03-25", "deferredDueDate": null },
+              { "year": 2026, "isPendingVerify": false, "expectedAmountFen": 300000, "paidAmountFen": 0, "dueDate": "2026-03-25", "deferredDueDate": null }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        { "memberId": "m-partial-allowed", "qualifyingYears": [2025, 2026], "totalUnpaidFen": 550000 }
+      ]
+    }
+  ],
+  "rolePermissionPolicyCases": [
+    {
+      "id": "RPP-01",
+      "desc": "允许为 VICE_PRESIDENT 动态开通 stats:read（合法只读授权）",
+      "input": { "roleCode": "VICE_PRESIDENT", "permissions": ["stats:read"] },
+      "expected": { "valid": true, "violations": [] }
+    },
+    {
+      "id": "RPP-02",
+      "desc": "禁止向 FINANCE 动态授予 ai:use（违背 PRD §5.1 硬红线）",
+      "input": { "roleCode": "FINANCE", "permissions": ["dues:read_finance", "ai:use"] },
+      "expected": { "valid": false, "violations": ["AI_USE_ROLE_RESTRICTED"] }
+    },
+    {
+      "id": "RPP-03",
+      "desc": "禁止同一角色同时拥有 dues:read_full 与 dues:read_finance（互斥隔离）",
+      "input": { "roleCode": "FINANCE", "permissions": ["dues:read_full", "dues:read_finance"] },
+      "expected": { "valid": false, "violations": ["MUTUALLY_EXCLUSIVE_DUES_READ"] }
+    },
+    {
+      "id": "RPP-04",
+      "desc": "禁止移除 COUNCIL_CHAIR 的 users:manage 或 roles:manage（防系统级锁死）",
+      "input": { "roleCode": "COUNCIL_CHAIR", "permissions": ["workbench:read", "members:read"] },
+      "expected": { "valid": false, "violations": ["COUNCIL_CHAIR_ADMIN_REQUIRED"] }
+    }
+  ]
+}

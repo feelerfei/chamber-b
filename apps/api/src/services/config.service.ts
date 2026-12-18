@@ -14,6 +14,7 @@ import type { PermissionCode } from '@chamber/domain';
 import type { Pool, PoolClient } from 'pg';
 import {
   assertNonAiChannel,
+  hasPermission,
   requireAnyPermission,
   requirePermission,
   type ActorContext,
@@ -28,7 +29,16 @@ const AUTHORIZED_DICTIONARY_READ_PERMISSIONS: readonly PermissionCode[] = [
   'stats:read',
   'workbench:read',
   'config:manage',
+  'activities:read',
+  'services:read',
 ];
+
+const DICTIONARY_TYPE_LABELS: Readonly<Record<DictionaryType, string>> = {
+  UNIT_TYPE: '单位类型字典',
+  INDUSTRY: '行业与同义词字典',
+  ACTIVITY_TYPE: '活动类型字典',
+  RESOURCE_TAG: '企业资源标签字典',
+};
 
 const SYSTEM_CONFIG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   default_reminder_lead_days: '默认会费到期提醒提前天数（自然日）',
@@ -37,6 +47,13 @@ const SYSTEM_CONFIG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   import_allow_blank_title: 'DEC-01: Excel 导入时职务单元格完全空白是否允许导入为暂无在任职务',
   import_sensitive_header_keywords: 'Excel 名单导入时强制忽略并提醒脱敏的敏感表头关键词',
   import_header_synonyms: 'Excel 名单导入表头同义词映射配置',
+  ai_daily_budget_fen: 'DEC-21: 每日全系统 AI 调用费用熔断上限（单位：分，默认 2000 即 20.00 元）',
+  ai_daily_request_limit: 'DEC-21: 每日全系统 AI 最大调用次数熔断上限（默认 200 次）',
+  ai_mask_phone_for_llm: 'DEC-20: 只读查询工具返回给大模型的结构化载荷是否默认掩码脱敏手机号',
+  withdrawal_candidate_consecutive_years:
+    'DEC-27: 欠费退会候选名单要求的连续无故逾期自然年数（默认 2，支持 2–5）',
+  withdrawal_candidate_require_zero_paid:
+    'DEC-27: 欠费退会候选名单是否仅纳入有效实收严格为 0 的逾期年度（默认 true，最保守口径）',
 };
 
 interface DictionaryItemRow {
@@ -90,7 +107,11 @@ export class ConfigService {
     private readonly auditService: AuditService,
   ) {}
 
-  private async loadDictionaries(executor: Pool | PoolClient): Promise<DictionariesResponseData> {
+  private async loadDictionaries(
+    executor: Pool | PoolClient,
+    options: { includeAiConfigs?: boolean } = {},
+  ): Promise<DictionariesResponseData> {
+    const includeAiConfigs = options.includeAiConfigs ?? true;
     const dictRes = await executor.query<DictionaryItemRow>(
       `SELECT id, dict_type, code, label, synonyms_json, sort_order, is_active
        FROM dictionary_items
@@ -104,12 +125,18 @@ export class ConfigService {
 
     const unitTypes: DictionaryItemDto[] = [];
     const industries: DictionaryItemDto[] = [];
+    const activityTypes: DictionaryItemDto[] = [];
+    const resourceTags: DictionaryItemDto[] = [];
     for (const row of dictRes.rows) {
       const dto = mapDictionaryRow(row);
       if (row.dict_type === 'UNIT_TYPE') {
         unitTypes.push(dto);
-      } else {
+      } else if (row.dict_type === 'INDUSTRY') {
         industries.push(dto);
+      } else if (row.dict_type === 'ACTIVITY_TYPE') {
+        activityTypes.push(dto);
+      } else if (row.dict_type === 'RESOURCE_TAG') {
+        resourceTags.push(dto);
       }
     }
 
@@ -119,21 +146,30 @@ export class ConfigService {
       sortOrder: (index + 1) * 10,
     }));
 
+    const visibleConfigs = includeAiConfigs
+      ? cfgRes.rows
+      : cfgRes.rows.filter((row) => !row.key.startsWith('ai_'));
+
     return DictionariesResponseDataSchema.parse({
       unitTypes,
       industries,
+      activityTypes,
+      resourceTags,
       titles,
-      systemConfigs: cfgRes.rows.map(mapSystemConfigRow),
+      systemConfigs: visibleConfigs.map(mapSystemConfigRow),
     });
   }
 
   /**
-   * 获取单位类型、标准行业（含同义词）、6 职务清单与系统参数（DEC-14）。
-   * 仅已授权业务角色可读取，其他副会长（0 权限）返回 403。
+   * 获取单位类型、标准行业（含同义词）、6 职务清单与系统参数（DEC-14 & T15 S-01）。
+   * 仅已授权业务角色可读取，其他副会长（0 权限）返回 403；
+   * 仅具备 config:manage 或 ai:use 权限的角色可见 ai_* 系统配置键。
    */
   async getDictionaries(actor: ActorContext): Promise<DictionariesResponseData> {
     requireAnyPermission(actor, AUTHORIZED_DICTIONARY_READ_PERMISSIONS);
-    return this.loadDictionaries(this.pool);
+    const includeAiConfigs =
+      hasPermission(actor, 'config:manage') || hasPermission(actor, 'ai:use');
+    return this.loadDictionaries(this.pool, { includeAiConfigs });
   }
 
   /**
@@ -209,7 +245,7 @@ export class ConfigService {
         action: 'CONFIG_DICTIONARY_UPDATED',
         targetType: 'DICTIONARY',
         targetId: dictType,
-        targetLabel: dictType === 'UNIT_TYPE' ? '单位类型字典' : '行业与同义词字典',
+        targetLabel: DICTIONARY_TYPE_LABELS[dictType],
         before: { items: beforeItems },
         after: { items: afterItems },
         requestId: actor.requestId,

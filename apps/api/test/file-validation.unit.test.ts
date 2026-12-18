@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { API_ERROR_CODES } from '@chamber/contracts';
 import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
@@ -7,6 +10,7 @@ import {
   MAX_ATTACHMENT_SIZE_BYTES,
   MAX_IMPORT_XLSX_SIZE_BYTES,
   validateApprovalAttachment,
+  validatePhotoUpload,
   validateXlsxUpload,
 } from '../src/security/file-validation.js';
 
@@ -201,6 +205,119 @@ describe('file-validation unit tests (T4 xlsx magic bytes & OOXML structure chec
       expect(error).toBeInstanceOf(AppError);
       expect((error as AppError).statusCode).toBe(413);
       expect((error as AppError).code).toBe(API_ERROR_CODES.FILE_TOO_LARGE);
+    }
+  });
+});
+
+function buildStructuredPng(width: number, height: number, includeIend = true): Buffer {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdrLen = Buffer.from([0x00, 0x00, 0x00, 0x0d]);
+  const ihdrType = Buffer.from('IHDR', 'ascii');
+  const ihdrData = Buffer.alloc(13);
+  ihdrData.writeUInt32BE(width, 0);
+  ihdrData.writeUInt32BE(height, 4);
+  ihdrData[8] = 8;
+  ihdrData[9] = 2;
+  const ihdrCrc = Buffer.alloc(4);
+  const idat = Buffer.from([
+    0x00, 0x00, 0x00, 0x04, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x00, 0x00, 0x00, 0x00,
+  ]);
+  const parts = [sig, ihdrLen, ihdrType, ihdrData, ihdrCrc, idat];
+  if (includeIend) {
+    parts.push(
+      Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]),
+    );
+  }
+  return Buffer.concat(parts);
+}
+
+function buildStructuredJpeg(
+  width: number,
+  height: number,
+  opts: { includeSof?: boolean; includeEoi?: boolean; sofMarker?: number } = {},
+): Buffer {
+  const includeSof = opts.includeSof ?? true;
+  const includeEoi = opts.includeEoi ?? true;
+  const sofMarker = opts.sofMarker ?? 0xc0; // SOF0
+  const parts: Buffer[] = [
+    Buffer.from([0xff, 0xd8]), // SOI
+    Buffer.from([0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00]),
+  ];
+  if (includeSof) {
+    const sof = Buffer.alloc(13);
+    sof[0] = 0xff;
+    sof[1] = sofMarker;
+    sof.writeUInt16BE(11, 2); // length
+    sof[4] = 8; // precision
+    sof.writeUInt16BE(height, 5);
+    sof.writeUInt16BE(width, 7);
+    sof[9] = 1; // components
+    sof[10] = 1;
+    sof[11] = 0x11;
+    sof[12] = 0;
+    parts.push(sof);
+  }
+  // Minimal SOS segment
+  parts.push(Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x00]));
+  if (includeEoi) {
+    parts.push(Buffer.from([0xff, 0xd9])); // EOI
+  }
+  return Buffer.concat(parts);
+}
+
+describe('file-validation unit tests (T15 m-04 validatePhotoUpload structural integrity)', () => {
+  it('accepts structurally valid PNG and JPEG images with dimensions >= 16x16', () => {
+    const validPng = buildStructuredPng(64, 48, true);
+    expect(validatePhotoUpload(validPng, 'form.png').mimeType).toBe('image/png');
+
+    const validJpgSof0 = buildStructuredJpeg(64, 48, { sofMarker: 0xc0 });
+    expect(validatePhotoUpload(validJpgSof0, 'form.jpg').mimeType).toBe('image/jpeg');
+
+    const validJpgSof2 = buildStructuredJpeg(32, 32, { sofMarker: 0xc2 });
+    expect(validatePhotoUpload(validJpgSof2, 'progressive.jpeg').mimeType).toBe('image/jpeg');
+
+    // TA-01: 验证真实中文视觉样张夹具均通过 m-04 完整结构校验且尺寸 >= 600x400
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+    for (const fname of [
+      'b08-sample-application-form.png',
+      'b09-sample-id-card-forbidden.png',
+    ]) {
+      const buf = readFileSync(path.join(repoRoot, 'fixtures', fname));
+      expect(buf.readUInt32BE(16)).toBeGreaterThanOrEqual(600);
+      expect(buf.readUInt32BE(20)).toBeGreaterThanOrEqual(400);
+      expect(validatePhotoUpload(buf, fname).mimeType).toBe('image/png');
+    }
+  });
+
+  it('rejects 8-byte PNG header, truncated PNG without IEND, and tiny PNG (< 16x16)', () => {
+    const eightBytePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const truncatedPng = buildStructuredPng(64, 48, false);
+    const tinyPng = buildStructuredPng(8, 8, true);
+
+    for (const bad of [eightBytePng, truncatedPng, tinyPng]) {
+      expect(() => validatePhotoUpload(bad, 'bad.png')).toThrowError(AppError);
+      try {
+        validatePhotoUpload(bad, 'bad.png');
+      } catch (err) {
+        expect((err as AppError).statusCode).toBe(400);
+        expect((err as AppError).code).toBe(API_ERROR_CODES.INVALID_FILE_TYPE);
+      }
+    }
+  });
+
+  it('rejects malformed JPEG missing SOF, missing EOI, or tiny dimensions (< 16x16)', () => {
+    const noSofJpg = buildStructuredJpeg(64, 48, { includeSof: false, includeEoi: true });
+    const noEoiJpg = buildStructuredJpeg(64, 48, { includeSof: true, includeEoi: false });
+    const tinyJpg = buildStructuredJpeg(12, 12, { includeSof: true, includeEoi: true });
+
+    for (const bad of [noSofJpg, noEoiJpg, tinyJpg]) {
+      expect(() => validatePhotoUpload(bad, 'bad.jpg')).toThrowError(AppError);
+      try {
+        validatePhotoUpload(bad, 'bad.jpg');
+      } catch (err) {
+        expect((err as AppError).statusCode).toBe(400);
+        expect((err as AppError).code).toBe(API_ERROR_CODES.INVALID_FILE_TYPE);
+      }
     }
   });
 });

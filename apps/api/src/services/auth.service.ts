@@ -2,6 +2,7 @@ import {
   API_ERROR_CODES,
   AuthUserDtoSchema,
   CaptchaResponseDataSchema,
+  resolveDefaultRouteForPermissions,
   type AuthUserDto,
   type CaptchaResponseData,
   type ChangePasswordRequest,
@@ -10,7 +11,7 @@ import {
 import type { PermissionCode, SystemRoleCode, UserStatus } from '@chamber/domain';
 import type { Pool, PoolClient } from 'pg';
 import type { ApiEnvConfig } from '../config/env.js';
-import type { ActorContext } from '../security/actor.js';
+import { assertNonAiChannel, type ActorContext } from '../security/actor.js';
 import { generateOpaqueToken, sha256Hex } from '../security/cookies.js';
 import { AppError, isUuid } from '../security/errors.js';
 import {
@@ -511,7 +512,7 @@ export class AuthService {
         roleName: user.role_name,
         status: user.status,
         permissions,
-        defaultRoute: user.default_route,
+        defaultRoute: resolveDefaultRouteForPermissions(permissions),
         lastLoginAt: loginTimeRes.rows[0]?.last_login_at.toISOString() ?? null,
       });
 
@@ -613,7 +614,7 @@ export class AuthService {
       displayName: row.display_name,
       roleCode: row.role_code,
       roleName: row.role_name,
-      defaultRoute: row.default_route,
+      defaultRoute: resolveDefaultRouteForPermissions(permissions),
       permissions,
       sessionId: row.session_id,
       csrfSecret: row.csrf_secret,
@@ -648,6 +649,7 @@ export class AuthService {
   }
 
   async logout(actor: ActorContext): Promise<void> {
+    assertNonAiChannel(actor);
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -682,6 +684,7 @@ export class AuthService {
    * 本人修改密码（DEC-13 强密码策略 + DEC-15 同事务吊销本人全部有效会话）。
    */
   async changeOwnPassword(actor: ActorContext, input: ChangePasswordRequest): Promise<void> {
+    assertNonAiChannel(actor);
     const userRes = await this.pool.query<{ password_hash: string }>(
       `SELECT password_hash FROM users WHERE id = $1`,
       [actor.userId],

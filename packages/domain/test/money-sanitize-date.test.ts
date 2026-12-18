@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  containsIdCardNumber,
   daysBetweenIsoDates,
   fenToYuanString,
   formatFenAsCny,
   getShanghaiTodayDate,
   isValidIsoDate,
+  maskIdCardNumbersInText,
   maskPhone,
   maskPhonesInText,
   sanitizeSensitiveObject,
@@ -165,6 +167,30 @@ describe('sanitize utils (maskPhone / maskPhonesInText / sanitizeSensitiveObject
     expect(sanitizeSensitiveObject(null)).toBeNull();
     expect(sanitizeSensitiveObject(undefined)).toBeUndefined();
     expect(sanitizeSensitiveObject(`文本 ${SYNTHETIC_MOBILE_A}`)).toBe('文本 138****8000');
+  });
+
+  it('detects and masks 18-digit mainland China ID card numbers in free text without corrupting unrelated numbers (m-03)', () => {
+    const fakeIdA = ['110101', '19900101', '1234'].join('');
+    const fakeIdX = ['120102', '19881231', '001X'].join('');
+    const fakeIdLowerX = ['640104', '20000229', '002x'].join('');
+
+    expect(containsIdCardNumber(`身份证号 ${fakeIdA}`)).toBe(true);
+    expect(containsIdCardNumber(`证件 ${fakeIdX} 备注`)).toBe(true);
+    expect(containsIdCardNumber(`证件 ${fakeIdLowerX}`)).toBe(true);
+    // 非法月份/日期/地区首位 0 或长度非 18 位不应误报
+    expect(containsIdCardNumber('普通备注 2026-12-10 无证件')).toBe(false);
+    expect(containsIdCardNumber('流水号 110101199013011234 非法月份')).toBe(false);
+    expect(containsIdCardNumber('流水号 110101199002301234 非法日期')).toBe(false);
+    expect(containsIdCardNumber('流水号 010101199001011234 首位0')).toBe(false);
+    expect(containsIdCardNumber(`长串 9${fakeIdA}9 不是身份证`)).toBe(false);
+
+    expect(maskIdCardNumbersInText(`备注：${fakeIdA}，另附 ${fakeIdX}`)).toBe(
+      '备注：[已过滤身份证号]，另附 [已过滤身份证号]',
+    );
+    expect(maskIdCardNumbersInText('流水号 110101199002301234 非法日期不误伤')).toBe(
+      '流水号 110101199002301234 非法日期不误伤',
+    );
+    expect(maskIdCardNumbersInText('普通备注不含身份证号')).toBe('普通备注不含身份证号');
   });
 });
 

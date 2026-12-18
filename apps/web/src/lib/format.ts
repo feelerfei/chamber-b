@@ -1,4 +1,9 @@
-import type { DuesStatus, ReminderPriorityLevel } from '@chamber/contracts';
+import {
+  AUDIT_ACTION_LABELS,
+  AUDIT_TARGET_TYPE_LABELS,
+  type DuesStatus,
+  type ReminderPriorityLevel,
+} from '@chamber/contracts';
 
 export function formatBeijingDateTime(isoString: string | null | undefined): string {
   if (!isoString) {
@@ -20,63 +25,22 @@ export function formatBeijingDateTime(isoString: string | null | undefined): str
   }).format(date);
 }
 
-const AUDIT_ACTION_LABELS: Record<string, string> = {
-  AUTH_LOGIN: '账号登录',
-  AUTH_LOGOUT: '退出登录',
-  AUTH_PASSWORD_CHANGED: '本人修改密码',
-  ADMIN_BOOTSTRAPPED: '初始化首个理事长账号',
-  ADMIN_USER_CREATED: '新建系统账号',
-  ADMIN_USER_UPDATED: '更新账号信息/状态',
-  ADMIN_USER_PASSWORD_RESET: '管理员重置密码',
-  ACCEPTANCE_SEED_APPLIED: '初始化验收示例数据',
-  MEMBER_CREATED: '新建会员档案',
-  MEMBER_UPDATED: '更新会员档案',
-  MEMBER_STATUS_CHANGED: '变更会籍状态',
-  MEMBER_TITLE_CHANGED: '调整在任职务',
-  MEMBER_QUALIFICATION_UPDATED: '更新入会资格核验',
-  MEMBER_ORG_LINKED: '新增关联单位',
-  MEMBER_PRIMARY_ORG_SWITCHED: '切换主单位',
-  MEMBER_ORG_UNLINKED: '解除关联单位',
-  MEMBER_ORG_CONTACT_ADDED: '新增单位联系人',
-  MEMBER_ORG_CONTACT_REMOVED: '移除单位联系人',
-  MEMBER_APPROVAL_FILE_UPLOADED: '上传/替换签批文件',
-  MEMBERS_IMPORT_PREVIEWED: '上传名单预检',
-  MEMBERS_IMPORT_CONFIRMED: '确认批量导入会员',
-  CONFIG_DICTIONARY_UPDATED: '更新数据字典',
-  SYSTEM_CONFIG_UPDATED: '更新系统参数',
-  DUES_RULE_CREATED: '新建年度会费规则',
-  DUES_RULE_VERSION_UPGRADED: '升级年度会费规则版本',
-  DUES_ASSESSMENTS_GENERATED: '批量生成年度会费应缴',
-  DUES_AMOUNT_ADJUSTED: '调整会费应缴金额',
-  DUES_DEFERRAL_UPDATED: '更新会费延期状态',
-  DUES_PENDING_VERIFY_MARKED: '标记会费待核实',
-  DUES_PENDING_VERIFY_CLEARED: '解除会费待核实',
-  DUES_INVOICE_CERT_UPDATED: '维护开票与会员证状态',
-  DUES_PAYMENT_RECORDED: '登记会费收款',
-  DUES_PAYMENT_VOIDED: '作废会费收款',
-  DUES_LEDGER_EXPORTED: '导出会费台账',
-  DUES_COMMUNICATION_RECORDED: '登记催缴沟通记录',
+// BUG-04: 统一复用 @chamber/contracts 权威审计标签，并保留历史别名 AI_CHAT_QUERIED 兼容显示
+const AUDIT_ACTION_DISPLAY_MAP: Readonly<Record<string, string>> = {
+  ...AUDIT_ACTION_LABELS,
+  AI_CHAT_QUERIED: AUDIT_ACTION_LABELS.AI_CHAT_QUERY,
 };
 
-const AUDIT_TARGET_LABELS: Record<string, string> = {
-  USER: '系统账号',
-  MEMBER: '会员档案',
-  ORGANIZATION: '会员单位',
-  IMPORT_BATCH: '名单导入批次',
-  DICTIONARY: '数据字典',
-  DUES_RULE_SET: '年度会费规则',
-  DUES_ASSESSMENT: '会费应缴',
-  DUES_PAYMENT: '会费收款',
-  DUES_COMMUNICATION: '催缴沟通',
-  SYSTEM: '系统配置',
+const AUDIT_TARGET_DISPLAY_MAP: Readonly<Record<string, string>> = {
+  ...AUDIT_TARGET_TYPE_LABELS,
 };
 
 export function formatAuditAction(action: string): string {
-  return AUDIT_ACTION_LABELS[action] ?? action;
+  return AUDIT_ACTION_DISPLAY_MAP[action] ?? action;
 }
 
 export function formatAuditTargetType(targetType: string): string {
-  return AUDIT_TARGET_LABELS[targetType] ?? targetType;
+  return AUDIT_TARGET_DISPLAY_MAP[targetType] ?? targetType;
 }
 
 export function formatFileSize(bytes: number): string {

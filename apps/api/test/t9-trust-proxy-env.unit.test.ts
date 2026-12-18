@@ -81,4 +81,77 @@ describe('T9 M-01 TRUST_PROXY parsing and security startup gate', () => {
       expect(trustFn('203.0.113.77', 0)).toBe(false); // Fails closed if direct public connection
     }
   });
+
+  it('T15 m-07: normalizes APP_ENV case/whitespace and enforces strict enum allowlist so Production cannot bypass gates', () => {
+    // 大小写变体 APP_ENV=Production + AI_PROVIDER=mock 必须被生产门禁拒绝
+    expect(() =>
+      getApiEnv({
+        appEnv: 'Production',
+        authCaptchaMode: 'always',
+        trustProxy: 1,
+        aiProvider: 'mock',
+      }),
+    ).toThrow(/DEC-19|mock/i);
+
+    // 大小写变体 APP_ENV=PRODUCTION + AUTH_CAPTCHA_MODE=disabled 必须被 DEC-12 拒绝
+    expect(() =>
+      getApiEnv({
+        appEnv: '  PRODUCTION  ',
+        authCaptchaMode: 'disabled',
+        trustProxy: 1,
+        aiProvider: 'disabled',
+      }),
+    ).toThrow(/DEC-12|disabled/i);
+
+    // 合法大小写与空白会规范化为小写标准枚举，且默认启用 cookieSecure
+    const normalizedProd = getApiEnv({
+      appEnv: '  Production ',
+      authCaptchaMode: 'always',
+      trustProxy: 1,
+      aiProvider: 'disabled',
+    });
+    expect(normalizedProd.appEnv).toBe('production');
+    expect(normalizedProd.cookieSecure).toBe(true);
+
+    // 未知 APP_ENV 枚举值直接拒绝启动
+    expect(() =>
+      getApiEnv({
+        appEnv: 'staging',
+      }),
+    ).toThrow(/APP_ENV/i);
+  });
+
+  it('T16 BUG-12: defaults AUTH_PASSWORD_MIN_CLASSES to 3 in production and 2 in non-production when env var is unset', () => {
+    const prevMinClasses = process.env.AUTH_PASSWORD_MIN_CLASSES;
+    delete process.env.AUTH_PASSWORD_MIN_CLASSES;
+    try {
+      const prodEnv = getApiEnv({
+        appEnv: 'production',
+        authCaptchaMode: 'always',
+        trustProxy: 1,
+        aiProvider: 'disabled',
+      });
+      expect(prodEnv.authPasswordMinClasses).toBe(3);
+
+      const accEnv = getApiEnv({
+        appEnv: 'acceptance',
+        authCaptchaMode: 'disabled',
+        trustProxy: 1,
+        aiProvider: 'mock',
+      });
+      expect(accEnv.authPasswordMinClasses).toBe(2);
+
+      const devEnv = getApiEnv({
+        appEnv: 'development',
+        authCaptchaMode: 'disabled',
+        trustProxy: false,
+        aiProvider: 'mock',
+      });
+      expect(devEnv.authPasswordMinClasses).toBe(2);
+    } finally {
+      if (prevMinClasses !== undefined) {
+        process.env.AUTH_PASSWORD_MIN_CLASSES = prevMinClasses;
+      }
+    }
+  });
 });

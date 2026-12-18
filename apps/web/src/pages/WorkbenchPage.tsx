@@ -28,8 +28,17 @@ import {
   getDuesStatusBadgeClass,
   getReminderPriorityBadgeClass,
 } from '../lib/format';
-
-type WorkbenchTabKey = 'action' | 'pending_verify' | 'tbd';
+import {
+  clearWorkbenchPriorityFilter,
+  filterWorkbenchActionReminders,
+  getWorkbenchActionEmptyMessage,
+  INITIAL_WORKBENCH_VIEW_STATE,
+  isWorkbenchActionAllSelected,
+  isWorkbenchP1FilterActive,
+  selectWorkbenchTab,
+  toggleWorkbenchP1Filter,
+  type WorkbenchViewState,
+} from './workbench-filter';
 
 interface CommDialogTarget {
   assessmentId: string;
@@ -43,9 +52,13 @@ export function WorkbenchPage() {
 
   // DEC-08: undefined 表示由服务端按 Asia/Shanghai 当前自然年默认返回
   const [selectedYearParam, setSelectedYearParam] = useState<number | 'all' | undefined>(undefined);
-  const [activeTab, setActiveTab] = useState<WorkbenchTabKey>('action');
+  const [viewState, setViewState] = useState<WorkbenchViewState>(INITIAL_WORKBENCH_VIEW_STATE);
   const [commTarget, setCommTarget] = useState<CommDialogTarget | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
+
+  const { activeTab, priorityFilter } = viewState;
+  const isActionAllSelected = isWorkbenchActionAllSelected(viewState);
+  const isP1FilterActive = isWorkbenchP1FilterActive(viewState);
 
   const workbenchQuery = useQuery({
     queryKey: ['workbench-reminders', selectedYearParam ?? 'default'],
@@ -53,6 +66,9 @@ export function WorkbenchPage() {
   });
 
   const data = workbenchQuery.data;
+  const visibleActionReminders = data
+    ? filterWorkbenchActionReminders(data.actionReminders, priorityFilter)
+    : [];
   const activeYearValue =
     selectedYearParam !== undefined
       ? String(selectedYearParam)
@@ -179,10 +195,11 @@ export function WorkbenchPage() {
             <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <button
                 type="button"
-                onClick={() => setActiveTab('action')}
+                aria-pressed={isActionAllSelected}
+                onClick={() => setViewState((prev) => selectWorkbenchTab(prev, 'action'))}
                 data-testid="wb-kpi-action"
                 className={`text-left rounded-xl border p-3.5 transition-colors min-w-0 ${
-                  activeTab === 'action'
+                  isActionAllSelected
                     ? 'border-pine bg-warm-card ring-1 ring-pine/20'
                     : 'border-warm-border bg-warm-card hover:bg-warm-paper/40'
                 }`}
@@ -202,9 +219,14 @@ export function WorkbenchPage() {
 
               <button
                 type="button"
-                onClick={() => setActiveTab('action')}
+                aria-pressed={isP1FilterActive}
+                onClick={() => setViewState((prev) => toggleWorkbenchP1Filter(prev))}
                 data-testid="wb-kpi-p1"
-                className="text-left rounded-xl border border-status-overdue/30 bg-red-50/45 p-3.5 hover:bg-red-50/70 transition-colors min-w-0"
+                className={`text-left rounded-xl border p-3.5 transition-colors min-w-0 ${
+                  isP1FilterActive
+                    ? 'border-status-overdue bg-red-50 ring-2 ring-status-overdue/30'
+                    : 'border-status-overdue/30 bg-red-50/45 hover:bg-red-50/70'
+                }`}
               >
                 <div className="flex items-center justify-between gap-1 text-[11px] text-status-overdue">
                   <span>P1 承诺日已过</span>
@@ -218,7 +240,8 @@ export function WorkbenchPage() {
 
               <button
                 type="button"
-                onClick={() => setActiveTab('pending_verify')}
+                aria-pressed={activeTab === 'pending_verify'}
+                onClick={() => setViewState((prev) => selectWorkbenchTab(prev, 'pending_verify'))}
                 data-testid="wb-kpi-pending-verify"
                 className={`text-left rounded-xl border p-3.5 transition-colors min-w-0 ${
                   activeTab === 'pending_verify'
@@ -241,7 +264,8 @@ export function WorkbenchPage() {
 
               <button
                 type="button"
-                onClick={() => setActiveTab('tbd')}
+                aria-pressed={activeTab === 'tbd'}
+                onClick={() => setViewState((prev) => selectWorkbenchTab(prev, 'tbd'))}
                 data-testid="wb-kpi-tbd"
                 className={`text-left rounded-xl border p-3.5 transition-colors min-w-0 ${
                   activeTab === 'tbd'
@@ -271,7 +295,7 @@ export function WorkbenchPage() {
                   type="button"
                   role="tab"
                   aria-selected={activeTab === 'action'}
-                  onClick={() => setActiveTab('action')}
+                  onClick={() => setViewState((prev) => selectWorkbenchTab(prev, 'action'))}
                   className={`rounded-t-lg px-3 py-2 text-xs font-medium transition-colors ${
                     activeTab === 'action'
                       ? 'bg-warm-card text-pine border-t border-x border-warm-border -mb-px'
@@ -284,7 +308,9 @@ export function WorkbenchPage() {
                   type="button"
                   role="tab"
                   aria-selected={activeTab === 'pending_verify'}
-                  onClick={() => setActiveTab('pending_verify')}
+                  onClick={() =>
+                    setViewState((prev) => selectWorkbenchTab(prev, 'pending_verify'))
+                  }
                   className={`rounded-t-lg px-3 py-2 text-xs font-medium transition-colors ${
                     activeTab === 'pending_verify'
                       ? 'bg-warm-card text-pine border-t border-x border-warm-border -mb-px'
@@ -297,7 +323,7 @@ export function WorkbenchPage() {
                   type="button"
                   role="tab"
                   aria-selected={activeTab === 'tbd'}
-                  onClick={() => setActiveTab('tbd')}
+                  onClick={() => setViewState((prev) => selectWorkbenchTab(prev, 'tbd'))}
                   className={`rounded-t-lg px-3 py-2 text-xs font-medium transition-colors ${
                     activeTab === 'tbd'
                       ? 'bg-warm-card text-pine border-t border-x border-warm-border -mb-px'
@@ -311,12 +337,33 @@ export function WorkbenchPage() {
               {/* Tab 1: 待催缴提醒（按提醒日升序、优先级升序） */}
               {activeTab === 'action' ? (
                 <div className="p-3.5 sm:p-4 space-y-3" data-testid="wb-panel-action">
-                  {data.actionReminders.length === 0 ? (
+                  {isP1FilterActive ? (
+                    <div
+                      data-testid="wb-p1-filter-banner"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-status-overdue/30 bg-red-50/70 px-3 py-2 text-xs text-status-overdue"
+                    >
+                      <span className="font-medium break-words">
+                        当前仅展示 P1 · 承诺日已过（{visibleActionReminders.length} 条）
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="wb-clear-priority-filter"
+                        onClick={() =>
+                          setViewState((prev) => clearWorkbenchPriorityFilter(prev))
+                        }
+                        className="shrink-0 rounded-md border border-status-overdue/35 bg-white px-2.5 py-1 text-[11px] font-medium text-status-overdue hover:bg-red-50 transition-colors"
+                      >
+                        查看全部待催缴
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {visibleActionReminders.length === 0 ? (
                     <div className="rounded-lg border border-dashed border-warm-border bg-warm-paper/35 p-8 text-center text-xs text-ink-muted">
-                      当前年度范围内暂无待催缴提醒项，所有正常会员应缴均已结清或未到提醒期。
+                      {getWorkbenchActionEmptyMessage(priorityFilter)}
                     </div>
                   ) : (
-                    data.actionReminders.map((item) => (
+                    visibleActionReminders.map((item) => (
                       <article
                         key={item.assessmentId}
                         data-testid={`wb-action-card-${item.assessmentId}`}

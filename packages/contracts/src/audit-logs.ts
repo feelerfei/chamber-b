@@ -26,8 +26,8 @@ export type AuditLogDto = z.infer<typeof AuditLogDtoSchema>;
 const OptionalTrimmedStringSchema = z
   .string()
   .trim()
-  .optional()
-  .transform((v) => (v && v.length > 0 ? v : undefined));
+  .transform((v) => (v.length > 0 ? v : undefined))
+  .optional();
 
 export const ListAuditLogsQuerySchema = PaginationQuerySchema.extend({
   from: OptionalTrimmedStringSchema,

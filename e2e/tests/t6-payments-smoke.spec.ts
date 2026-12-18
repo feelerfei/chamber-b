@@ -175,6 +175,7 @@ test.describe('T6 E2E Smoke Tests (Finance Payments, Overpay Confirm, Export, Ch
       dialog = financePage.getByRole('dialog');
       await dialog.getByLabel(/本次收款金额/).fill('200');
       await dialog.getByLabel(/银行回单\/凭证号/).fill('PZ-T6-E2E-003');
+      await dialog.getByLabel(/收款备注/).fill('E2E 财务收款备注不可回显（示例）');
       await dialog.getByRole('button', { name: '确认登记收款' }).click();
 
       const overpayBox = dialog.getByTestId('payment-overpay-confirmation-box');
@@ -186,6 +187,11 @@ test.describe('T6 E2E Smoke Tests (Finance Payments, Overpay Confirm, Export, Ch
       await expect(financePage.getByTestId('assessment-status-badge')).toHaveText('超额');
       await expect(financePage.getByTestId('summary-paid-amount')).toHaveText('¥1,200.00');
       await expect(financePage.getByRole('button', { name: '作废收款' })).toHaveCount(0);
+      // R-01: 财务详情页严禁展示收款备注与内部自由文本原因
+      await expect(financePage.getByText('收款备注：')).toHaveCount(0);
+      await expect(financePage.getByText('超额确认原因：')).toHaveCount(0);
+      await expect(financePage.getByText('E2E 财务收款备注不可回显（示例）')).toHaveCount(0);
+      await expect(financePage.getByText('E2E 重复汇款待退款核对（示例）')).toHaveCount(0);
 
       // 2c. A06 财务在会费台账导出 2027 年度 Excel，并解析验证不含会员姓名/备注
       await financePage.goto('/dues');
@@ -224,12 +230,14 @@ test.describe('T6 E2E Smoke Tests (Finance Payments, Overpay Confirm, Export, Ch
       await expect(presidentPage.getByRole('button', { name: '登记收款' })).toHaveCount(0);
       await expect(presidentPage.getByRole('button', { name: '作废收款' })).toHaveCount(0);
 
-      // 4. 理事长 A12：作废甲公司第 3 笔（¥200.00，PZ-T6-E2E-003），验证原记录保留为已作废，并用原凭证号重录成功
+      // 4. 理事长 A12：先确认理事长可见收款备注与超额原因，随后作废甲公司第 3 笔（¥200.00，PZ-T6-E2E-003），并用原凭证号重录成功
       await chairPage.goto(`/dues/assessments/${assessmentAId}`);
       const targetRow = chairPage
         .getByTestId('payment-row-active')
         .filter({ hasText: 'PZ-T6-E2E-003' });
       await expect(targetRow).toBeVisible();
+      await expect(targetRow).toContainText('E2E 财务收款备注不可回显（示例）');
+      await expect(targetRow).toContainText('E2E 重复汇款待退款核对（示例）');
       await targetRow.getByRole('button', { name: '作废收款' }).click();
 
       dialog = chairPage.getByRole('dialog');
@@ -238,9 +246,20 @@ test.describe('T6 E2E Smoke Tests (Finance Payments, Overpay Confirm, Export, Ch
 
       await expect(chairPage.getByTestId('assessment-status-badge')).toHaveText('已缴清');
       await expect(chairPage.getByTestId('summary-paid-amount')).toHaveText('¥1,000.00');
+      const voidedChairRow = chairPage
+        .getByTestId('payment-row-voided')
+        .filter({ hasText: 'PZ-T6-E2E-003' });
+      await expect(voidedChairRow).toBeVisible();
+      await expect(voidedChairRow).toContainText('E2E 金额录错作废重录（示例）');
+
+      // R-01: 财务回看已作废收款页，可见「已作废」标签但绝不显示作废原因与收款备注
+      await financePage.goto(`/dues/assessments/${assessmentAId}`);
       await expect(
-        chairPage.getByTestId('payment-row-voided').filter({ hasText: 'PZ-T6-E2E-003' }),
+        financePage.getByTestId('payment-row-voided').filter({ hasText: 'PZ-T6-E2E-003' }),
       ).toBeVisible();
+      await expect(financePage.getByText('作废原因：')).toHaveCount(0);
+      await expect(financePage.getByText('E2E 金额录错作废重录（示例）')).toHaveCount(0);
+      await expect(financePage.getByText('收款备注：')).toHaveCount(0);
 
       // 用已释放的凭证号 PZ-T6-E2E-003 重录 100 元（超额确认后保存成功）
       await chairPage.getByRole('button', { name: '登记收款' }).click();

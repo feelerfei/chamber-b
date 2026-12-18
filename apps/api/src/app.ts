@@ -3,6 +3,8 @@ import multipart from '@fastify/multipart';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { z, ZodError } from 'zod';
+import { createAiProvider, type AiProvider } from './ai/provider.js';
+import { AiReadOnlyToolRegistry } from './ai/tools.js';
 import {
   getApiEnv,
   resolveFastifyTrustProxy,
@@ -10,19 +12,28 @@ import {
   type TrustProxyConfig,
 } from './config/env.js';
 import { createDbPool } from './db/pool.js';
+import { registerActivitiesRoutes } from './routes/activities.routes.js';
 import { registerAdminUserRoutes } from './routes/admin-users.routes.js';
+import { registerAiRoutes } from './routes/ai.routes.js';
 import { registerAuditLogRoutes } from './routes/audit-logs.routes.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
 import { registerConfigRoutes } from './routes/config.routes.js';
 import { registerDuesRoutes } from './routes/dues.routes.js';
 import { registerImportRoutes } from './routes/imports.routes.js';
 import { registerMemberRoutes } from './routes/members.routes.js';
+import { registerRolesRoutes } from './routes/roles.routes.js';
+import { registerServicesRoutes } from './routes/services.routes.js';
 import { registerStatsRoutes } from './routes/stats.routes.js';
+import { registerWithdrawalCandidateRoutes } from './routes/withdrawal-candidates.routes.js';
 import { registerWorkbenchRoutes } from './routes/workbench.routes.js';
 import { AppError } from './security/errors.js';
 import { MAX_ATTACHMENT_SIZE_BYTES } from './security/file-validation.js';
 import { createSecurityMiddleware } from './security/middleware.js';
+import { ActivitiesService } from './services/activities.service.js';
 import { AdminUsersService } from './services/admin-users.service.js';
+import { AiChatService } from './services/ai-chat.service.js';
+import { AiDraftsService } from './services/ai-drafts.service.js';
+import { AiUsageService } from './services/ai-usage.service.js';
 import { AuditService } from './services/audit.service.js';
 import { AuthService } from './services/auth.service.js';
 import { ConfigService } from './services/config.service.js';
@@ -30,13 +41,16 @@ import { DuesExportService } from './services/dues-export.service.js';
 import { DuesService } from './services/dues.service.js';
 import { ImportsService } from './services/imports.service.js';
 import { MembersService } from './services/members.service.js';
+import { RolesService } from './services/roles.service.js';
+import { ServicesService } from './services/services.service.js';
 import { StatsService } from './services/stats.service.js';
+import { WithdrawalCandidatesService } from './services/withdrawal-candidates.service.js';
 import { WorkbenchService } from './services/workbench.service.js';
 import { LocalDiskStorage } from './storage/local-disk-storage.js';
 import type { StorageAdapter } from './storage/storage-adapter.js';
 
 registerChineseZodErrorMap();
-z.setErrorMap(zhCnZodErrorMap);
+z.config({ customError: zhCnZodErrorMap });
 
 export interface BuildAppOptions {
   pool?: Pool;
@@ -44,6 +58,7 @@ export interface BuildAppOptions {
   logger?: boolean;
   trustProxy?: TrustProxyConfig;
   envOverride?: Partial<ApiEnvConfig>;
+  aiProvider?: AiProvider;
 }
 
 const PUBLIC_API_ROUTES = new Set([
@@ -88,6 +103,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
                 '*.token',
                 '*.csrfSecret',
                 '*.phone',
+                '*.apiKey',
+                '*.aiApiKey',
+                '*.aiVisionApiKey',
+                '*.AI_API_KEY',
+                '*.AI_VISION_API_KEY',
+                '*.authorization',
               ],
               censor: '[REDACTED]',
             },
@@ -106,13 +127,47 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const auditService = new AuditService(pool);
   const authService = new AuthService(pool, env, auditService);
   const adminUsersService = new AdminUsersService(pool, env, auditService);
+  const rolesService = new RolesService(pool, auditService);
   const configService = new ConfigService(pool, auditService);
   const duesService = new DuesService(pool, auditService);
   const duesExportService = new DuesExportService(pool, auditService);
   const membersService = new MembersService(pool, storage, auditService);
+  const withdrawalCandidatesService = new WithdrawalCandidatesService(
+    pool,
+    membersService,
+    auditService,
+  );
+  const activitiesService = new ActivitiesService(pool, auditService);
+  const servicesService = new ServicesService(pool, auditService);
   const importsService = new ImportsService(pool, auditService);
   const workbenchService = new WorkbenchService(pool);
   const statsService = new StatsService(pool);
+  const aiProvider = options.aiProvider ?? createAiProvider(env);
+  const aiUsageService = new AiUsageService(pool, auditService, aiProvider);
+  const aiToolRegistry = new AiReadOnlyToolRegistry({
+    membersService,
+    duesService,
+    statsService,
+    workbenchService,
+    activitiesService,
+    servicesService,
+  });
+  const aiChatService = new AiChatService(
+    pool,
+    aiProvider,
+    aiToolRegistry,
+    aiUsageService,
+    auditService,
+  );
+  const aiDraftsService = new AiDraftsService(
+    pool,
+    storage,
+    aiProvider,
+    aiUsageService,
+    duesService,
+    membersService,
+    auditService,
+  );
   const security = createSecurityMiddleware(authService, env);
 
   // 基础响应安全头
@@ -228,13 +283,19 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   registerAuthRoutes(app, authService, env);
   registerAdminUserRoutes(app, adminUsersService, security);
+  registerRolesRoutes(app, rolesService, security);
   registerAuditLogRoutes(app, auditService, security);
-  registerConfigRoutes(app, configService, security);
+  registerConfigRoutes(app, configService, aiUsageService, security);
+  registerAiRoutes(app, aiUsageService, aiChatService, aiDraftsService, security);
   registerDuesRoutes(app, duesService, duesExportService, security);
+  // 静态前缀 /api/v1/members/withdrawal-candidates 注册在 /api/v1/members/:id 之前
+  registerWithdrawalCandidateRoutes(app, withdrawalCandidatesService, security);
   registerMemberRoutes(app, membersService, security);
   registerImportRoutes(app, importsService, security);
   registerWorkbenchRoutes(app, workbenchService, security);
   registerStatsRoutes(app, statsService, security);
+  registerActivitiesRoutes(app, activitiesService, security);
+  registerServicesRoutes(app, servicesService, security);
 
   if (ownPool) {
     app.addHook('onClose', async () => {

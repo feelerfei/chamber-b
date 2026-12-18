@@ -22,8 +22,8 @@ export const ListAdminUsersQuerySchema = PaginationQuerySchema.extend({
   q: z
     .string()
     .trim()
-    .optional()
-    .transform((v) => (v && v.length > 0 ? v : undefined)),
+    .transform((v) => (v.length > 0 ? v : undefined))
+    .optional(),
   roleCode: z
     .string()
     .trim()

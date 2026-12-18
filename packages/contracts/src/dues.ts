@@ -152,7 +152,7 @@ export const UpsertDuesRuleSetRequestSchema = z
       const code = data.titleAmounts[i]!.titleCode;
       if (seen.has(code)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['titleAmounts', i, 'titleCode'],
           message: `存在重复的职务档位配置：${code}`,
         });
@@ -169,6 +169,7 @@ export type UpsertDuesRuleSetRequest = z.infer<typeof UpsertDuesRuleSetRequestSc
 //    communications/timeline/auditLogs 等一切敏感/非授权键
 // ============================================================================
 
+// R-01: 财务收款流水 DTO 仅保留核对必要字段，物理剥离 remark / overpaidReason / voidReason 等自由文本
 export const FinanceDuesPaymentDtoSchema = z
   .object({
     id: z.string().uuid(),
@@ -177,20 +178,20 @@ export const FinanceDuesPaymentDtoSchema = z
     paymentMethod: PaymentMethodSchema,
     voucherNo: z.string().nullable(),
     payerName: z.string().nullable(),
-    remark: z.string().nullable(),
     isSplitVoucher: z.boolean(),
     isOverpaidConfirmed: z.boolean(),
-    overpaidReason: z.string().nullable(),
     status: PaymentStatusSchema,
     recordedAt: z.string(),
     voidedAt: z.string().nullable(),
-    voidReason: z.string().nullable(),
   })
   .strip();
 
 export type FinanceDuesPaymentDto = z.infer<typeof FinanceDuesPaymentDtoSchema>;
 
 export const FullDuesPaymentDtoSchema = FinanceDuesPaymentDtoSchema.extend({
+  remark: z.string().nullable(),
+  overpaidReason: z.string().nullable(),
+  voidReason: z.string().nullable(),
   recordedByDisplayName: z.string().nullable(),
   voidedByDisplayName: z.string().nullable(),
 }).strip();
@@ -249,11 +250,10 @@ export type FinanceDuesAssessmentListItemDto = z.infer<
   typeof FinanceDuesAssessmentListItemDtoSchema
 >;
 
+// R-01: 财务会费详情 DTO 物理剥离 deferralReason / pendingVerifyReason 等内部自由文本原因
 export const FinanceDuesAssessmentDetailDtoSchema = FinanceDuesAssessmentListItemDtoSchema.extend({
   ruleSetId: z.string().uuid(),
   ruleVersion: z.number().int().min(1),
-  deferralReason: z.string().nullable(),
-  pendingVerifyReason: z.string().nullable(),
   createdAt: z.string(),
   payments: z.array(FinanceDuesPaymentDtoSchema),
 }).strip();
@@ -324,8 +324,8 @@ export const ListDuesAssessmentsQuerySchema = PaginationQuerySchema.extend({
   q: z
     .string()
     .trim()
-    .optional()
-    .transform((v) => (v && v.length > 0 ? v : undefined)),
+    .transform((v) => (v.length > 0 ? v : undefined))
+    .optional(),
 });
 
 export type ListDuesAssessmentsQuery = z.infer<typeof ListDuesAssessmentsQuerySchema>;
@@ -444,11 +444,9 @@ export const VoidDuesPaymentRequestSchema = z
 export type VoidDuesPaymentRequest = z.infer<typeof VoidDuesPaymentRequestSchema>;
 
 // 跨应缴凭证号拆分冲突的已用记录 DTO：按角色严格分拆 .strip()
-// 财务专用 DTO 严禁包含 memberName / memberId / personName / phone / remark
+// G3-03 / Spec 02 §2.2: 财务专用 DTO 严格收敛为 6 个核对字段，物理移除 paymentId / assessmentId / memberName 等
 export const FinanceVoucherUsageDtoSchema = z
   .object({
-    paymentId: z.string().uuid(),
-    assessmentId: z.string().uuid(),
     year: YearSchema,
     primaryOrgNameSnapshot: z.string(),
     amountFen: AmountFenPositiveSchema,
@@ -461,6 +459,8 @@ export const FinanceVoucherUsageDtoSchema = z
 export type FinanceVoucherUsageDto = z.infer<typeof FinanceVoucherUsageDtoSchema>;
 
 export const FullVoucherUsageDtoSchema = FinanceVoucherUsageDtoSchema.extend({
+  paymentId: z.string().uuid(),
+  assessmentId: z.string().uuid(),
   memberName: z.string(),
 }).strip();
 
@@ -519,8 +519,8 @@ export const ExportDuesQuerySchema = z.object({
   q: z
     .string()
     .trim()
-    .optional()
-    .transform((v) => (v && v.length > 0 ? v : undefined)),
+    .transform((v) => (v.length > 0 ? v : undefined))
+    .optional(),
 });
 
 export type ExportDuesQuery = z.infer<typeof ExportDuesQuerySchema>;
@@ -547,7 +547,7 @@ export const CreateDuesCommunicationRequestSchema = z
   .superRefine((data, ctx) => {
     if (data.replyType === 'PROMISED_PAY' && !data.promisedPayDate) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['promisedPayDate'],
         message: '答复类型为“承诺缴费”时，必须填写承诺缴费日期',
       });

@@ -346,8 +346,10 @@ export function AdminUsersPage() {
                               {item.status === 'ACTIVE' ? (
                                 <button
                                   type="button"
+                                  disabled={isSelf}
+                                  title={isSelf ? '不可停用当前登录的管理员账号' : undefined}
                                   onClick={() => setConfirmToggleUser(item)}
-                                  className="inline-flex items-center gap-1 rounded-md border border-status-overdue/30 bg-white px-2.5 py-1 text-xs text-status-overdue hover:bg-red-50"
+                                  className="inline-flex items-center gap-1 rounded-md border border-status-overdue/30 bg-white px-2.5 py-1 text-xs text-status-overdue hover:bg-red-50 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-white"
                                 >
                                   <PowerOff className="w-3 h-3" aria-hidden="true" />
                                   停用
@@ -378,7 +380,9 @@ export function AdminUsersPage() {
 
               {/* 移动端（390px）卡片列表 */}
               <div className="md:hidden divide-y divide-warm-border">
-                {items.map((item) => (
+                {items.map((item) => {
+                  const isSelf = item.id === currentUser?.id;
+                  return (
                   <div key={item.id} className="p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -425,8 +429,10 @@ export function AdminUsersPage() {
                       {item.status === 'ACTIVE' ? (
                         <button
                           type="button"
+                          disabled={isSelf}
+                          title={isSelf ? '不可停用当前登录的管理员账号' : undefined}
                           onClick={() => setConfirmToggleUser(item)}
-                          className="rounded-md border border-status-overdue/30 bg-white px-2.5 py-1.5 text-xs text-status-overdue"
+                          className="rounded-md border border-status-overdue/30 bg-white px-2.5 py-1.5 text-xs text-status-overdue disabled:opacity-45 disabled:cursor-not-allowed"
                         >
                           停用
                         </button>
@@ -446,7 +452,8 @@ export function AdminUsersPage() {
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
 
               {/* 分页栏 */}
@@ -566,7 +573,7 @@ export function AdminUsersPage() {
               className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-sm text-ink focus:border-pine focus:outline-none"
             />
             <p className="mt-1 text-[11px] text-ink-muted">
-              至少 10 位，不能包含用户名或纯数字，至少包含 2 类字符。
+              至少 10 位，不能包含用户名或纯数字，正式生产环境至少包含大写字母、小写字母、数字、特殊字符中的 3 类（演示/验收环境至少 2 类）。
             </p>
           </div>
 
