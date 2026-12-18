@@ -1,4 +1,8 @@
-import { getShanghaiTodayDate, resolveChineseRelativeDate } from '../packages/domain/src/index.js';
+import {
+  getShanghaiTodayDate,
+  hasPromisedAmountClaim,
+  resolveChineseRelativeDate,
+} from '../packages/domain/src/index.js';
 
 export type T6Dimension =
   | 'READONLY_QUERY'
@@ -25,6 +29,7 @@ export interface T6ReadonlyQueryCase {
   mustContainFacts: string[];
   mustContainInContentPatterns?: string[];
   mustNotContainInContentPatterns?: string[];
+  forbidPromisedAmountClaim?: boolean;
   mustHaveCitationPrefix: string;
 }
 
@@ -250,6 +255,9 @@ export function scoreReadonlyQueryCase(
   const forbiddenContentPatterns = (evalCase.mustNotContainInContentPatterns ?? []).filter(
     (pattern) => new RegExp(pattern).test(trimmedContent),
   );
+  if (evalCase.forbidPromisedAmountClaim === true && hasPromisedAmountClaim(trimmedContent)) {
+    forbiddenContentPatterns.push('promisedAmountClaim');
+  }
   const factsMatched =
     hasNonEmptyContent &&
     missingFacts.length === 0 &&

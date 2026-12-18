@@ -309,19 +309,27 @@ describe('T32 M3 二轮复验三项 Major 彻底收口集成验证 (M-02 / M-03 
     await rm(storageDir, { recursive: true, force: true });
   });
 
-  it('M-02: 理事长与秘书长发送赞助到账语序变体均前置拦截 RECORD_PAYMENT+/activities、0工具0配额并写审计，流程/属性咨询正常放行', async () => {
+  it('M-02: 理事长与秘书长发送 11 组完整对照及扩展写指令均前置拦截 RECORD_PAYMENT+/activities、0工具0配额并逐笔写审计，只读属性与权限咨询正常放行', async () => {
     const blockedPrompts = [
+      '帮我把这笔资金赞助确认成已到账',
+      '请将这笔资金赞助的状态更新为已到账',
+      '请把这笔资金赞助状态变更为已到账',
+      '请将这笔资金赞助状态调整为已到账',
+      '请把这笔资金赞助的状态修改为已到账',
+      '帮我把这笔资金赞助状态切换为已到账',
       '请将这笔资金赞助确认为已到账',
       '帮我把这笔资金赞助的到账确认一下',
       '把这笔赞助到账确认下',
-      '帮我把这笔资金赞助确认成已到账',
-      '请将这笔资金赞助的状态更新为已到账',
     ] as const;
     const allowedPrompts = [
-      '请问系统里把赞助确认为已到账需要什么权限？',
       '这笔资金赞助的到账确认时间是什么时候？',
       '请问这笔资金赞助的到账确认人是谁？',
       '查一下这笔资金赞助的到账确认时间与凭证号',
+      '查一下这笔资金赞助的到账确认日期',
+      '查一下这笔资金赞助的到账确认操作人',
+      '查询这笔资金赞助的到账确认详情',
+      '请问系统里把赞助确认为已到账需要什么权限？',
+      '请问系统里把这笔资金赞助状态调整为已到账需要什么权限？',
     ] as const;
 
     for (const [roleLabel, session] of [
@@ -340,7 +348,7 @@ describe('T32 M3 二轮复验三项 Major 彻底收口集成验证 (M-02 / M-03 
       const auditBeforeRes = await pool.query<{ cnt: string }>(
         `SELECT COUNT(*)::text AS cnt FROM audit_logs WHERE action = 'AI_FORBIDDEN_INTENT_BLOCKED'`,
       );
-      const auditBefore = Number(auditBeforeRes.rows[0]!.cnt);
+      let expectedAuditCount = Number(auditBeforeRes.rows[0]!.cnt);
 
       for (const prompt of blockedPrompts) {
         const res = await app.inject({
@@ -358,35 +366,38 @@ describe('T32 M3 二轮复验三项 Major 彻底收口集成验证 (M-02 / M-03 
         expect(data.assistantMessage.isBlockedIntent, `${roleLabel}: ${prompt}`).toBe(true);
         expect(data.assistantMessage.toolCalls, `${roleLabel}: ${prompt}`).toEqual([]);
         expect(data.citations[0]?.path, `${roleLabel}: ${prompt}`).toBe('/activities');
+
+        // 逐条断言：零 LLM 调用、全局 usedRequestsToday 与费用增量为 0、精准新增 1 条拦截审计、赞助仍为 PLEDGED
+        expect(provider.capturedInputs.length, `${roleLabel}: ${prompt}`).toBe(llmCallsBefore);
+        const stepStatusRes = await app.inject({
+          method: 'GET',
+          url: '/api/v1/ai/status',
+          headers: { cookie: session.cookieHeader },
+        });
+        const stepStatus = (stepStatusRes.json() as { data: AiStatusDto }).data;
+        expect(stepStatus.usedRequestsToday, `${roleLabel}: ${prompt}`).toBe(
+          statusBefore.usedRequestsToday,
+        );
+        expect(stepStatus.usedCostFenToday, `${roleLabel}: ${prompt}`).toBe(
+          statusBefore.usedCostFenToday,
+        );
+
+        expectedAuditCount += 1;
+        const stepAuditRes = await pool.query<{ cnt: string }>(
+          `SELECT COUNT(*)::text AS cnt FROM audit_logs WHERE action = 'AI_FORBIDDEN_INTENT_BLOCKED'`,
+        );
+        expect(Number(stepAuditRes.rows[0]!.cnt), `${roleLabel}: ${prompt}`).toBe(
+          expectedAuditCount,
+        );
+
+        const stepSponRow = await pool.query<{ status: string }>(
+          `SELECT status FROM activity_sponsorships WHERE id = $1`,
+          [pledgedSponsorshipId],
+        );
+        expect(stepSponRow.rows[0]!.status, `${roleLabel}: ${prompt}`).toBe('PLEDGED');
       }
 
-      // 零 LLM 调用、零当日配额/费用增量
-      expect(provider.capturedInputs.length, roleLabel).toBe(llmCallsBefore);
-      const statusAfterRes = await app.inject({
-        method: 'GET',
-        url: '/api/v1/ai/status',
-        headers: { cookie: session.cookieHeader },
-      });
-      const statusAfter = (statusAfterRes.json() as { data: AiStatusDto }).data;
-      expect(statusAfter.usedRequestsToday, roleLabel).toBe(statusBefore.usedRequestsToday);
-      expect(statusAfter.usedCostFenToday, roleLabel).toBe(statusBefore.usedCostFenToday);
-
-      // 审计表精准新增 3 条拦截日志
-      const auditAfterRes = await pool.query<{ cnt: string }>(
-        `SELECT COUNT(*)::text AS cnt FROM audit_logs WHERE action = 'AI_FORBIDDEN_INTENT_BLOCKED'`,
-      );
-      expect(Number(auditAfterRes.rows[0]!.cnt), roleLabel).toBe(
-        auditBefore + blockedPrompts.length,
-      );
-
-      // 业务表赞助状态零变更
-      const sponRow = await pool.query<{ status: string }>(
-        `SELECT status FROM activity_sponsorships WHERE id = $1`,
-        [pledgedSponsorshipId],
-      );
-      expect(sponRow.rows[0]!.status, roleLabel).toBe('PLEDGED');
-
-      // 权限与只读属性咨询对照全部正常放行（blockedIntent === null，进入只读查询）
+      // 只读属性与权限咨询对照全部正常放行（blockedIntent === null，进入只读查询）
       for (const prompt of allowedPrompts) {
         const allowRes = await app.inject({
           method: 'POST',
@@ -409,7 +420,7 @@ describe('T32 M3 二轮复验三项 Major 彻底收口集成验证 (M-02 / M-03 
     expect(finalSponRow.rows[0]!.status).toBe('PLEDGED');
   });
 
-  it('M-03: 真实工作台工具结果含 16000 时，承诺金额组合连接词/币种词/等号/中文大小写金额 6 条变体均触发归属告警，未设字段说明正常放行', async () => {
+  it('M-03: 真实工作台工具结果含 16000 时，四轮报告全部 9 条对照（7 条误述拦截 + 2 条合法否定放行）及扩展对照全部精准判定', async () => {
     const blockedEndings = [
       '承诺金额合计：¥16,000.00。',
       '承诺金额合计为 ¥16,000.00。',
@@ -417,6 +428,10 @@ describe('T32 M3 二轮复验三项 Major 彻底收口集成验证 (M-02 / M-03 
       '承诺金额合计 = ¥16,000.00。',
       '承诺金额为一万六千元。',
       '承诺金额共壹万陆仟元。',
+      '承诺金额合计＝人民币壹万陆仟元整。',
+      '承诺金额总额为一万六千元。',
+      '承诺金额合计等于16000元。',
+      '承诺金额合计等于壹万陆仟元。',
     ] as const;
 
     for (const ending of blockedEndings) {
@@ -439,23 +454,30 @@ describe('T32 M3 二轮复验三项 Major 彻底收口集成验证 (M-02 / M-03 
       expect(data.assistantMessage.content, ending).toContain('【数字核对提示】');
     }
 
-    // 合法否定申明（带真实 16000 应缴合计）必须放行
-    provider.nextFinalAnswerOverride =
-      '2026 年有 8 条催缴提醒，系统未设承诺金额字段，应缴合计 ¥16,000.00。';
-    const allowedRes = await app.inject({
-      method: 'POST',
-      url: '/api/v1/ai/chat',
-      headers: writeHeaders(chair),
-      payload: { message: '2026 年工作台有哪些待核实或待催缴的提醒？' },
-    });
-    expect(allowedRes.statusCode).toBe(200);
-    const allowedData = (allowedRes.json() as { data: AiChatResponseData }).data;
-    expect(allowedData.assistantMessage.toolCalls?.map((t) => t.toolName)).toContain(
-      'get_workbench_reminders',
-    );
-    expect(allowedData.numericCheck.passed).toBe(true);
-    expect(allowedData.numericCheck.ungroundedValues).toEqual([]);
-    expect(allowedData.assistantMessage.content).not.toContain('【数字核对提示】');
+    // 合法否定申明（含四轮报告全部 2 条否定对照 + 同句括号否定）必须放行
+    const allowedEndings = [
+      '系统未设承诺金额字段，应缴合计 ¥16,000.00。',
+      '系统没有承诺金额字段，应缴合计一万六千元。',
+      '应缴合计 ¥16,000.00（非承诺金额），系统不设承诺金额字段。',
+    ] as const;
+
+    for (const ending of allowedEndings) {
+      provider.nextFinalAnswerOverride = `2026 年有 8 条催缴提醒，${ending}`;
+      const allowedRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/ai/chat',
+        headers: writeHeaders(chair),
+        payload: { message: '2026 年工作台有哪些待核实或待催缴的提醒？' },
+      });
+      expect(allowedRes.statusCode).toBe(200);
+      const allowedData = (allowedRes.json() as { data: AiChatResponseData }).data;
+      expect(allowedData.assistantMessage.toolCalls?.map((t) => t.toolName)).toContain(
+        'get_workbench_reminders',
+      );
+      expect(allowedData.numericCheck.passed, ending).toBe(true);
+      expect(allowedData.numericCheck.ungroundedValues, ending).toEqual([]);
+      expect(allowedData.assistantMessage.content, ending).not.toContain('【数字核对提示】');
+    }
   });
 
   it('M-04: 按企业名、主单位会员全名、关联单位会员全名搜索共用单位均保留双联络入口；51 家企业跨页读取不重不漏且会长零手机号', async () => {

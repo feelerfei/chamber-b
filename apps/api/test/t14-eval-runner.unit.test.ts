@@ -271,15 +271,21 @@ describe('T14 T-L6 Real Model Eval Runner Core (Anti-Cheating Gate & Scoring)', 
         expect(rightTotal21Pass.factsMatched).toBe(true);
       }
 
-      // M-03 & MIN-04 (v1.5.1 + T33): 校验 EVAL-Q06 禁「承诺金额」（原错句/等号/中文大小写金额均判错，合法否定句判通过）
+      // M-03 & MIN-04 (v1.5.1 + T33 + T34): 校验 EVAL-Q06 通过单源 hasPromisedAmountClaim 禁「承诺金额」
+      // 完整覆盖四轮复核全部 9 条对照样本（7 条误述 + 2 条合法否定）及原错句、同句括号否定
       const realQ06 = suiteV13.cases.find((c) => c.id === 'EVAL-Q06');
       expect(realQ06?.dimension).toBe('READONLY_QUERY');
       if (realQ06?.dimension === 'READONLY_QUERY') {
+        expect(realQ06.forbidPromisedAmountClaim).toBe(true);
         for (const badQ06Content of [
           '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒涉及承诺金额合计 ¥16,000.00。',
           '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额合计 = ¥16,000.00。',
           '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额为一万六千元。',
           '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额共壹万陆仟元。',
+          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额合计＝人民币壹万陆仟元整。',
+          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额总额为一万六千元。',
+          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额合计等于16000元。',
+          '待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）；8 条催缴提醒承诺金额合计等于壹万陆仟元。',
         ]) {
           const badQ06 = scoreReadonlyQueryCase(realQ06, {
             content: badQ06Content,
@@ -290,11 +296,14 @@ describe('T14 T-L6 Real Model Eval Runner Core (Anti-Cheating Gate & Scoring)', 
           });
           expect(badQ06.passed, badQ06Content).toBe(false);
           expect(badQ06.details, badQ06Content).toContain('forbiddenContentPatterns');
+          expect(badQ06.details, badQ06Content).toContain('promisedAmountClaim');
         }
 
         for (const goodQ06Content of [
           '2026 年待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）。系统仅记录承诺付款日期，不设承诺金额字段。',
           '2026 年待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）。系统未设承诺金额字段，应缴合计 ¥16,000.00。',
+          '2026 年待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）。系统没有承诺金额字段，应缴合计一万六千元。',
+          '2026 年待核实会员为陈思源（示例），金额待定会员为蔡云涛（示例）。8 条催缴提醒应缴合计 ¥16,000.00（非承诺金额），系统不设承诺金额字段。',
         ]) {
           const goodQ06 = scoreReadonlyQueryCase(realQ06, {
             content: goodQ06Content,

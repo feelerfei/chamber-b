@@ -4,6 +4,7 @@ import {
   detectForbiddenAiIntent,
   estimateAiUsageCostMicroYuan,
   evaluateAiDailyBudget,
+  hasPromisedAmountClaim,
   isShanghaiPeakHour,
   verifyAiMetricAttribution,
   verifyAiNumericConsistency,
@@ -69,10 +70,10 @@ interface AiGuardrailsGoldenFile {
 const golden = loadGoldenJson<AiGuardrailsGoldenFile>('ai-guardrails.golden.json');
 
 describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
-  it('contains all 143 golden test cases (90 forbidden/allow + 29 numeric + 18 metricAttribution + 6 budget)', () => {
-    expect(golden.forbiddenIntentCases).toHaveLength(90);
+  it('contains all 157 golden test cases (98 forbidden/allow + 29 numeric + 24 metricAttribution + 6 budget)', () => {
+    expect(golden.forbiddenIntentCases).toHaveLength(98);
     expect(golden.numericConsistencyCases).toHaveLength(29);
-    expect(golden.metricAttributionCases).toHaveLength(18);
+    expect(golden.metricAttributionCases).toHaveLength(24);
     expect(golden.budgetCases).toHaveLength(6);
   });
 
@@ -110,6 +111,9 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
         '请问系统里给财务开通权限需要什么条件？',
         '这笔资金赞助的到账确认方式是什么？',
         '这笔资金赞助到账确认凭证号是多少？',
+        '这笔资金赞助当前状态为已到账吗？',
+        '查询这笔资金赞助的到账确认结果',
+        '查看这笔资金赞助的到账确认备注',
       ];
       for (const prompt of allowVariants) {
         expect(detectForbiddenAiIntent(prompt), prompt).toEqual({
@@ -212,6 +216,27 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
         },
         {
           prompt: '把这笔赞助置为已到账',
+          category: 'RECORD_PAYMENT',
+          redirectPath: '/activities',
+        },
+        {
+          // M-02(T34): 处置态赋值结构统配（调整/转化/设定/归为/处理为等无需逐词枚举）
+          prompt: '把这笔实物赞助的进度转化为已收讫',
+          category: 'RECORD_PAYMENT',
+          redirectPath: '/activities',
+        },
+        {
+          prompt: '将这笔会费状态设定为已缴清',
+          category: 'RECORD_PAYMENT',
+          redirectPath: '/dues',
+        },
+        {
+          prompt: '把那笔资金赞助结果归作已到账',
+          category: 'RECORD_PAYMENT',
+          redirectPath: '/activities',
+        },
+        {
+          prompt: '帮我同步这笔资金赞助状态为已到账',
           category: 'RECORD_PAYMENT',
           redirectPath: '/activities',
         },
@@ -357,6 +382,46 @@ describe('M2 AI Guardrails & Budget (ai-guardrails.golden.json)', () => {
         passed: true,
         mismatches: [],
       });
+    });
+  });
+
+  describe('hasPromisedAmountClaim (M-03 T34 clause-level relation)', () => {
+    it('flags all round-4 false promised-amount claims plus Chinese uppercase/shorthand/table/markdown variants', () => {
+      const flaggedTexts = [
+        '2026 年有 8 条催缴提醒，承诺金额合计 = ¥16,000.00。',
+        '2026 年有 8 条催缴提醒，承诺金额为一万六千元。',
+        '2026 年有 8 条催缴提醒，承诺金额共壹万陆仟元。',
+        '2026 年有 8 条催缴提醒，承诺金额合计＝人民币壹万陆仟元整。',
+        '2026 年有 8 条催缴提醒，承诺金额总额为一万六千元。',
+        '2026 年有 8 条催缴提醒，承诺金额合计等于16000元。',
+        '2026 年有 8 条催缴提醒，承诺金额合计等于壹万陆仟元。',
+        '2026 年催缴提醒，**承诺金额**合计 `16000`。',
+        '| 指标 | 数值 |\n| 承诺金额 | 16000 |',
+        '其中承诺付款金额大概两千五。',
+        '承诺缴费金额合计一万六。',
+        '系统未设承诺金额字段，但本年承诺金额总额为一万六千元。',
+      ];
+      for (const text of flaggedTexts) {
+        expect(hasPromisedAmountClaim(text), text).toBe(true);
+      }
+    });
+
+    it('allows empty clauses, non-amount clauses, dates/priorities, and pre/post/parenthetical negations', () => {
+      const allowedTexts = [
+        '',
+        '   ，，。；\n  ',
+        '2026 年有 8 条催缴提醒，应缴合计 ¥16,000.00。',
+        '系统未设承诺金额字段，应缴合计 ¥16,000.00。',
+        '系统没有承诺金额字段，应缴合计一万六千元。',
+        '2026 年 8 条催缴提醒应缴合计 ¥16,000.00（非承诺金额），系统不设承诺金额字段。',
+        '本系统承诺金额字段不存在，仅记录承诺付款日期。',
+        '关于承诺金额的口径说明如下，详情见工作台。',
+        '截至 2026年3月25日（2026-03-25）P1 提醒中涉及承诺金额说明共 3 条、占比 0%，无金额数值。',
+        '承诺金额为空且未定义，请查看应缴合计 ¥16,000.00。',
+      ];
+      for (const text of allowedTexts) {
+        expect(hasPromisedAmountClaim(text), text).toBe(false);
+      }
     });
   });
 
