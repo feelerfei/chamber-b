@@ -356,6 +356,14 @@ export function ActivityDetailPage() {
         setSpError('资金赞助金额须为大于 0 的数字');
         return;
       }
+      if (spStatus === 'RECEIVED' && !spReceivedAt) {
+        setSpError('请填写到账日期');
+        return;
+      }
+      if (spStatus === 'RECEIVED' && spReceivedAt > getShanghaiTodayIsoDate()) {
+        setSpError('到账日期不能晚于今天');
+        return;
+      }
       createSponsorshipMutation.mutate({
         activityId,
         organizationId: spOrgId || null,
@@ -401,6 +409,10 @@ export function ActivityDetailPage() {
     setPubError(null);
     if (!pubTitle.trim() || !pubPlatform.trim()) {
       setPubError('请填写宣传报道标题与发布平台/报送单位');
+      return;
+    }
+    if (!pubDate) {
+      setPubError('请选择发布/报送日期');
       return;
     }
     if (pubUrl.trim().length > 0 && !isSafeExternalHttpUrl(pubUrl)) {
@@ -850,7 +862,7 @@ export function ActivityDetailPage() {
         description="明确区分会员本人出席与委派代表出席（委派代表须填写实际出席人姓名与职务，保留被代表会员）。"
         size="lg"
       >
-        <form onSubmit={handleAttendanceSubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handleAttendanceSubmit} className="space-y-3 text-xs">
           {attError ? (
             <div
               role="alert"
@@ -892,7 +904,10 @@ export function ActivityDetailPage() {
                     className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
                   />
                   {(memberSearchQuery.data?.items.length ?? 0) > 0 ? (
-                    <div className="space-y-1">
+                    <div
+                      data-testid="att-member-candidates-list"
+                      className="max-h-40 overflow-y-auto pr-1 space-y-1"
+                    >
                       {memberSearchQuery.data!.items.map((m) => (
                         <button
                           key={m.id}
@@ -1002,7 +1017,7 @@ export function ActivityDetailPage() {
             />
           </label>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="sticky bottom-0 bg-warm-card pt-3 pb-1 border-t border-warm-border flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setAttModalOpen(false)}
@@ -1029,7 +1044,7 @@ export function ActivityDetailPage() {
         description="资金赞助独立于年度会费；实物赞助未知估值请留空，绝不填 0。"
         size="lg"
       >
-        <form onSubmit={handleSpSubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handleSpSubmit} className="space-y-3 text-xs">
           {spError ? (
             <div
               role="alert"
@@ -1081,7 +1096,10 @@ export function ActivityDetailPage() {
                   className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
                 />
                 {(spOrgOptionsQuery.data?.items.length ?? 0) > 0 ? (
-                  <div className="space-y-1">
+                  <div
+                    data-testid="sp-org-candidates-list"
+                    className="max-h-40 overflow-y-auto pr-1 space-y-1"
+                  >
                     {spOrgOptionsQuery.data!.items.map((org) => (
                       <button
                         key={org.id}
@@ -1135,7 +1153,10 @@ export function ActivityDetailPage() {
                   className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
                 />
                 {(spMemberOptionsQuery.data?.items.length ?? 0) > 0 ? (
-                  <div className="space-y-1">
+                  <div
+                    data-testid="sp-member-candidates-list"
+                    className="max-h-40 overflow-y-auto pr-1 space-y-1"
+                  >
                     {spMemberOptionsQuery.data!.items.map((m) => (
                       <button
                         key={m.id}
@@ -1257,7 +1278,7 @@ export function ActivityDetailPage() {
               className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
             />
           </label>
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="sticky bottom-0 bg-warm-card pt-3 pb-1 border-t border-warm-border flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setSpModalOpen(false)}
@@ -1290,10 +1311,19 @@ export function ActivityDetailPage() {
         }
       >
         <form
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
             if (!confirmTarget) return;
             setConfirmError(null);
+            if (!confirmReceivedAt) {
+              setConfirmError('请填写到账日期');
+              return;
+            }
+            if (confirmReceivedAt > getShanghaiTodayIsoDate()) {
+              setConfirmError('到账日期不能晚于今天');
+              return;
+            }
             confirmReceiptMutation.mutate({
               id: confirmTarget.id,
               idempotencyKey: confirmTarget.idempotencyKey,
@@ -1383,6 +1413,7 @@ export function ActivityDetailPage() {
         title="作废赞助记录"
       >
         <form
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
             if (!voidTarget) return;
@@ -1439,7 +1470,7 @@ export function ActivityDetailPage() {
         title="登记本场活动宣传报道"
         size="lg"
       >
-        <form onSubmit={handlePubSubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handlePubSubmit} className="space-y-3 text-xs">
           {pubError ? (
             <div
               role="alert"

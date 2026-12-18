@@ -86,6 +86,31 @@ export interface AiReadOnlyToolDeps {
   servicesService?: ServicesService;
 }
 
+export interface PartyOutcomeMetricsSummary {
+  outcomeCount: number;
+  knownAmountOutcomeCount: number;
+  knownAmountTotalFen: number;
+  unknownAmountOutcomeCount: number;
+}
+
+/**
+ * 格式化三类对象（会员 / 非会员 / 政府）服务成果指标（V03-02）：
+ * 严格遵循 PRD §5.2.2「未知金额不填 0」口径，避免对仅含未填金额的成果误显示 ¥0.00。
+ */
+export function formatPartyOutcomeMetricValue(summary: PartyOutcomeMetricsSummary): string {
+  if (summary.outcomeCount === 0) {
+    return '0 项';
+  }
+  if (summary.knownAmountOutcomeCount === 0 || summary.knownAmountTotalFen === 0) {
+    return `${summary.outcomeCount} 项（金额未填）`;
+  }
+  return `${summary.outcomeCount} 项（已知 ${formatFenAsCny(summary.knownAmountTotalFen)}）`;
+}
+
+export function formatPartyOutcomeKnownAmountYuan(summary: PartyOutcomeMetricsSummary): string | null {
+  return summary.knownAmountOutcomeCount === 0 ? null : formatFenAsCny(summary.knownAmountTotalFen);
+}
+
 /**
  * 强制派生 AI_ASSISTANT 通道身份（Spec 05 §1.2）：
  * 全部只读工具均携带 channel: 'AI_ASSISTANT' 复用 M1 服务层，既严格遵守 M1 RBAC 与字段隔离，
@@ -2208,15 +2233,15 @@ export class AiReadOnlyToolRegistry {
           { label: '未知金额成果', value: `${os.unknownAmountOutcomeCount} 项` },
           {
             label: '涉会员成果',
-            value: `${os.byPartyType.MEMBER.outcomeCount} 项（${formatFenAsCny(os.byPartyType.MEMBER.knownAmountTotalFen)}）`,
+            value: formatPartyOutcomeMetricValue(os.byPartyType.MEMBER),
           },
           {
             label: '涉非会员成果',
-            value: `${os.byPartyType.NON_MEMBER.outcomeCount} 项（${formatFenAsCny(os.byPartyType.NON_MEMBER.knownAmountTotalFen)}）`,
+            value: formatPartyOutcomeMetricValue(os.byPartyType.NON_MEMBER),
           },
           {
             label: '涉政府成果',
-            value: `${os.byPartyType.GOVERNMENT.outcomeCount} 项（${formatFenAsCny(os.byPartyType.GOVERNMENT.knownAmountTotalFen)}）`,
+            value: formatPartyOutcomeMetricValue(os.byPartyType.GOVERNMENT),
           },
         ],
         linkPath: '/services',
@@ -2256,19 +2281,19 @@ export class AiReadOnlyToolRegistry {
             MEMBER: {
               outcomeCount: os.byPartyType.MEMBER.outcomeCount,
               knownAmountOutcomeCount: os.byPartyType.MEMBER.knownAmountOutcomeCount,
-              knownAmountTotalYuan: formatFenAsCny(os.byPartyType.MEMBER.knownAmountTotalFen),
+              knownAmountTotalYuan: formatPartyOutcomeKnownAmountYuan(os.byPartyType.MEMBER),
               unknownAmountOutcomeCount: os.byPartyType.MEMBER.unknownAmountOutcomeCount,
             },
             NON_MEMBER: {
               outcomeCount: os.byPartyType.NON_MEMBER.outcomeCount,
               knownAmountOutcomeCount: os.byPartyType.NON_MEMBER.knownAmountOutcomeCount,
-              knownAmountTotalYuan: formatFenAsCny(os.byPartyType.NON_MEMBER.knownAmountTotalFen),
+              knownAmountTotalYuan: formatPartyOutcomeKnownAmountYuan(os.byPartyType.NON_MEMBER),
               unknownAmountOutcomeCount: os.byPartyType.NON_MEMBER.unknownAmountOutcomeCount,
             },
             GOVERNMENT: {
               outcomeCount: os.byPartyType.GOVERNMENT.outcomeCount,
               knownAmountOutcomeCount: os.byPartyType.GOVERNMENT.knownAmountOutcomeCount,
-              knownAmountTotalYuan: formatFenAsCny(os.byPartyType.GOVERNMENT.knownAmountTotalFen),
+              knownAmountTotalYuan: formatPartyOutcomeKnownAmountYuan(os.byPartyType.GOVERNMENT),
               unknownAmountOutcomeCount: os.byPartyType.GOVERNMENT.unknownAmountOutcomeCount,
             },
           },

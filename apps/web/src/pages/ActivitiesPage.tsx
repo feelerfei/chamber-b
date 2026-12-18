@@ -436,6 +436,10 @@ export function ActivitiesPage() {
       setFormActError('请选择活动类型');
       return;
     }
+    if (!formActStartDate) {
+      setFormActError('请选择开始日期');
+      return;
+    }
     if (formActEndDate && formActEndDate < formActStartDate) {
       setFormActError('结束日期不能早于开始日期');
       return;
@@ -460,6 +464,10 @@ export function ActivitiesPage() {
       }
       if (formSpStatus === 'RECEIVED' && !formSpReceivedAt) {
         setFormSpError('已到账资金赞助必须填写到账日期');
+        return;
+      }
+      if (formSpStatus === 'RECEIVED' && formSpReceivedAt > getShanghaiTodayIsoDate()) {
+        setFormSpError('到账日期不能晚于今天');
         return;
       }
       createSponsorshipMutation.mutate({
@@ -493,6 +501,14 @@ export function ActivitiesPage() {
           return;
         }
       }
+      if (
+        formSpStatus === 'RECEIVED' &&
+        formSpReceivedAt &&
+        formSpReceivedAt > getShanghaiTodayIsoDate()
+      ) {
+        setFormSpError('到账日期不能晚于今天');
+        return;
+      }
       createSponsorshipMutation.mutate({
         activityId: formSpActivityId || null,
         organizationId: formSpOrgId || null,
@@ -515,6 +531,10 @@ export function ActivitiesPage() {
     setConfirmError(null);
     if (!confirmReceivedAt) {
       setConfirmError('请填写到账日期');
+      return;
+    }
+    if (confirmReceivedAt > getShanghaiTodayIsoDate()) {
+      setConfirmError('到账日期不能晚于今天');
       return;
     }
     confirmReceiptMutation.mutate({
@@ -547,6 +567,10 @@ export function ActivitiesPage() {
     }
     if (!formPubPlatform.trim()) {
       setFormPubError('请填写发布平台或报送接收单位');
+      return;
+    }
+    if (!formPubPublishedAt) {
+      setFormPubError('请选择发布/报送日期');
       return;
     }
     if (formPubUrl.trim().length > 0 && !isSafeExternalHttpUrl(formPubUrl)) {
@@ -1394,7 +1418,7 @@ export function ActivitiesPage() {
         title={editingActivity ? '编辑商会活动' : '新建商会活动'}
         size="lg"
       >
-        <form onSubmit={handleActivitySubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handleActivitySubmit} className="space-y-3 text-xs">
           {formActError ? (
             <div
               role="alert"
@@ -1525,7 +1549,7 @@ export function ActivitiesPage() {
         description="资金赞助与年度会费完全独立汇总；实物赞助未知估值请留空，绝不填 0。"
         size="lg"
       >
-        <form onSubmit={handleSponsorshipSubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handleSponsorshipSubmit} className="space-y-3 text-xs">
           {formSpError ? (
             <div
               role="alert"
@@ -1595,7 +1619,10 @@ export function ActivitiesPage() {
                   className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
                 />
                 {(orgOptionsQuery.data?.items.length ?? 0) > 0 ? (
-                  <div className="space-y-1">
+                  <div
+                    data-testid="sp-org-candidates-list"
+                    className="max-h-40 overflow-y-auto pr-1 space-y-1"
+                  >
                     {orgOptionsQuery.data!.items.map((org) => (
                       <button
                         key={org.id}
@@ -1650,7 +1677,10 @@ export function ActivitiesPage() {
                   className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink"
                 />
                 {(memberOptionsQuery.data?.items.length ?? 0) > 0 ? (
-                  <div className="space-y-1">
+                  <div
+                    data-testid="sp-member-candidates-list"
+                    className="max-h-40 overflow-y-auto pr-1 space-y-1"
+                  >
                     {memberOptionsQuery.data!.items.map((m) => (
                       <button
                         key={m.id}
@@ -1811,7 +1841,7 @@ export function ActivitiesPage() {
             />
           </label>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="sticky bottom-0 bg-warm-card pt-3 pb-1 border-t border-warm-border flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setSpModalOpen(false)}
@@ -1843,7 +1873,7 @@ export function ActivitiesPage() {
             : undefined
         }
       >
-        <form onSubmit={handleConfirmReceiptSubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handleConfirmReceiptSubmit} className="space-y-3 text-xs">
           {confirmError ? (
             <div
               role="alert"
@@ -1924,7 +1954,7 @@ export function ActivitiesPage() {
         title="作废赞助记录"
         description="作废后将保留审计与历史记录（不物理删除），并自动从有效赞助汇总中排除。"
       >
-        <form onSubmit={handleVoidSubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handleVoidSubmit} className="space-y-3 text-xs">
           {voidError ? (
             <div
               role="alert"
@@ -1972,7 +2002,7 @@ export function ActivitiesPage() {
         description="仅人工录入标题、平台与安全外链（仅支持 http:// 或 https://），系统不自动抓取外站。"
         size="lg"
       >
-        <form onSubmit={handlePublicitySubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handlePublicitySubmit} className="space-y-3 text-xs">
           {formPubError ? (
             <div
               role="alert"

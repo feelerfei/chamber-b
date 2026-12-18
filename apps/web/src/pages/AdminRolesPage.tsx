@@ -424,7 +424,15 @@ export function AdminRolesPage() {
         description="权限矩阵变更将写入不可篡改审计日志，请核对增删明细并填写原因。"
         size="lg"
       >
-        <form onSubmit={handleConfirmSubmit} className="space-y-4 text-xs">
+        <form noValidate onSubmit={handleConfirmSubmit} className="space-y-4 text-xs">
+          {modalError ? (
+            <div
+              role="alert"
+              className="rounded-lg border border-status-overdue/35 bg-red-50 px-3 py-2 text-xs text-status-overdue"
+            >
+              {modalError}
+            </div>
+          ) : null}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="rounded-lg border border-status-paid/30 bg-emerald-50/60 p-3 space-y-1.5">
               <div className="font-semibold text-status-paid">
@@ -487,15 +495,6 @@ export function AdminRolesPage() {
               className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink focus:border-pine focus:outline-none"
             />
           </label>
-
-          {modalError ? (
-            <div
-              role="alert"
-              className="rounded-lg border border-status-overdue/35 bg-red-50 px-3 py-2 text-xs text-status-overdue"
-            >
-              {modalError}
-            </div>
-          ) : null}
 
           <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-warm-border">
             <button
