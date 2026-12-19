@@ -405,6 +405,14 @@ export function ServicesPage() {
   const handleCreateVisitSubmit = (e: FormEvent) => {
     e.preventDefault();
     setVisitFormError(null);
+    if (!visitDate) {
+      setVisitFormError('请选择来访日期');
+      return;
+    }
+    if (visitDate > today) {
+      setVisitFormError('来访日期不能晚于今天');
+      return;
+    }
     if (visitPartyType === 'MEMBER' && !visitMemberId) {
       setVisitFormError('请选择来访对应的会员');
       return;
@@ -549,6 +557,10 @@ export function ServicesPage() {
 
     if (!outcomeTitle.trim() || !outcomeSummary.trim()) {
       setOutcomeFormError('请填写成果标题与成果概述');
+      return;
+    }
+    if (!outcomeDate) {
+      setOutcomeFormError('请选择成果日期');
       return;
     }
 
@@ -1568,7 +1580,7 @@ export function ServicesPage() {
         description="严格区分会员企业、非会员企业与政府部门三类服务对象并独立统计。"
         size="lg"
       >
-        <form onSubmit={handleCreateVisitSubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handleCreateVisitSubmit} className="space-y-3 text-xs">
           {visitFormError ? (
             <div
               role="alert"
@@ -1716,7 +1728,7 @@ export function ServicesPage() {
         title="来访一键转为诉求"
         description="系统采用事务行锁防重，每条来访仅能转为 1 条待受理诉求。"
       >
-        <form onSubmit={handleConvertSubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handleConvertSubmit} className="space-y-3 text-xs">
           {convertError ? (
             <div
               role="alert"
@@ -1796,7 +1808,7 @@ export function ServicesPage() {
         description="初始状态为「待受理」，后续按 6 态受控状态机推进并全程留痕。"
         size="lg"
       >
-        <form onSubmit={handleCreateReqSubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handleCreateReqSubmit} className="space-y-3 text-xs">
           {reqFormError ? (
             <div
               role="alert"
@@ -1972,7 +1984,7 @@ export function ServicesPage() {
             </div>
 
             {canWrite ? (
-              <form onSubmit={handleUpdateRequestSubmit} className="space-y-3">
+              <form noValidate onSubmit={handleUpdateRequestSubmit} className="space-y-3">
                 {updFormError ? (
                   <div
                     role="alert"
@@ -2199,7 +2211,7 @@ export function ServicesPage() {
         description="支持关联 1 至多家会员/非会员/政府对象；未知金额请留空（存 NULL，绝不填 0），填写金额时必须注明口径说明。"
         size="lg"
       >
-        <form onSubmit={handleCreateOutcomeSubmit} className="space-y-3 text-xs">
+        <form noValidate onSubmit={handleCreateOutcomeSubmit} className="space-y-3 text-xs">
           {outcomeFormError ? (
             <div
               role="alert"

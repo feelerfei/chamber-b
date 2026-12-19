@@ -568,7 +568,15 @@ export function WithdrawalCandidatesPage() {
             : undefined
         }
       >
-        <form onSubmit={handleSubmitDecision} className="space-y-4 text-xs">
+        <form noValidate onSubmit={handleSubmitDecision} className="space-y-4 text-xs">
+          {modalError ? (
+            <div
+              role="alert"
+              className="rounded-lg border border-status-overdue/35 bg-red-50 px-3 py-2 text-xs text-status-overdue"
+            >
+              {modalError}
+            </div>
+          ) : null}
           {modalAction === 'CONFIRM_WITHDRAW' ? (
             <div className="rounded-lg border border-status-overdue/40 bg-red-50 p-3 text-status-overdue flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
@@ -617,15 +625,6 @@ export function WithdrawalCandidatesPage() {
               className="w-full rounded-lg border border-warm-border bg-white px-3 py-2 text-xs text-ink focus:border-pine focus:outline-none"
             />
           </label>
-
-          {modalError ? (
-            <div
-              role="alert"
-              className="rounded-lg border border-status-overdue/35 bg-red-50 px-3 py-2 text-xs text-status-overdue"
-            >
-              {modalError}
-            </div>
-          ) : null}
 
           <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-warm-border">
             <button
